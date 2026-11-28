@@ -78,18 +78,23 @@ struct ExtractInstance {
 
     auto Particle(particle::ParticleSlot slot) const -> ExtractParticle {
         auto index = slot.index;
+        if (index >= states.len()) rstd::panic { "particle slot out of bounds" };
+        // All columns come from the same ParticleReadView and share its length.
+        auto at_slot = [index]<typename T>(slice<T> column) -> const T& {
+            [[unsafe]] { return *column.get_unchecked(index).as_raw_ptr(); }
+        };
         return {
             .slot             = slot,
-            .state            = states[index],
-            .position         = positions[index],
-            .velocity         = velocities[index],
-            .rotation         = rotations[index],
-            .color            = colors[index],
-            .alpha            = alphas[index],
-            .size             = sizes[index],
-            .lifetime         = lifetimes[index],
-            .random           = randoms[index],
-            .initial_lifetime = initial_lifetimes[index],
+            .state            = at_slot(states),
+            .position         = at_slot(positions),
+            .velocity         = at_slot(velocities),
+            .rotation         = at_slot(rotations),
+            .color            = at_slot(colors),
+            .alpha            = at_slot(alphas),
+            .size             = at_slot(sizes),
+            .lifetime         = at_slot(lifetimes),
+            .random           = at_slot(randoms),
+            .initial_lifetime = at_slot(initial_lifetimes),
         };
     }
 };

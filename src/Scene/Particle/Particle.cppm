@@ -3,6 +3,8 @@ export module wescene.particle;
 import eigen;
 import rstd;
 
+using rstd::trait_call;
+using rstd::any::TypeId;
 using rstd::collections::HashMap;
 
 using namespace rstd::prelude;
@@ -34,8 +36,8 @@ struct ParticleAttributeDescriptor {
     ParticleAttributeId          id;
     String                       debug_name;
     String                       owner;
-    rstd::any::TypeId            concrete_type;
-    rstd::any::TypeId            value_type;
+    TypeId                       concrete_type;
+    TypeId                       value_type;
     usize                        value_size {};
     usize                        value_alignment {};
     ParticleAttributeResetPolicy reset_policy { ParticleAttributeResetPolicy::DefaultValue };
@@ -62,19 +64,15 @@ struct ParticleAttribute {
     struct Api {
         using Trait = ParticleAttribute;
 
-        auto Descriptor() const -> ref<ParticleAttributeDescriptor> {
-            return rstd::trait_call<0>(this);
-        }
-        auto ConcreteType() const noexcept -> rstd::any::TypeId {
-            return rstd::trait_call<1>(this);
-        }
-        auto ValueType() const noexcept -> rstd::any::TypeId { return rstd::trait_call<2>(this); }
-        auto Len() const noexcept -> usize { return rstd::trait_call<3>(this); }
-        auto Capacity() const noexcept -> usize { return rstd::trait_call<4>(this); }
-        void Reserve(usize total_slots) { rstd::trait_call<5>(this, total_slots); }
-        void AppendDefaults(usize count) { rstd::trait_call<6>(this, count); }
-        void ResetSlots(slice<ParticleSlot> slots) { rstd::trait_call<7>(this, slots); }
-        void Clear() { rstd::trait_call<8>(this); }
+        auto Descriptor() const -> ref<ParticleAttributeDescriptor> { return trait_call<0>(this); }
+        auto ConcreteType() const noexcept -> TypeId { return trait_call<1>(this); }
+        auto ValueType() const noexcept -> TypeId { return trait_call<2>(this); }
+        auto Len() const noexcept -> usize { return trait_call<3>(this); }
+        auto Capacity() const noexcept -> usize { return trait_call<4>(this); }
+        void Reserve(usize total_slots) { trait_call<5>(this, total_slots); }
+        void AppendDefaults(usize count) { trait_call<6>(this, count); }
+        void ResetSlots(slice<ParticleSlot> slots) { trait_call<7>(this, slots); }
+        void Clear() { trait_call<8>(this); }
     };
 
     template<typename T>
@@ -90,10 +88,8 @@ struct ParticleAttributeFactory {
     struct Api {
         using Trait = ParticleAttributeFactory;
 
-        auto Descriptor() const -> ref<ParticleAttributeDescriptor> {
-            return rstd::trait_call<0>(this);
-        }
-        auto Create() const -> Box<dyn<ParticleAttribute>> { return rstd::trait_call<1>(this); }
+        auto Descriptor() const -> ref<ParticleAttributeDescriptor> { return trait_call<0>(this); }
+        auto Create() const -> Box<dyn<ParticleAttribute>> { return trait_call<1>(this); }
     };
 
     template<typename T>
@@ -114,7 +110,7 @@ struct ParticleAttributeKey {
 struct ParticleAttributeRequirement {
     ParticleAttributeId id;
     usize               schema_slot { usize::MAX };
-    rstd::any::TypeId   concrete_type;
+    TypeId              concrete_type;
 };
 
 template<typename Attribute>
@@ -122,7 +118,7 @@ auto RequireParticleAttribute(ParticleAttributeKey<Attribute> key) -> ParticleAt
     return {
         .id            = key.id,
         .schema_slot   = key.schema_slot,
-        .concrete_type = rstd::any::TypeId::of<Attribute>(),
+        .concrete_type = TypeId::of<Attribute>(),
     };
 }
 
@@ -141,8 +137,8 @@ public:
     auto Descriptor() const -> ref<ParticleAttributeDescriptor> {
         return ref<ParticleAttributeDescriptor>::from_raw_parts(rstd::addressof(m_descriptor));
     }
-    auto ConcreteType() const noexcept -> rstd::any::TypeId { return m_descriptor.concrete_type; }
-    auto ValueTypeId() const noexcept -> rstd::any::TypeId { return m_descriptor.value_type; }
+    auto ConcreteType() const noexcept -> TypeId { return m_descriptor.concrete_type; }
+    auto ValueTypeId() const noexcept -> TypeId { return m_descriptor.value_type; }
     auto Len() const noexcept -> usize { return m_values.len(); }
     auto Capacity() const noexcept -> usize { return m_values.capacity(); }
     void Reserve(usize total_slots) {
@@ -167,31 +163,31 @@ private:
     Vec<Value>                  m_values;
 };
 
-#define OWE_PARTICLE_VALUE_ATTRIBUTE(Name, Type)                                                   \
-    struct Name {                                                                                  \
-        using Value = Type;                                                                        \
-                                                                                                   \
-        Name(ParticleAttributeDescriptor descriptor, Value default_value)                          \
-            : storage(rstd::move(descriptor), rstd::move(default_value)) {}                        \
-                                                                                                   \
-        auto Descriptor() const -> ref<ParticleAttributeDescriptor> {                              \
-            return storage.Descriptor();                                                           \
-        }                                                                                          \
-        auto ConcreteType() const noexcept -> rstd::any::TypeId { return storage.ConcreteType(); } \
-        auto ValueType() const noexcept -> rstd::any::TypeId { return storage.ValueTypeId(); }     \
-        auto Len() const noexcept -> usize { return storage.Len(); }                               \
-        auto Capacity() const noexcept -> usize { return storage.Capacity(); }                     \
-        void Reserve(usize total_slots) { storage.Reserve(total_slots); }                          \
-        void AppendDefaults(usize count) { storage.AppendDefaults(count); }                        \
-        void ResetSlots(slice<ParticleSlot> slots) { storage.ResetSlots(slots); }                  \
-        void Clear() { storage.Clear(); }                                                          \
-        auto Values() const noexcept -> slice<Value> { return storage.Values(); }                  \
-        auto ValuesMut() noexcept -> mut_ref<Value[]> { return storage.ValuesMut(); }              \
-        auto CloneEmpty() const -> Name {                                                          \
-            return Name(storage.CloneDescriptor(), storage.DefaultValue());                        \
-        }                                                                                          \
-                                                                                                   \
-        ParticleValueAttributeStorage<Value> storage;                                              \
+#define OWE_PARTICLE_VALUE_ATTRIBUTE(Name, Type)                                        \
+    struct Name {                                                                       \
+        using Value = Type;                                                             \
+                                                                                        \
+        Name(ParticleAttributeDescriptor descriptor, Value default_value)               \
+            : storage(rstd::move(descriptor), rstd::move(default_value)) {}             \
+                                                                                        \
+        auto Descriptor() const -> ref<ParticleAttributeDescriptor> {                   \
+            return storage.Descriptor();                                                \
+        }                                                                               \
+        auto ConcreteType() const noexcept -> TypeId { return storage.ConcreteType(); } \
+        auto ValueType() const noexcept -> TypeId { return storage.ValueTypeId(); }     \
+        auto Len() const noexcept -> usize { return storage.Len(); }                    \
+        auto Capacity() const noexcept -> usize { return storage.Capacity(); }          \
+        void Reserve(usize total_slots) { storage.Reserve(total_slots); }               \
+        void AppendDefaults(usize count) { storage.AppendDefaults(count); }             \
+        void ResetSlots(slice<ParticleSlot> slots) { storage.ResetSlots(slots); }       \
+        void Clear() { storage.Clear(); }                                               \
+        auto Values() const noexcept -> slice<Value> { return storage.Values(); }       \
+        auto ValuesMut() noexcept -> mut_ref<Value[]> { return storage.ValuesMut(); }   \
+        auto CloneEmpty() const -> Name {                                               \
+            return Name(storage.CloneDescriptor(), storage.DefaultValue());             \
+        }                                                                               \
+                                                                                        \
+        ParticleValueAttributeStorage<Value> storage;                                   \
     }
 
 struct ParticleSlotState {
@@ -319,8 +315,8 @@ public:
             .id              = id,
             .debug_name      = String::make(name),
             .owner           = String::make(owner),
-            .concrete_type   = rstd::any::TypeId::of<Attribute>(),
-            .value_type      = rstd::any::TypeId::of<typename Attribute::Value>(),
+            .concrete_type   = TypeId::of<Attribute>(),
+            .value_type      = TypeId::of<typename Attribute::Value>(),
             .value_size      = usize(sizeof(typename Attribute::Value)),
             .value_alignment = usize(alignof(typename Attribute::Value)),
             .reset_policy    = reset_policy,
@@ -369,7 +365,6 @@ public:
 
     auto Len() const noexcept -> usize { return m_len; }
     auto StructureVersion() const noexcept -> u64 { return m_structure_version; }
-    auto ColumnVersion() const noexcept -> u64 { return m_column_version; }
     auto SlotStateKey() const noexcept -> ParticleAttributeKey<SlotStateAttribute> {
         return m_slot_state_key;
     }
@@ -385,7 +380,6 @@ public:
         if (! needs_reserve) return;
         for (auto& attribute : m_attributes) attribute->Reserve(total_slots);
         BumpStructureVersion();
-        BumpColumnVersion();
         CheckInvariant();
     }
 
@@ -400,7 +394,6 @@ public:
         }
         m_len += count;
         BumpStructureVersion();
-        BumpColumnVersion();
         CheckInvariant();
         return slots;
     }
@@ -427,7 +420,6 @@ public:
         m_len                 = usize();
         m_next_spawn_sequence = u64();
         BumpStructureVersion();
-        BumpColumnVersion();
         CheckInvariant();
     }
 
@@ -532,8 +524,7 @@ private:
             rstd::panic { "invalid particle attribute key" };
         }
         auto descriptor = m_attributes[key.schema_slot]->Descriptor();
-        if (descriptor->id != key.id ||
-            descriptor->concrete_type != rstd::any::TypeId::of<Attribute>()) {
+        if (descriptor->id != key.id || descriptor->concrete_type != TypeId::of<Attribute>()) {
             rstd::panic { "particle attribute key does not match storage" };
         }
     }
@@ -549,15 +540,9 @@ private:
         if (m_structure_version == u64()) m_structure_version = u64(1);
     }
 
-    void BumpColumnVersion() noexcept {
-        ++m_column_version;
-        if (m_column_version == u64()) m_column_version = u64(1);
-    }
-
     usize                                    m_len {};
     u64                                      m_next_spawn_sequence {};
     u64                                      m_structure_version { 1 };
-    u64                                      m_column_version { 1 };
     Vec<Box<dyn<ParticleAttribute>>>         m_attributes;
     ParticleAttributeKey<SlotStateAttribute> m_slot_state_key;
     ParticleAttributeKey<PositionAttribute>  m_position_key;
@@ -625,28 +610,48 @@ private:
     usize m_value { usize::MAX };
 };
 
-struct ParticleBoundColumn {
-    void* object { nullptr };
-    const void* (*read)(const void*) { nullptr };
-    void* (*write)(void*) { nullptr };
+class ParticleBoundAddress {
+public:
+    ParticleBoundAddress() = default;
+
+    static auto ReadOnly(const void* address) -> ParticleBoundAddress {
+        return ParticleBoundAddress(address, false);
+    }
+    static auto Writable(void* address) -> ParticleBoundAddress {
+        return ParticleBoundAddress(address, true);
+    }
+
+    inline auto Read() const noexcept -> const void* { return m_address; }
+    inline auto Write() const noexcept -> void* {
+        if (! m_writable) rstd::panic { "particle binding is read-only" };
+        return const_cast<void*>(m_address);
+    }
+
+private:
+    ParticleBoundAddress(const void* address, bool writable)
+        : m_address(address), m_writable(writable) {}
+
+    const void* m_address { nullptr };
+    bool        m_writable { false };
 };
 
-struct ParticleViewColumnLayout {
-    ParticleAttributeId id;
-    usize               schema_slot { usize::MAX };
-    rstd::any::TypeId   concrete_type;
-    ParticleBoundColumn (*bind)(ParticleStorage&, usize) { nullptr };
-    bool readable { false };
-    bool writable { false };
+struct ParticleBoundColumn {
+    void* object;
+    ParticleBoundAddress (*fetch)(void*);
+    ParticleBoundAddress address {};
+
+    void Refresh() { address = fetch(object); }
 };
 
 struct ParticleViewObjectLayout {
-    ParticleAttributeId id;
-    usize               schema_slot { usize::MAX };
-    rstd::any::TypeId   concrete_type;
-    void* (*bind)(ParticleStorage&, usize) { nullptr };
-    bool readable { false };
-    bool writable { false };
+    usize schema_slot;
+    bool  writable;
+};
+
+struct ParticleViewColumnLayout {
+    usize schema_slot;
+    bool  writable;
+    ParticleBoundColumn (*bind)(ParticleStorage&, usize, bool);
 };
 
 class ParticleViewLayout {
@@ -676,21 +681,17 @@ class ParticleViewCompiler {
 public:
     explicit ParticleViewCompiler(const ParticleSchema& schema)
         : m_schema(rstd::addressof(schema)),
-          m_layout(MakeColumnLayout(schema.SlotStateKey()),
-                   MakeColumnLayout(schema.PositionKey())) {}
+          m_layout(MakeColumnLayout(schema.SlotStateKey(), true),
+                   MakeColumnLayout(schema.PositionKey(), true)) {}
 
     void ReadBase(ParticleAttributeKey<SlotStateAttribute> key) {
-        ValidateBase(key, m_schema->SlotStateKey(), m_layout.m_state, false);
+        ValidateBase(key, m_schema->SlotStateKey());
     }
-    void WriteBase(ParticleAttributeKey<SlotStateAttribute> key) {
-        ValidateBase(key, m_schema->SlotStateKey(), m_layout.m_state, true);
-    }
+    void WriteBase(ParticleAttributeKey<SlotStateAttribute> key) { ReadBase(key); }
     void ReadBase(ParticleAttributeKey<PositionAttribute> key) {
-        ValidateBase(key, m_schema->PositionKey(), m_layout.m_position, false);
+        ValidateBase(key, m_schema->PositionKey());
     }
-    void WriteBase(ParticleAttributeKey<PositionAttribute> key) {
-        ValidateBase(key, m_schema->PositionKey(), m_layout.m_position, true);
-    }
+    void WriteBase(ParticleAttributeKey<PositionAttribute> key) { ReadBase(key); }
 
     template<typename Attribute>
     auto Read(ParticleAttributeKey<Attribute> key) -> ParticleReadIndex<Attribute> {
@@ -723,39 +724,34 @@ public:
 
 private:
     template<typename Attribute>
-    static auto ReadValues(const void* object) -> const void* {
-        return static_cast<const Attribute*>(object)->Values().as_raw_ptr();
+    static auto ReadValues(void* object) -> ParticleBoundAddress {
+        return ParticleBoundAddress::ReadOnly(
+            static_cast<const Attribute*>(object)->Values().as_raw_ptr());
     }
 
     template<typename Attribute>
-    static auto WriteValues(void* object) -> void* {
-        return static_cast<Attribute*>(object)->ValuesMut().as_raw_ptr();
+    static auto WriteValues(void* object) -> ParticleBoundAddress {
+        return ParticleBoundAddress::Writable(
+            static_cast<Attribute*>(object)->ValuesMut().as_raw_ptr());
     }
 
     template<typename Attribute>
-    static auto BindColumn(ParticleStorage& storage, usize schema_slot) -> ParticleBoundColumn {
+    static auto BindColumn(ParticleStorage& storage, usize schema_slot, bool writable)
+        -> ParticleBoundColumn {
         auto erased = storage.m_attributes[schema_slot].as_mut_ptr();
-        auto object = static_cast<Attribute*>(erased.as_raw_ptr());
         return ParticleBoundColumn {
-            .object = object,
-            .read   = &ReadValues<Attribute>,
-            .write  = &WriteValues<Attribute>,
+            .object = erased.as_raw_ptr(),
+            .fetch  = writable ? &WriteValues<Attribute> : &ReadValues<Attribute>,
         };
     }
 
     template<typename Attribute>
-    static auto BindObject(ParticleStorage& storage, usize schema_slot) -> void* {
-        auto erased = storage.m_attributes[schema_slot].as_mut_ptr();
-        return static_cast<Attribute*>(erased.as_raw_ptr());
-    }
-
-    template<typename Attribute>
-    static auto MakeColumnLayout(ParticleAttributeKey<Attribute> key) -> ParticleViewColumnLayout {
+    static auto MakeColumnLayout(ParticleAttributeKey<Attribute> key, bool writable)
+        -> ParticleViewColumnLayout {
         return {
-            .id            = key.id,
-            .schema_slot   = key.schema_slot,
-            .concrete_type = rstd::any::TypeId::of<Attribute>(),
-            .bind          = &BindColumn<Attribute>,
+            .schema_slot = key.schema_slot,
+            .writable    = writable,
+            .bind        = &BindColumn<Attribute>,
         };
     }
 
@@ -767,16 +763,14 @@ private:
     }
 
     template<typename Attribute>
-    void ValidateBase(ParticleAttributeKey<Attribute> key, ParticleAttributeKey<Attribute> expected,
-                      ParticleViewColumnLayout& layout, bool write) {
+    void ValidateBase(ParticleAttributeKey<Attribute> key,
+                      ParticleAttributeKey<Attribute> expected) {
         Validate(key);
         if (m_error.is_some()) return;
         if (key.id != expected.id || key.schema_slot != expected.schema_slot) {
             SetError("particle base attribute does not match schema"_str);
             return;
         }
-        layout.readable = true;
-        layout.writable = layout.writable || write;
     }
 
     bool IsBaseSlot(usize schema_slot) const noexcept {
@@ -792,41 +786,30 @@ private:
             SetError("particle base attribute must use base view access"_str);
             return usize::MAX;
         }
-        for (usize index {}; index < m_layout.m_columns.len(); ++index) {
-            auto& column = m_layout.m_columns[index];
-            if (column.schema_slot != key.schema_slot) continue;
-            column.readable = true;
-            column.writable = column.writable || write;
-            return index;
-        }
-        auto layout     = MakeColumnLayout(key);
-        layout.readable = true;
-        layout.writable = write;
-        auto index      = m_layout.m_columns.len();
-        m_layout.m_columns.emplace_back(rstd::move(layout));
-        return index;
+        return AddBinding(m_layout.m_columns, MakeColumnLayout(key, write));
     }
 
     template<typename Attribute>
     auto CompileObject(ParticleAttributeKey<Attribute> key, bool write) -> usize {
         Validate(key);
         if (m_error.is_some()) return usize::MAX;
-        for (usize index {}; index < m_layout.m_objects.len(); ++index) {
-            auto& object = m_layout.m_objects[index];
-            if (object.schema_slot != key.schema_slot) continue;
-            object.readable = true;
-            object.writable = object.writable || write;
+        return AddBinding(m_layout.m_objects,
+                          ParticleViewObjectLayout {
+                              .schema_slot = key.schema_slot,
+                              .writable    = write,
+                          });
+    }
+
+    template<typename Entry>
+    static auto AddBinding(Vec<Entry>& entries, Entry entry) -> usize {
+        for (usize index {}; index < entries.len(); ++index) {
+            auto& current = entries[index];
+            if (current.schema_slot != entry.schema_slot) continue;
+            current.writable |= entry.writable;
             return index;
         }
-        auto index = m_layout.m_objects.len();
-        m_layout.m_objects.emplace_back(ParticleViewObjectLayout {
-            .id            = key.id,
-            .schema_slot   = key.schema_slot,
-            .concrete_type = rstd::any::TypeId::of<Attribute>(),
-            .bind          = &BindObject<Attribute>,
-            .readable      = true,
-            .writable      = write,
-        });
+        auto index = entries.len();
+        entries.emplace_back(entry);
         return index;
     }
 
@@ -858,7 +841,8 @@ public:
             rstd::panic { "invalid particle read index" };
         }
         return slice<typename Attribute::Value>::from_raw_parts(
-            static_cast<const typename Attribute::Value*>(m_columns[index.m_value]), m_len);
+            static_cast<const typename Attribute::Value*>(m_columns[index.m_value].address.Read()),
+            m_len);
     }
 
     template<typename Attribute>
@@ -867,15 +851,15 @@ public:
             rstd::panic { "invalid particle object read index" };
         }
         return ref<Attribute>::from_raw_parts(
-            static_cast<const Attribute*>(m_objects[index.m_value]));
+            static_cast<const Attribute*>(m_objects[index.m_value].Read()));
     }
 
 private:
     friend class ParticleViewBinding;
 
     ParticleReadView(usize len, u64 generation, const ParticleSlotState* states,
-                     const Eigen::Vector3f* positions, slice<const void*> columns,
-                     slice<const void*> objects)
+                     const Eigen::Vector3f* positions, slice<ParticleBoundColumn> columns,
+                     slice<ParticleBoundAddress> objects)
         : m_len(len),
           m_generation(generation),
           m_states(states),
@@ -883,12 +867,12 @@ private:
           m_columns(columns),
           m_objects(objects) {}
 
-    usize                    m_len {};
-    u64                      m_generation {};
-    const ParticleSlotState* m_states { nullptr };
-    const Eigen::Vector3f*   m_positions { nullptr };
-    slice<const void*>       m_columns;
-    slice<const void*>       m_objects;
+    usize                       m_len {};
+    u64                         m_generation {};
+    const ParticleSlotState*    m_states { nullptr };
+    const Eigen::Vector3f*      m_positions { nullptr };
+    slice<ParticleBoundColumn>  m_columns;
+    slice<ParticleBoundAddress> m_objects;
 };
 
 class ParticleWriteView {
@@ -914,7 +898,8 @@ public:
             rstd::panic { "invalid particle read index" };
         }
         return slice<typename Attribute::Value>::from_raw_parts(
-            static_cast<const typename Attribute::Value*>(m_columns[index.m_value]), m_len);
+            static_cast<const typename Attribute::Value*>(m_columns[index.m_value].address.Read()),
+            m_len);
     }
 
     template<typename Attribute>
@@ -923,7 +908,8 @@ public:
             rstd::panic { "invalid particle write index" };
         }
         return mut_ref<typename Attribute::Value[]>::from_raw_parts(
-            static_cast<typename Attribute::Value*>(m_columns[index.m_value]), m_len);
+            static_cast<typename Attribute::Value*>(m_columns[index.m_value].address.Write()),
+            m_len);
     }
 
     template<typename Attribute>
@@ -932,7 +918,7 @@ public:
             rstd::panic { "invalid particle object read index" };
         }
         return ref<Attribute>::from_raw_parts(
-            static_cast<const Attribute*>(m_objects[index.m_value]));
+            static_cast<const Attribute*>(m_objects[index.m_value].Read()));
     }
 
     template<typename Attribute>
@@ -941,14 +927,15 @@ public:
             rstd::panic { "invalid particle object write index" };
         }
         return mut_ref<Attribute>::from_raw_parts(
-            static_cast<Attribute*>(m_objects[index.m_value]));
+            static_cast<Attribute*>(m_objects[index.m_value].Write()));
     }
 
 private:
     friend class ParticleViewBinding;
 
     ParticleWriteView(usize len, u64 generation, ParticleSlotState* states,
-                      Eigen::Vector3f* positions, slice<void*> columns, slice<void*> objects)
+                      Eigen::Vector3f* positions, slice<ParticleBoundColumn> columns,
+                      slice<ParticleBoundAddress> objects)
         : m_len(len),
           m_generation(generation),
           m_states(states),
@@ -956,82 +943,78 @@ private:
           m_columns(columns),
           m_objects(objects) {}
 
-    usize              m_len {};
-    u64                m_generation {};
-    ParticleSlotState* m_states { nullptr };
-    Eigen::Vector3f*   m_positions { nullptr };
-    slice<void*>       m_columns;
-    slice<void*>       m_objects;
+    usize                       m_len {};
+    u64                         m_generation {};
+    ParticleSlotState*          m_states { nullptr };
+    Eigen::Vector3f*            m_positions { nullptr };
+    slice<ParticleBoundColumn>  m_columns;
+    slice<ParticleBoundAddress> m_objects;
 };
 
 class ParticleViewBinding {
 public:
     ParticleViewBinding(const ParticleViewLayout& layout, ParticleStorage& storage)
         : m_storage(rstd::addressof(storage)),
-          m_state(layout.m_state.bind(storage, layout.m_state.schema_slot)),
-          m_position(layout.m_position.bind(storage, layout.m_position.schema_slot)),
+          m_state(BindColumn(layout.m_state)),
+          m_position(BindColumn(layout.m_position)),
           m_columns(Vec<ParticleBoundColumn>::with_capacity(layout.m_columns.len())),
-          m_read_columns(Vec<const void*>::with_capacity(layout.m_columns.len())),
-          m_write_columns(Vec<void*>::with_capacity(layout.m_columns.len())),
-          m_read_objects(Vec<const void*>::with_capacity(layout.m_objects.len())),
-          m_write_objects(Vec<void*>::with_capacity(layout.m_objects.len())) {
+          m_objects(Vec<ParticleBoundAddress>::with_capacity(layout.m_objects.len())) {
         for (const auto& column : layout.m_columns) {
-            m_columns.emplace_back(column.bind(storage, column.schema_slot));
+            m_columns.emplace_back(BindColumn(column));
         }
         for (const auto& object : layout.m_objects) {
-            auto value = object.bind(storage, object.schema_slot);
-            m_read_objects.emplace_back(value);
-            m_write_objects.emplace_back(value);
+            auto& attribute = storage.m_attributes[object.schema_slot];
+            m_objects.emplace_back(
+                object.writable
+                    ? ParticleBoundAddress::Writable(attribute.as_mut_ptr().as_raw_ptr())
+                    : ParticleBoundAddress::ReadOnly(attribute.as_ref().as_raw_ptr()));
         }
         Refresh();
     }
 
     auto Read() -> ParticleReadView {
         Refresh();
-        return ParticleReadView(
-            m_storage->Len(),
-            m_storage->ColumnVersion(),
-            static_cast<const ParticleSlotState*>(m_state.read(m_state.object)),
-            static_cast<const Eigen::Vector3f*>(m_position.read(m_position.object)),
-            m_read_columns.as_slice(),
-            m_read_objects.as_slice());
+        return ParticleReadView(m_len,
+                                m_version,
+                                static_cast<const ParticleSlotState*>(m_state.address.Read()),
+                                static_cast<const Eigen::Vector3f*>(m_position.address.Read()),
+                                m_columns.as_slice(),
+                                m_objects.as_slice());
     }
 
     auto Write() -> ParticleWriteView {
         Refresh();
-        return ParticleWriteView(m_storage->Len(),
-                                 m_storage->ColumnVersion(),
-                                 static_cast<ParticleSlotState*>(m_state.write(m_state.object)),
-                                 static_cast<Eigen::Vector3f*>(m_position.write(m_position.object)),
-                                 m_write_columns.as_slice(),
-                                 m_write_objects.as_slice());
+        return ParticleWriteView(m_len,
+                                 m_version,
+                                 static_cast<ParticleSlotState*>(m_state.address.Write()),
+                                 static_cast<Eigen::Vector3f*>(m_position.address.Write()),
+                                 m_columns.as_slice(),
+                                 m_objects.as_slice());
     }
 
 private:
-    void Refresh() {
-        auto version = m_storage->ColumnVersion();
-        if (m_version == version && m_len == m_storage->Len()) return;
-
-        m_read_columns.clear();
-        m_write_columns.clear();
-        for (auto& column : m_columns) {
-            m_read_columns.emplace_back(column.read(column.object));
-            m_write_columns.emplace_back(column.write(column.object));
-        }
-        m_version = version;
-        m_len     = m_storage->Len();
+    auto BindColumn(const ParticleViewColumnLayout& column) -> ParticleBoundColumn {
+        return column.bind(*m_storage, column.schema_slot, column.writable);
     }
 
-    ParticleStorage*         m_storage;
-    ParticleBoundColumn      m_state;
-    ParticleBoundColumn      m_position;
-    Vec<ParticleBoundColumn> m_columns;
-    Vec<const void*>         m_read_columns;
-    Vec<void*>               m_write_columns;
-    Vec<const void*>         m_read_objects;
-    Vec<void*>               m_write_objects;
-    u64                      m_version {};
-    usize                    m_len { usize::MAX };
+    void Refresh() {
+        auto version = m_storage->StructureVersion();
+        if (m_version == version) return;
+
+        m_state.Refresh();
+        m_position.Refresh();
+        for (auto& column : m_columns) column.Refresh();
+        m_len     = m_storage->Len();
+        m_version = version;
+    }
+
+    ParticleStorage*          m_storage;
+    ParticleBoundColumn       m_state;
+    ParticleBoundColumn       m_position;
+    Vec<ParticleBoundColumn>  m_columns;
+    Vec<ParticleBoundAddress> m_objects;
+    u64                       m_version {};
+    usize                     m_len {};
 };
 
 class ParticleSlotReader {

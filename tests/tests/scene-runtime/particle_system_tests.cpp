@@ -30,6 +30,7 @@ struct TemperatureAttribute {
     using Value = float;
 
     static inline usize values_mut_calls {};
+    static inline usize values_calls {};
 
     TemperatureAttribute(particle::ParticleAttributeDescriptor descriptor, Value default_value)
         : storage(rstd::move(descriptor), default_value) {}
@@ -45,7 +46,10 @@ struct TemperatureAttribute {
     void AppendDefaults(usize count) { storage.AppendDefaults(count); }
     void ResetSlots(slice<particle::ParticleSlot> slots) { storage.ResetSlots(slots); }
     void Clear() { storage.Clear(); }
-    auto Values() const noexcept -> slice<Value> { return storage.Values(); }
+    auto Values() const noexcept -> slice<Value> {
+        ++values_calls;
+        return storage.Values();
+    }
     auto ValuesMut() noexcept -> mut_ref<Value[]> {
         ++values_mut_calls;
         return storage.ValuesMut();
@@ -282,28 +286,65 @@ TEST(ParticleSchema, RejectsMissingProgramRequirementsDuringPrepare) {
 TEST(ParticleView, RefreshesBoundColumnsAfterStructuralMutation) {
     particle::ParticleSchemaBuilder builder;
     auto temperature = Register<TemperatureAttribute>(builder, "temperature"_str, "test"_str, 1.0f);
+    auto humidity    = Register<TemperatureAttribute>(builder, "humidity"_str, "test"_str, 2.0f);
     auto schema      = rstd::move(builder).Build();
     particle::ParticleViewCompiler compiler(schema);
-    auto                           temperature_index = compiler.Write(temperature);
-    auto                           layout_result     = rstd::move(compiler).Finish();
+    auto                           temperature_read   = compiler.Read(temperature);
+    auto                           temperature_index  = compiler.Write(temperature);
+    auto                           humidity_read      = compiler.Read(humidity);
+    auto                           temperature_object = compiler.WriteObject(temperature);
+    auto                           humidity_object    = compiler.ReadObject(humidity);
+    auto                           layout_result      = rstd::move(compiler).Finish();
     ASSERT_TRUE(layout_result.is_ok());
     auto                          layout  = rstd::move(layout_result).unwrap();
     auto                          storage = schema.CreateStorage();
     particle::ParticleViewBinding binding(layout, storage);
     TemperatureAttribute::values_mut_calls = usize();
+    TemperatureAttribute::values_calls     = usize();
 
-    auto slot                                            = storage.AppendSlot();
-    binding.Write().Write(temperature_index)[slot.index] = 2.0f;
-    EXPECT_FLOAT_EQ(binding.Write().Write(temperature_index)[slot.index], 2.0f);
+    auto slot                                 = storage.AppendSlot();
+    auto view                                 = binding.Write();
+    view.Write(temperature_index)[slot.index] = 4.0f;
+    view.PositionsMut()[slot.index].x()       = 3.0f;
+    view.StatesMut()[slot.index].active       = true;
+    auto  epoch                               = view.Generation();
+    auto* temperature_address                 = view.WriteObject(temperature_object).as_raw_ptr();
+    auto* humidity_address = binding.Read().ReadObject(humidity_object).as_raw_ptr();
+    EXPECT_FLOAT_EQ(binding.Read().Read(temperature_read)[slot.index], 4.0f);
+    EXPECT_FLOAT_EQ(binding.Read().Read(humidity_read)[slot.index], 2.0f);
+    EXPECT_FLOAT_EQ(binding.Read().Positions()[slot.index].x(), 3.0f);
+    EXPECT_TRUE(binding.Read().States()[slot.index].active);
     EXPECT_EQ(TemperatureAttribute::values_mut_calls, usize(1));
+    EXPECT_EQ(TemperatureAttribute::values_calls, usize(1));
 
     storage.ResetSlot(slot);
-    EXPECT_FLOAT_EQ(binding.Write().Write(temperature_index)[slot.index], 1.0f);
+    EXPECT_EQ(binding.Read().Generation(), epoch);
+    EXPECT_FLOAT_EQ(binding.Read().Read(temperature_read)[slot.index], 1.0f);
+    EXPECT_FALSE(binding.Read().States()[slot.index].active);
     EXPECT_EQ(TemperatureAttribute::values_mut_calls, usize(1));
+    EXPECT_EQ(TemperatureAttribute::values_calls, usize(1));
+
+    storage.Reserve(temperature_address->Capacity() + usize(1));
+    EXPECT_NE(binding.Read().Generation(), epoch);
+    EXPECT_EQ(binding.Read().Len(), usize(1));
+    EXPECT_EQ(binding.Read().ReadObject(humidity_object).as_raw_ptr(), humidity_address);
+    EXPECT_EQ(binding.Write().WriteObject(temperature_object).as_raw_ptr(), temperature_address);
+    EXPECT_FLOAT_EQ(binding.Read().Read(temperature_read)[slot.index], 1.0f);
+    EXPECT_EQ(TemperatureAttribute::values_mut_calls, usize(2));
+    EXPECT_EQ(TemperatureAttribute::values_calls, usize(2));
 
     (void)storage.AppendSlot();
-    (void)binding.Write().Write(temperature_index);
-    EXPECT_EQ(TemperatureAttribute::values_mut_calls, usize(2));
+    EXPECT_EQ(binding.Read().Read(temperature_read).len(), usize(2));
+    EXPECT_EQ(binding.Read().Positions().len(), usize(2));
+    EXPECT_EQ(TemperatureAttribute::values_mut_calls, usize(3));
+    EXPECT_EQ(TemperatureAttribute::values_calls, usize(3));
+
+    storage.Clear();
+    EXPECT_TRUE(binding.Read().Read(temperature_read).is_empty());
+    EXPECT_TRUE(binding.Read().States().is_empty());
+    EXPECT_EQ(binding.Read().ReadObject(humidity_object).as_raw_ptr(), humidity_address);
+    EXPECT_EQ(TemperatureAttribute::values_mut_calls, usize(4));
+    EXPECT_EQ(TemperatureAttribute::values_calls, usize(4));
 }
 
 TEST(ParticleSlotEvents, CombinesTransitionsInStableSlotOrder) {
