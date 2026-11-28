@@ -1057,6 +1057,18 @@ void SceneAnimationPlayback::Advance(double runtime, Vec<SceneAnimationEvent>& o
         m_playing          = false;
     }
 
+    if (delta > 0.0 && end > 0.0 && now >= end) {
+        if (m_loop || m_mirror) {
+            const double first = next_animation_pass(end, m_previous_frame, period);
+            if (first <= now) {
+                const auto count = f64((now - first) / period).floor() + f64(1.0);
+                m_ended_count += rstd::as_cast<u64>(count);
+            }
+        } else if (m_previous_frame < end) {
+            ++m_ended_count;
+        }
+    }
+
     struct Pass {
         double              at { 0.0 };
         SceneAnimationEvent event;

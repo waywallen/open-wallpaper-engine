@@ -354,6 +354,19 @@ Option<float> ScriptValueAsFloat(const script::ScriptValue& value) {
     return None();
 }
 
+namespace
+{
+void ApplyPuppetAnimationValue(SceneAnimationLayer& state, ref<str> name, float value) {
+    if (! f32(value).is_finite()) return;
+    if (name == "visible"_str)
+        state.SetVisible(value >= 0.5f);
+    else if (name == "blend"_str)
+        state.SetBlend(value);
+    else if (name == "rate"_str && value > 0.0f)
+        state.SetRate(value);
+}
+} // namespace
+
 void WirePuppetAnimationScripts(SceneLayerBuildContext& context, SceneNode* node,
                                 Arc<PuppetLayer>                     puppet,
                                 slice<wpscene::PuppetAnimationLayer> layers) {
@@ -382,10 +395,41 @@ void WirePuppetAnimationScripts(SceneLayerBuildContext& context, SceneNode* node
         const auto& layer = layers[index];
         auto        state = states[index].clone();
         for (const auto& spec : layer.field_bindings.Entries()) {
-            if (spec.script.is_none()) continue;
             if (spec.field != "visible"_str && spec.field != "blend"_str &&
                 spec.field != "rate"_str)
                 continue;
+            auto apply = [state = state.clone(), name = spec.field.clone()](float value) {
+                ApplyPuppetAnimationValue(*state, name.as_str(), value);
+            };
+            Option<Json> initial_value;
+            if (spec.user.is_some()) {
+                auto key = CanonicalSceneUserPropertyKey(spec.user->as_str());
+                if (context.user_properties.is_some()) {
+                    auto property = (*context.user_properties)->get(key);
+                    if (property.is_some()) {
+                        auto value = ResolveSceneUserPropertyScalar(**property);
+                        if (value.is_some() && f32(*value).is_finite()) {
+                            apply(*value);
+                            if (spec.field == "visible"_str)
+                                initial_value = Some(rstd::into<Json>(state->Visible()));
+                            else if (spec.field == "blend"_str)
+                                initial_value = Some(rstd::into<Json>(f32(state->Blend())));
+                            else
+                                initial_value = Some(rstd::into<Json>(f32(state->Rate())));
+                        }
+                    }
+                }
+                context.scene->RegisterUserPropertyBinding(
+                    String::make(key),
+                    Box<dyn<FnMut<void(ref<Json>)>>>::make(
+                        [state = state.clone(), name = spec.field.clone()](ref<Json> property) {
+                            if (auto value = ResolveSceneUserPropertyScalar(*property);
+                                value.is_some())
+                                ApplyPuppetAnimationValue(*state, name.as_str(), *value);
+                        }),
+                    context.scene->RegisterNode(*node));
+            }
+            if (spec.script.is_none()) continue;
             auto                                track = state->FieldAnimation(spec.field.as_str());
             Option<Arc<SceneAnimationPlayback>> playback;
             if (track.is_some())
@@ -399,26 +443,17 @@ void WirePuppetAnimationScripts(SceneLayerBuildContext& context, SceneNode* node
                 utils::genSha1(rstd::as_bytes(source.source.as_str().as_bytes())).as_str(),
                 spec.field == "visible"_str ? script::FieldKind::Bool : script::FieldKind::Scalar,
                 spec.ScriptProperties(),
-                source.initial_value,
+                initial_value.is_some() ? *initial_value : source.initial_value,
                 script::ScriptBindingContext::ForAnimationLayer(
                     node, spec.field.as_str(), state.clone(), rstd::move(playback)),
                 context.script_initialization);
             if (! field) continue;
             SetScriptInitializationOrder(context, *field, node);
             TrackFieldScript(context, field);
-            scripts.AddActuator({ field,
-                                  [state = state.clone(),
-                                   name  = spec.field.clone()](const script::ScriptValue& value) {
-                                      if (auto result = ScriptValueAsFloat(value);
-                                          result.is_some()) {
-                                          if (name == "visible"_str)
-                                              state->SetVisible(*result >= 0.5f);
-                                          else if (name == "blend"_str)
-                                              state->SetBlend(*result);
-                                          else if (name == "rate"_str)
-                                              state->SetRate(*result);
-                                      }
-                                  } });
+            scripts.AddActuator(
+                { field, [apply = rstd::move(apply)](const script::ScriptValue& value) {
+                     if (auto result = ScriptValueAsFloat(value); result.is_some()) apply(*result);
+                 } });
         }
     }
 }

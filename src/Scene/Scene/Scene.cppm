@@ -1573,6 +1573,7 @@ public:
     bool     StartsPaused() const { return m_start_paused; }
     double   Duration() const;
     double   PositionSeconds() const { return m_position_seconds; }
+    u64      EndedCount() const { return m_ended_count; }
     ref<str> Name() const { return m_clip->Name(); }
     auto     Sample() const -> SceneAnimationSample;
     auto     Clip() const -> Arc<SceneAnimationClip> { return m_clip.clone(); }
@@ -1587,6 +1588,7 @@ private:
     Option<double>          m_last_runtime;
     double                  m_position_seconds { 0.0 };
     double                  m_previous_frame { -0.5 };
+    u64                     m_ended_count {};
 };
 
 struct SceneAnimationTrack {

@@ -4947,6 +4947,78 @@ TEST(ScriptAnimation, NamedPuppetLayerUsesFieldPlaybackAndSample) {
     EXPECT_FALSE(playback->IsPlaying());
 }
 
+TEST(ScriptAnimation, NamedPuppetLayerNotifiesOnNaturalEnd) {
+    auto root = Arc<owe::SceneNode>::make();
+    auto node = Arc<owe::SceneNode>::make();
+    root->AppendChild(node.clone());
+    auto clip     = Arc<owe::SceneAnimationClip>::make(owe::SceneAnimationClipSpec {
+        .fps = 10.0f,
+        .end = i32(10),
+    });
+    auto playback = Arc<owe::SceneAnimationPlayback>::make(rstd::move(clip));
+    auto layer    = Arc<owe::SceneAnimationLayer>::make(String::make("Offset"_str));
+    layer->SetPlayback(Some(playback.clone()));
+
+    JsRuntime rt;
+    auto*     script = rt.MakeFieldScript(
+        R"JS(
+            let ends = 0;
+            export function init() {
+                const layer = thisObject;
+                layer.addEndedCallback(() => {
+                    if (thisObject !== layer) throw new Error("lost callback context");
+                    ends++;
+                    layer.play();
+                    layer.setFrame(5);
+                });
+            }
+            export function update() { return ends; }
+        )JS"_str,
+        "test/puppet_animation_ended"_str,
+        FieldKind::Scalar,
+        owe::MakeObject(),
+        owe::IntoJson(0),
+        ScriptBindingContext::ForAnimationLayer(node.as_ptr(), "blend"_str, layer.clone(), None()));
+    ASSERT_NE(script, nullptr);
+    rt.SetSceneRoot(root.as_ptr());
+
+    Vec<owe::SceneAnimationEvent> events;
+    playback->Advance(0.0, events);
+    playback->SetFrame(i32(10));
+    playback->Advance(0.25, events);
+    rt.TickAll();
+    EXPECT_DOUBLE_EQ(LastScalar(script), 0.0);
+
+    playback->Play();
+    playback->Advance(1.25, events);
+    rt.TickAll();
+    EXPECT_DOUBLE_EQ(LastScalar(script), 1.0);
+    EXPECT_EQ(playback->Frame(), i32(5));
+    EXPECT_TRUE(playback->IsPlaying());
+    playback->Advance(1.75, events);
+    rt.TickAll();
+    EXPECT_DOUBLE_EQ(LastScalar(script), 2.0);
+    rt.TickAll();
+    EXPECT_DOUBLE_EQ(LastScalar(script), 2.0);
+}
+
+TEST(SceneAnimationPlayback, CountsEveryLoopEndAndOnlyTheFarEndInMirror) {
+    for (auto mode : array<ref<str>, 2> { "loop"_str, "mirror"_str }) {
+        auto clip = Arc<owe::SceneAnimationClip>::make(owe::SceneAnimationClipSpec {
+            .mode = String::make(mode),
+            .fps  = 10.0f,
+            .end  = i32(10),
+        });
+        owe::SceneAnimationPlayback   playback(rstd::move(clip));
+        Vec<owe::SceneAnimationEvent> events;
+        playback.Advance(0.0, events);
+        playback.Advance(2.0, events);
+        EXPECT_EQ(playback.EndedCount(), mode == "loop"_str ? u64(2) : u64(1));
+        playback.Advance(5.0, events);
+        EXPECT_EQ(playback.EndedCount(), mode == "loop"_str ? u64(5) : u64(3));
+    }
+}
+
 TEST(ScriptAnimation, TimerKeepsCurrentPropertyAnimation) {
     owe::SceneNode layer;
     auto           clip     = Arc<owe::SceneAnimationClip>::make(owe::SceneAnimationClipSpec {

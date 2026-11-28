@@ -214,29 +214,37 @@ struct VideoEndedCallback {
     JSValue                       function { JS_UNDEFINED };
 };
 
+struct AnimationEndedCallback {
+    Arc<SceneAnimationPlayback>   playback;
+    Option<Arc<ScriptLayerState>> target;
+    u64                           seen;
+    JSValue                       function { JS_UNDEFINED };
+};
+
 struct FieldScript::Impl {
-    JsRuntime::Impl*        rt { nullptr };
-    JSContext*              ctx { nullptr };
-    String                  sha;
-    FieldKind               kind { FieldKind::Unknown };
-    JSValue                 module_ns { JS_UNDEFINED };
-    JSValue                 init_fn { JS_UNDEFINED };
-    JSValue                 update_fn { JS_UNDEFINED };
-    JSValue                 animation_event_fn { JS_UNDEFINED };
-    JSValue                 deferred_module { JS_UNDEFINED };
-    Vec<VideoEndedCallback> video_ended_callbacks;
-    Option<Json>            deferred_properties;
-    Option<Json>            deferred_initial_value;
-    bool                    update_takes_arg { false };
-    bool                    init_done { false };
-    bool                    init_in_progress { false };
-    bool                    init_deferred { false };
-    bool                    event_value_override { false };
-    rstd::uint64_t          initialization_order { 0 };
-    JSValue                 current_value { JS_UNDEFINED };
-    ScriptValue             last_value;
-    bool                    alive { true };
-    bool                    error_logged { false };
+    JsRuntime::Impl*            rt { nullptr };
+    JSContext*                  ctx { nullptr };
+    String                      sha;
+    FieldKind                   kind { FieldKind::Unknown };
+    JSValue                     module_ns { JS_UNDEFINED };
+    JSValue                     init_fn { JS_UNDEFINED };
+    JSValue                     update_fn { JS_UNDEFINED };
+    JSValue                     animation_event_fn { JS_UNDEFINED };
+    JSValue                     deferred_module { JS_UNDEFINED };
+    Vec<VideoEndedCallback>     video_ended_callbacks;
+    Vec<AnimationEndedCallback> animation_ended_callbacks;
+    Option<Json>                deferred_properties;
+    Option<Json>                deferred_initial_value;
+    bool                        update_takes_arg { false };
+    bool                        init_done { false };
+    bool                        init_in_progress { false };
+    bool                        init_deferred { false };
+    bool                        event_value_override { false };
+    rstd::uint64_t              initialization_order { 0 };
+    JSValue                     current_value { JS_UNDEFINED };
+    ScriptValue                 last_value;
+    bool                        alive { true };
+    bool                        error_logged { false };
     // Layer-B: the SceneNode this script's `thisLayer` resolves to. Null →
     // fall back to the generic JS stub. `wrapped_layer` caches the JSValue
     // wrapper so per-frame swap doesn't reallocate.
@@ -2659,15 +2667,43 @@ JSValue WrapAnimationLayer(JSContext* ctx, Option<Arc<owe::SceneAnimationPlaybac
 
 static JSClassID s_named_animation_layer_class_id = 0;
 
+struct NamedAnimationLayerHandle {
+    Arc<owe::SceneAnimationLayer> layer;
+    Option<Arc<ScriptLayerState>> owner;
+};
+
 void NamedAnimationLayerFinalizer(JSRuntime*, JSValue value) {
-    delete static_cast<Arc<owe::SceneAnimationLayer>*>(
+    delete static_cast<NamedAnimationLayerHandle*>(
         JS_GetOpaque(value, s_named_animation_layer_class_id));
 }
 
 owe::SceneAnimationLayer* GetNamedAnimationLayer(JSValueConst value) {
-    auto* layer = static_cast<Arc<owe::SceneAnimationLayer>*>(
+    auto* handle = static_cast<NamedAnimationLayerHandle*>(
         JS_GetOpaque(value, s_named_animation_layer_class_id));
-    return layer ? layer->as_ptr().as_raw_ptr() : nullptr;
+    return handle && (handle->owner.is_none() || (*handle->owner)->node != nullptr)
+               ? handle->layer.as_ptr().as_raw_ptr()
+               : nullptr;
+}
+
+JSValue NamedLayerAddEndedCallback(JSContext* ctx, JSValueConst value, int argc,
+                                   JSValueConst* argv) {
+    if (argc == 0 || ! JS_IsFunction(ctx, argv[0]))
+        return JS_ThrowTypeError(ctx, "addEndedCallback requires a function");
+    auto* host  = static_cast<EngineHostState*>(JS_GetContextOpaque(ctx));
+    auto* layer = GetNamedAnimationLayer(value);
+    if (! host || ! host->active_field_script || ! layer) return JS_UNDEFINED;
+    auto playback = layer->Playback();
+    if (playback.is_none()) return JS_UNDEFINED;
+    auto* handle = static_cast<NamedAnimationLayerHandle*>(
+        JS_GetOpaque(value, s_named_animation_layer_class_id));
+    auto seen = (*playback)->EndedCount();
+    host->active_field_script->m_impl->animation_ended_callbacks.push({
+        .playback = rstd::move(*playback),
+        .target   = handle->owner.clone(),
+        .seen     = seen,
+        .function = JS_DupValue(ctx, argv[0]),
+    });
+    return JS_UNDEFINED;
 }
 
 JSValue NamedLayerGetBlend(JSContext* ctx, JSValueConst value) {
@@ -2760,23 +2796,25 @@ JSValue NamedLayerSetFrame(JSContext* ctx, JSValueConst value, int argc, JSValue
 
 JSValue NamedAnimationLayerGetAnimation(JSContext* ctx, JSValueConst value, int argc,
                                         JSValueConst* argv) {
-    auto* layer = static_cast<Arc<owe::SceneAnimationLayer>*>(
-        JS_GetOpaque(value, s_named_animation_layer_class_id));
+    auto* layer = GetNamedAnimationLayer(value);
     if (! layer) return JS_UNDEFINED;
     if (argc == 0 || JS_IsUndefined(argv[0]))
         return WrapAnimation(ctx, ActivePropertyAnimation(ctx, argc, argv));
     const char* name = JS_ToCString(ctx, argv[0]);
     if (! name) return JS_EXCEPTION;
-    auto animation = (*layer)->NamedAnimation(rstd::cppstd::as_str(name).unwrap());
+    auto animation = layer->NamedAnimation(rstd::cppstd::as_str(name).unwrap());
     JS_FreeCString(ctx, name);
     if (animation.is_none()) return JS_UNDEFINED;
     return WrapAnimation(ctx, rstd::move(animation));
 }
 
-JSValue WrapNamedAnimationLayer(JSContext* ctx, Arc<owe::SceneAnimationLayer> layer) {
+JSValue WrapNamedAnimationLayer(JSContext* ctx, Arc<owe::SceneAnimationLayer> layer,
+                                owe::SceneNode* node) {
     JSValue object = JS_NewObjectClass(ctx, s_named_animation_layer_class_id);
     if (JS_IsException(object)) return object;
-    JS_SetOpaque(object, new Arc<owe::SceneAnimationLayer>(rstd::move(layer)));
+    auto* host = static_cast<EngineHostState*>(JS_GetContextOpaque(ctx));
+    JS_SetOpaque(
+        object, new NamedAnimationLayerHandle { rstd::move(layer), LayerStateForNode(host, node) });
     return object;
 }
 
@@ -2787,14 +2825,15 @@ JSValue NodeGetAnimationLayer(JSContext* ctx, JSValueConst value, int argc, JSVa
         int32_t index;
         if (JS_ToInt32(ctx, &index, argv[0]) < 0 || index < 0) return JS_UNDEFINED;
         auto layer = node->AnimationLayer(usize(index));
-        return layer.is_some() ? WrapNamedAnimationLayer(ctx, rstd::move(*layer)) : JS_UNDEFINED;
+        return layer.is_some() ? WrapNamedAnimationLayer(ctx, rstd::move(*layer), node)
+                               : JS_UNDEFINED;
     }
     const char* name = JS_ToCString(ctx, argv[0]);
     if (! name) return JS_EXCEPTION;
     auto layer = node->AnimationLayer(rstd::cppstd::as_str(name).unwrap());
     JS_FreeCString(ctx, name);
     if (layer.is_none()) return JS_UNDEFINED;
-    return WrapNamedAnimationLayer(ctx, rstd::move(*layer));
+    return WrapNamedAnimationLayer(ctx, rstd::move(*layer), node);
 }
 
 void InitNamedAnimationLayerClass(JSContext* ctx, JSRuntime* rt) {
@@ -2806,6 +2845,7 @@ void InitNamedAnimationLayerClass(JSContext* ctx, JSRuntime* rt) {
     JSValue                           proto   = JS_NewObject(ctx);
     static const JSCFunctionListEntry funcs[] = {
         JS_CFUNC_DEF("getAnimation", 1, NamedAnimationLayerGetAnimation),
+        JS_CFUNC_DEF("addEndedCallback", 1, NamedLayerAddEndedCallback),
         JS_CFUNC_DEF("play", 0, NamedLayerPlay),
         JS_CFUNC_DEF("pause", 0, NamedLayerPause),
         JS_CFUNC_DEF("stop", 0, NamedLayerStop),
@@ -3305,6 +3345,8 @@ void ReleaseFieldScriptValues(JSContext* ctx, FieldScript& script) {
     auto& field = *script.m_impl;
     for (auto& callback : field.video_ended_callbacks) JS_FreeValue(ctx, callback.function);
     field.video_ended_callbacks.clear();
+    for (auto& callback : field.animation_ended_callbacks) JS_FreeValue(ctx, callback.function);
+    field.animation_ended_callbacks.clear();
     JS_FreeValue(ctx, field.update_fn);
     JS_FreeValue(ctx, field.animation_event_fn);
     JS_FreeValue(ctx, field.init_fn);
@@ -3629,42 +3671,61 @@ void JsRuntime::SetSceneRoot(owe::SceneNode* root) {
 
 namespace
 {
-void DispatchVideoEndedCallbacks(JSContext* ctx, JsRuntime::Impl& runtime) {
+void DispatchPlaybackEndedCallbacks(JSContext* ctx, JsRuntime::Impl& runtime) {
     struct Pending {
         FieldScript*                  owner;
         Option<Arc<ScriptLayerState>> target;
         JSValue                       function;
+        u64                           count;
+        const char*                   error;
     };
     Vec<Pending> pending;
+    auto         keep_target = [ctx](const auto& callback) {
+        if (callback.target.is_none() || (*callback.target)->node != nullptr) return true;
+        JS_FreeValue(ctx, callback.function);
+        return false;
+    };
     for (auto& script : runtime.scripts) {
         auto& field = *script->m_impl;
         if (! field.alive || field.init_deferred) continue;
-        field.video_ended_callbacks.retain([&](const VideoEndedCallback& callback) {
-            if (callback.target.is_none() || (*callback.target)->node != nullptr) return true;
-            JS_FreeValue(ctx, callback.function);
-            return false;
-        });
+        field.video_ended_callbacks.retain(keep_target);
         for (auto& callback : field.video_ended_callbacks) {
             auto ended = callback.playback->EndState();
             if (ended.seek_sequence != callback.seen.seek_sequence)
                 callback.seen = { ended.seek_sequence, u64() };
             auto count    = ended.ended_count.saturating_sub(callback.seen.ended_count);
             callback.seen = ended;
-            for (u64 index {}; index < count; ++index)
-                pending.push(
-                    { script.get(), callback.target.clone(), JS_DupValue(ctx, callback.function) });
+            if (count != u64())
+                pending.push({ script.get(),
+                               callback.target.clone(),
+                               JS_DupValue(ctx, callback.function),
+                               count,
+                               "video ended callback threw" });
+        }
+        field.animation_ended_callbacks.retain(keep_target);
+        for (auto& callback : field.animation_ended_callbacks) {
+            auto ended    = callback.playback->EndedCount();
+            auto count    = ended.saturating_sub(callback.seen);
+            callback.seen = ended;
+            if (count != u64())
+                pending.push({ script.get(),
+                               callback.target.clone(),
+                               JS_DupValue(ctx, callback.function),
+                               count,
+                               "animation ended callback threw" });
         }
     }
     for (auto& callback : pending) {
         auto& field = *callback.owner->m_impl;
-        if (field.alive && (callback.target.is_none() || (*callback.target)->node != nullptr)) {
+        for (u64 index {}; index < callback.count && field.alive &&
+                           (callback.target.is_none() || (*callback.target)->node != nullptr);
+             ++index) {
             EngineBindingGuard guard(ctx, runtime.host);
             BindFieldScriptContext(ctx, field, runtime.host.default_layer);
             if (! JS_IsUndefined(runtime.wrapped_scene)) BindThisScene(ctx, runtime.wrapped_scene);
             runtime.host.active_field_script = callback.owner;
             JSValue result = JS_Call(ctx, callback.function, JS_UNDEFINED, 0, nullptr);
-            if (JS_IsException(result))
-                runtime.LogError(ctx, field.sha.as_str(), "video ended callback threw");
+            if (JS_IsException(result)) runtime.LogError(ctx, field.sha.as_str(), callback.error);
             JS_FreeValue(ctx, result);
         }
         JS_FreeValue(ctx, callback.function);
@@ -3694,7 +3755,7 @@ void RefreshLayerScriptArgument(JSContext* ctx, FieldScript::Impl& script) {
 void JsRuntime::TickAll(slice<owe::SceneAnimationEventDispatch> animation_events) {
     JSContext* ctx = m_impl->ctx;
     SweepDeferred(ctx, &m_impl->host);
-    DispatchVideoEndedCallbacks(ctx, *m_impl);
+    DispatchPlaybackEndedCallbacks(ctx, *m_impl);
     const auto               script_count   = usize(m_impl->scripts.len().to_primitive());
     const auto&              input          = m_impl->host.inputs;
     constexpr rstd::uint32_t cursor_buttons = 0b111;
@@ -3711,8 +3772,7 @@ void JsRuntime::TickAll(slice<owe::SceneAnimationEventDispatch> animation_events
             script->alive && script->node && (script->cursor_pressed_buttons & held_buttons);
         if (script->alive && ! script->init_deferred &&
             script->object_kind == ScriptPropertyObjectKind::AnimationLayer &&
-            script->animation_layer.is_some() &&
-            (*script->animation_layer)->FieldAnimation(script->property.as_str()).is_some()) {
+            script->animation_layer.is_some()) {
             auto&   layer   = **script->animation_layer;
             JSValue current = script->property == "blend"_str  ? JS_NewFloat64(ctx, layer.Blend())
                               : script->property == "rate"_str ? JS_NewFloat64(ctx, layer.Rate())
@@ -3723,8 +3783,8 @@ void JsRuntime::TickAll(slice<owe::SceneAnimationEventDispatch> animation_events
             if (! value.is_Empty()) {
                 JS_FreeValue(ctx, script->current_value);
                 script->current_value = ScriptValueToJs(ctx, value);
-                script->last_value    = rstd::move(value);
             }
+            script->last_value = ScriptValue::Empty();
             continue;
         }
         if (! script->alive || script->init_deferred || script->node == nullptr ||
@@ -4203,12 +4263,13 @@ FieldScript* JsRuntime::MakeFieldScript(ref<str> source, ref<str> script_sha,
         wrapped_object = WrapMaterial(ctx, context.material, node);
         break;
     case ScriptPropertyObjectKind::AnimationLayer:
-        wrapped_object = context.animation_layer.is_some()
-                             ? WrapNamedAnimationLayer(ctx, (*context.animation_layer).clone())
-                             : WrapAnimationLayer(ctx,
-                                                  context.animation.is_some()
-                                                      ? Some((*context.animation).clone())
-                                                      : None<Arc<owe::SceneAnimationPlayback>>());
+        wrapped_object =
+            context.animation_layer.is_some()
+                ? WrapNamedAnimationLayer(ctx, (*context.animation_layer).clone(), node)
+                : WrapAnimationLayer(ctx,
+                                     context.animation.is_some()
+                                         ? Some((*context.animation).clone())
+                                         : None<Arc<owe::SceneAnimationPlayback>>());
         break;
     }
     JSValueConst layer_value =
