@@ -32,6 +32,7 @@ inline Vector3d GenRandomVec3(const array<float, 3>& min, const array<float, 3>&
 }
 
 inline float GenRandom(float min, float max, float exponent) {
+    if (min == max) return min;
     auto random = Random::get(0.0f, 1.0f);
     if (exponent != 1.0f) random = f32(random).powf(f32(exponent)).to_primitive();
     return static_cast<float>(algorism::lerp(random, min, max));
@@ -182,8 +183,6 @@ struct MapSequenceBetweenControlPointsProgram {
     }
 };
 
-inline float UiScalarToLinear(float value) { return value; }
-
 } // namespace
 
 struct SingleRandom {
@@ -243,7 +242,9 @@ struct ColorRandomProgram {
 
     void Initialize(ParticleSpawnColumns& columns, particle::ParticleSpawnRequest request,
                     ref<dyn<rstd::any::Any>>) {
-        auto            random = Random::get(0.0, 1.0);
+        const bool      fixed  = min[usize()] == max[usize()] && min[usize(1)] == max[usize(1)] &&
+                                 min[usize(2)] == max[usize(2)];
+        auto            random = fixed ? 0.0 : Random::get(0.0, 1.0);
         Eigen::Vector3f value;
         for (usize component {}; component < usize(3); ++component) {
             auto raw   = component.to_primitive();
@@ -351,24 +352,41 @@ struct TurbulentVelocityRandomProgram {
 
 struct OverrideSpawnProgram {
     ParticleInstanceModifiers modifiers;
+    float                     lifetime { 1.0f };
+    float                     alpha { 1.0f };
+    float                     size { 1.0f };
+    float                     speed { 1.0f };
+    Option<Eigen::Vector3f>   color {};
+
+    void Refresh() {
+        lifetime = modifiers.Lifetime();
+        alpha    = modifiers.Alpha();
+        size     = modifiers.Size();
+        speed    = modifiers.Speed();
+        color    = None();
+        if (modifiers.HasColorOverride()) {
+            const auto& authored = modifiers.Color();
+            auto        value    = Eigen::Vector3f(authored.data());
+            if (modifiers.UsesLegacyColor()) value /= 255.0f;
+            color = Some(value);
+        }
+    }
 
     void Initialize(ParticleSpawnColumns& columns, particle::ParticleSpawnRequest request,
                     ref<dyn<rstd::any::Any>>) {
         auto index = request.slot.index;
-        columns.lifetimes[index] *= modifiers.Lifetime();
-        columns.initial_lifetimes[index] = columns.lifetimes[index];
-        columns.alphas[index] *= UiScalarToLinear(modifiers.Alpha());
-        columns.initial_alphas[index] = columns.alphas[index];
-        columns.sizes[index] *= modifiers.Size();
-        columns.initial_sizes[index] = columns.sizes[index];
-        columns.velocities[index] *= modifiers.Speed();
-        columns.angular_velocities[index] *= modifiers.Speed();
-        if (modifiers.HasColorOverride()) {
-            auto            color = modifiers.Color();
-            Eigen::Vector3f value { color[usize(0)], color[usize(1)], color[usize(2)] };
-            if (modifiers.UsesLegacyColor()) value /= 255.0f;
-            columns.colors[index]         = value;
-            columns.initial_colors[index] = value;
+        // Defaults and authored initializers already seed both value columns.
+        if (lifetime != 1.0f)
+            columns.initial_lifetimes[index] = (columns.lifetimes[index] *= lifetime);
+        if (alpha != 1.0f) columns.initial_alphas[index] = (columns.alphas[index] *= alpha);
+        if (size != 1.0f) columns.initial_sizes[index] = (columns.sizes[index] *= size);
+        if (speed != 1.0f) {
+            columns.velocities[index] *= speed;
+            columns.angular_velocities[index] *= speed;
+        }
+        if (color) {
+            columns.colors[index]         = *color;
+            columns.initial_colors[index] = *color;
         }
     }
 };
@@ -445,6 +463,11 @@ auto ParticleSpawnInstruction::SequenceCount() const -> Option<u32> {
 template<typename T>
 auto ParticleSpawnInstruction::Make(T value) -> ParticleSpawnInstruction {
     return ParticleSpawnInstruction(Box<Impl>::make(rstd::move(value)));
+}
+
+void ParticleSpawnInstruction::Refresh() {
+    auto& value = m_impl->value;
+    if (value.is_Override()) value.as_Override().value.Refresh();
 }
 
 void ParticleSpawnInstruction::Initialize(ParticleSpawnColumns&          columns,

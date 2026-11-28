@@ -640,11 +640,6 @@ void BuildParticleObjectNode(ParticleObjectParseServices& services,
                  modifiers.Clone(),
                  services.construction_context.layer_resources->orthographic_scene);
     LoadControlPoint(services.construction_context, *particleSub, particle_obj, modifiers.Clone());
-    {
-        auto span = SceneLoadSpan(services.construction_context.load_bench,
-                                  &SceneLoadProbeIds::particle_finalize);
-        particleSub->Finalize();
-    }
 
     // Register every {user:"<key>", value:...} binding on instanceoverride
     // so RenderSetUserProperty can mutate the shared state at runtime.
@@ -700,6 +695,11 @@ void BuildParticleObjectNode(ParticleObjectParseServices& services,
                                 });
     }
 
+    {
+        auto span = SceneLoadSpan(services.construction_context.load_bench,
+                                  &SceneLoadProbeIds::particle_finalize);
+        particleSub->Finalize();
+    }
     if (is_child)
         child_ptr.particle_parent->AddChild(rstd::move(particleSub));
     else

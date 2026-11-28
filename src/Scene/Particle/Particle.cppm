@@ -432,8 +432,15 @@ public:
     }
 
     auto AcquireSlots(usize count, usize max_slots) -> Vec<ParticleSlot> {
-        auto acquired = Vec<ParticleSlot>::with_capacity(count);
-        if (count == usize()) return acquired;
+        Vec<ParticleSlot> acquired;
+        AcquireSlots(count, max_slots, acquired);
+        return acquired;
+    }
+
+    void AcquireSlots(usize count, usize max_slots, Vec<ParticleSlot>& acquired) {
+        acquired.clear();
+        if (count == usize()) return;
+        acquired.reserve(rstd::cmp::min(count, rstd::cmp::max(m_len, max_slots)));
 
         auto states = Values(m_slot_state_key);
         for (usize index {}; index < states.len(); ++index) {
@@ -460,7 +467,6 @@ public:
                 .spawn_sequence = m_next_spawn_sequence++,
             };
         }
-        return acquired;
     }
 
     auto AcquireSlot(usize max_slots) -> Option<ParticleSlot> {

@@ -362,7 +362,10 @@ void ParticleSubSystem::Finalize() {
     if (m_world_space) m_spawn_pipeline.EnableWorldSpace();
     m_program.AddLifecycle(
         Box<dyn<particle::ParticleLifecycleProgram>>::make(LifecycleProgram(m_attributes)));
-    m_program.AddEvent(Box<dyn<particle::ParticleEventProgram>>::make(ChildEventProgram(*this)));
+    if (! m_children.is_empty()) {
+        m_program.AddEvent(
+            Box<dyn<particle::ParticleEventProgram>>::make(ChildEventProgram(*this)));
+    }
     if (m_trail_key.is_some()) {
         m_program.AddPostUpdate(Box<dyn<particle::ParticleUpdateProgram>>::make(
             TrailUpdateProgram(m_attributes, *m_trail_key)));
@@ -394,6 +397,7 @@ void ParticleSubSystem::AddOperator(Box<dyn<particle::ParticleUpdateProgram>> up
 }
 
 void ParticleSubSystem::AddChild(Box<ParticleSubSystem> child) {
+    if (m_system.is_some()) rstd::panic { "cannot add a child to a finalized particle subsystem" };
     m_children.push(rstd::move(child));
 }
 
@@ -654,6 +658,7 @@ void ParticleSubSystem::UpdateBoundedState(ParticleInstanceRef current) {
 void ParticleSubSystem::Advance(f64 frame_time, f64 child_frame_time, bool update_mesh) {
     m_time += frame_time;
     UpdateFrameInput(frame_time);
+    m_spawn_pipeline.Refresh();
     if (m_spawn_type == SpawnType::STATIC && System().InstanceCount() == usize()) {
         (void)System().CreateInstance();
         m_instance_states.emplace_back();

@@ -103,43 +103,64 @@ void ApplySign(Eigen::Vector3d& value, i32 x, i32 y, i32 z) noexcept {
         value.z() = f64(value.z()).abs().to_primitive() * static_cast<double>(z.to_primitive());
 }
 
-auto ActiveAxisCount(const Eigen::Vector3d& directions) noexcept -> u32 {
-    u32 count {};
-    for (usize index {}; index < usize(3); ++index) {
-        if (f64(directions[index.to_primitive()]).abs().to_primitive() > 1e-6) ++count;
-    }
-    return rstd::cmp::max(u32(1), count);
-}
-
-auto RandomRadius(double min_distance, double max_distance, u32 dimensions) -> double {
-    if (dimensions <= u32(1)) {
-        return algorism::lerp(Random::get(0.0, 1.0), min_distance, max_distance);
-    }
-
-    double dimension = static_cast<double>(dimensions.to_primitive());
-    // Authored negative distance ranges must not collapse to the emitter origin.
-    auto measure = [dimension](double distance) {
-        return f64(distance).abs().powf(f64(dimension)).copysign(f64(distance)).to_primitive();
-    };
-    auto value =
-        f64(algorism::lerp(Random::get(0.0, 1.0), measure(min_distance), measure(max_distance)));
-    return value.abs().powf(f64(1.0 / dimension)).copysign(value).to_primitive();
-}
-
-auto RandomDirectedUnit(const Eigen::Vector3d& directions) -> Eigen::Vector3d {
-    Eigen::Vector3d unit { 0.0, 0.0, 0.0 };
-    for (usize retry {}; retry < usize(8); ++retry) {
+struct SphereSampling {
+    explicit SphereSampling(const Eigen::Vector3d& directions, double min_distance,
+                            double max_distance) {
         for (usize index {}; index < usize(3); ++index) {
-            auto component  = index.to_primitive();
-            unit[component] = f64(directions[component]).abs().to_primitive() > 1e-6
-                                  ? Random::get<std::normal_distribution<>>(0.0, 1.0)
-                                  : 0.0;
+            if (f64(directions[index.to_primitive()]).abs().to_primitive() > 1e-6)
+                axes[dimensions++] = index;
         }
-        double norm = unit.norm();
-        if (norm > 1e-6) return unit / norm;
+        min_measure = Measure(min_distance);
+        max_measure = Measure(max_distance);
+        if (min_distance == 0.0)
+            ball_radius = Some(max_distance);
+        else if (max_distance == 0.0)
+            ball_radius = Some(min_distance);
     }
-    return { 1.0, 0.0, 0.0 };
-}
+
+    auto Offset() const -> Eigen::Vector3d {
+        if (dimensions == usize()) return { Radius(), 0.0, 0.0 };
+        Eigen::Vector3d unit = Eigen::Vector3d::Zero();
+        if (dimensions == usize(1)) {
+            const auto sign                    = Random::get(-1.0f, 1.0f) < 0.0f ? -1.0 : 1.0;
+            unit[axes[usize()].to_primitive()] = sign * Radius();
+            return unit;
+        }
+
+        // A ball with no inner radius needs neither normalization nor a second radius sample.
+        for (;;) {
+            for (usize index {}; index < dimensions; ++index)
+                unit[axes[index].to_primitive()] = Random::get(-1.0f, 1.0f);
+            const auto length_squared = unit.squaredNorm();
+            if (length_squared > 1.0) continue;
+            if (ball_radius) return unit * *ball_radius;
+            if (length_squared > 1e-12)
+                return unit * (Radius() / f64(length_squared).sqrt().to_primitive());
+        }
+    }
+
+private:
+    auto Radius() const -> double {
+        auto value = f64(algorism::lerp(Random::get(0.0, 1.0), min_measure, max_measure));
+        if (dimensions == usize(2)) return value.abs().sqrt().copysign(value).to_primitive();
+        if (dimensions == usize(3)) return value.cbrt().to_primitive();
+        return value.to_primitive();
+    }
+
+    auto Measure(double distance) const -> double {
+        const auto magnitude = f64(distance).abs();
+        if (dimensions == usize(2))
+            return (magnitude * magnitude).copysign(f64(distance)).to_primitive();
+        if (dimensions == usize(3)) return (distance * distance) * distance;
+        return distance;
+    }
+
+    array<usize, 3> axes {};
+    usize           dimensions {};
+    double          min_measure {};
+    double          max_measure {};
+    Option<double>  ball_radius;
+};
 
 bool InstanceCanEmit(ref<ParticleFrame> frame) {
     return ! frame->subsystem->InstanceState(frame->instance_index).death;
@@ -200,7 +221,9 @@ void BoxEmitterProgram::Emit(particle::ParticleEmitterContext& context) {
         columns.positions[request.slot.index] = position.cast<float>();
         columns.positions[request.slot.index] =
             (columns.positions[request.slot.index].cast<double>() + origin).cast<float>();
-        double speed = Random::get(m_args.min_speed, m_args.max_speed);
+        double speed = m_args.min_speed == m_args.max_speed
+                           ? m_args.min_speed
+                           : Random::get(m_args.min_speed, m_args.max_speed);
         if (speed != 0.0 && position.squaredNorm() > 1e-12) {
             columns.velocities[request.slot.index] =
                 (columns.velocities[request.slot.index].cast<double>() +
@@ -235,7 +258,7 @@ void SphereEmitterProgram::Emit(particle::ParticleEmitterContext& context) {
     auto controlpoints = frame->subsystem->Controlpoints();
     auto origin        = ResolveEmitterOrigin(controlpoints, m_args.controlpoint, m_args.origin);
     Eigen::Vector3d directions = Eigen::Vector3f { m_args.directions.data() }.cast<double>();
-    auto            dimensions = ActiveAxisCount(directions);
+    auto            sampling = SphereSampling(directions, m_args.min_distance, m_args.max_distance);
     float emit_speed = m_args.emit_speed *
                        AudioResponseScale(frame->audio_average.as_slice(), m_args.audio_response);
     auto  timed_emit_count = timed_emission ? ResolveEmitCount(emitter.timer,
@@ -245,18 +268,19 @@ void SphereEmitterProgram::Emit(particle::ParticleEmitterContext& context) {
                                                                context.Empty())
                                             : u32();
     auto  emit_count       = timed_emit_count.saturating_add(pending_count);
-    auto  requests = context.Acquire(rstd::as_cast<usize>(emit_count), EmitDuration(emit_speed));
-    auto  columns  = m_pipeline->Bind(context.View());
+    auto  requests   = context.Acquire(rstd::as_cast<usize>(emit_count), EmitDuration(emit_speed));
+    auto  columns    = m_pipeline->Bind(context.View());
+    const auto scale = directions.cwiseAbs().eval();
     for (auto request : requests) {
-        double          radius = RandomRadius(m_args.min_distance, m_args.max_distance, dimensions);
-        Eigen::Vector3d unit   = RandomDirectedUnit(directions);
-        Eigen::Vector3d position = radius * unit.cwiseProduct(directions.cwiseAbs());
+        Eigen::Vector3d position = sampling.Offset().cwiseProduct(scale);
         ApplySign(position, m_args.sign[usize()], m_args.sign[usize(1)], m_args.sign[usize(2)]);
 
         columns.positions[request.slot.index] = position.cast<float>();
         columns.positions[request.slot.index] =
             (columns.positions[request.slot.index].cast<double>() + origin).cast<float>();
-        double speed = Random::get(m_args.min_speed, m_args.max_speed);
+        double speed = m_args.min_speed == m_args.max_speed
+                           ? m_args.min_speed
+                           : Random::get(m_args.min_speed, m_args.max_speed);
         if (speed != 0.0 && position.squaredNorm() > 1e-12) {
             columns.velocities[request.slot.index] =
                 (columns.velocities[request.slot.index].cast<double>() +

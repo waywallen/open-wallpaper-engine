@@ -272,6 +272,7 @@ public:
     auto operator=(ParticleSpawnInstruction&&) noexcept -> ParticleSpawnInstruction&;
     ~ParticleSpawnInstruction();
 
+    void Refresh();
     void Initialize(ParticleSpawnColumns&, particle::ParticleSpawnRequest,
                     ref<dyn<rstd::any::Any>>);
     auto SequenceCount() const -> Option<u32>;
@@ -295,6 +296,9 @@ public:
     void Add(ParticleSpawnInstruction instruction) { m_instructions.push(rstd::move(instruction)); }
     void EnableWorldSpace() noexcept { m_world_space = true; }
     void Compile(particle::ParticleViewCompiler&);
+    void Refresh() {
+        for (auto& instruction : m_instructions) instruction.Refresh();
+    }
     auto Bind(particle::ParticleWriteView) -> ParticleSpawnColumns;
     void Initialize(ParticleSpawnColumns&, particle::ParticleSpawnRequest,
                     ref<dyn<rstd::any::Any>>);
