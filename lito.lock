@@ -411,7 +411,7 @@ source = "git+https://github.com/freetype/freetype.git#37515cf56ba3349656049edbe
 [[packages]]
 name = "vrento"
 version = "0.1.0"
-source = "git+https://github.com/vecren/vrento.git#ecf0509f10ce61f124e787777f87b026ab5b6d43"
+source = "git+https://github.com/vecren/vrento.git#ff4a7890d42c6fe15561e951194273f6ec7d71f9"
 dependencies = [
   "ligraph",
   "lito-spirv",

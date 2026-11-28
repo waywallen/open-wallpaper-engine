@@ -272,6 +272,11 @@ private:
     Arc<SceneImageSource> m_source;
 };
 
+struct ImportedTextureDescription {
+    vrento::texture::TextureDesc shape;
+    usize                        image_count;
+};
+
 class SnapshotImportedTextureProvider {
 public:
     SnapshotImportedTextureProvider(const RenderSceneSnapshot& render_scene,
@@ -279,7 +284,7 @@ public:
         : m_render_scene(render_scene), m_source(rstd::move(source)) {}
 
     auto Declare(const TextureRequest& request) const
-        -> Result<vrento::texture::TextureDesc, resource::ResourceError> {
+        -> Result<ImportedTextureDescription, resource::ResourceError> {
         auto identity = ResolveTextureContent(request);
         if (identity.is_err()) return Err(identity.unwrap_err());
         auto described = m_source->Describe(identity->key.as_str());
@@ -288,7 +293,7 @@ public:
             if (error.kind == ImageParseErrorKind::MissingContent) {
                 auto fallback     = MakeMissingTexturePlaceholder(identity->key.as_str());
                 auto descriptions = vrento::texture::describe_image(*fallback).unwrap();
-                return Ok(descriptions[usize()]);
+                return Ok(ImportedTextureDescription { descriptions[usize()], descriptions.len() });
             }
             return Err(
                 resource::ResourceError { .kind    = resource::ResourceErrorKind::BackendFailure,
@@ -317,7 +322,7 @@ public:
             // chains; declare the shortest one, which every slot can satisfy.
             if (slot.mip_levels < shape.mip_levels) shape.mip_levels = slot.mip_levels;
         }
-        return Ok(rstd::move(shape));
+        return Ok(ImportedTextureDescription { rstd::move(shape), descriptions->len() });
     }
 
     auto ResolveTextureContent(const TextureRequest& request) const

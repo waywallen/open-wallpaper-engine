@@ -70,7 +70,8 @@ auto SelectTexture(ExtraInfo& extra, const vulkan::SceneRenderTextureSpec& spec)
             extra.error = Some(fg::Error { fg::ErrorKind::MissingResource });
             return {};
         }
-        declared.metadata = Some(metadata.unwrap());
+        declared.sample_image_count = metadata->image_count;
+        declared.metadata           = Some(metadata.unwrap().shape);
     }
     auto version = Remember(extra, extra.textures.initial(extra.graph, rstd::move(declared)));
     if (version.valid()) (void)extra.selected.insert(rstd::move(key), version.clone());
@@ -381,6 +382,11 @@ static void AddMaterialTextureReads(SceneMaterial& material, ref<str> pass_outpu
         if (! sampled_state) {
             extra.error = Some(fg::Error { fg::ErrorKind::MissingResource, pass });
             return;
+        }
+        if (sampled_state->spec.sample_image_count > usize(1)) {
+            input = Some(Remember(extra, extra.textures.import_sampled_view(extra.graph, *input)));
+            if (extra.error) return;
+            sampled_state = extra.textures.find(*input);
         }
         auto sampled_key = sampled_state->spec.key.as_str();
         pdesc.texture_bindings.push(vulkan::TextureBindingRequest {

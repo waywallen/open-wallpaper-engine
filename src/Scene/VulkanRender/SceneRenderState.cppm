@@ -309,8 +309,10 @@ public:
                     record->desc.resource.revision() != spec.definition.revision())
                     return false;
                 request.source = Some(resource::TextureDefinitionId { id->index, id->generation });
-                auto shape     = provider.Declare(request);
-                if (shape.is_err() || ! spec.metadata || *shape != *spec.metadata) return false;
+                auto metadata  = provider.Declare(request);
+                if (metadata.is_err() || ! spec.metadata || metadata->shape != *spec.metadata ||
+                    metadata->image_count != spec.sample_image_count)
+                    return false;
             } else if (spec.request().kind == TextureRequestKind::RenderTarget) {
                 if (auto target = scene.RenderTarget(spec.request().name.as_str()))
                     if (! SameTextureRequest(
