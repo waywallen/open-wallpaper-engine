@@ -121,12 +121,12 @@ struct ParticleAttributes {
     particle::ParticleAttributeKey<particle::ColorAttribute>               color;
     particle::ParticleAttributeKey<particle::AlphaAttribute>               alpha;
     particle::ParticleAttributeKey<particle::SizeAttribute>                size;
+    particle::ParticleAttributeKey<particle::AgeAttribute>                 age;
     particle::ParticleAttributeKey<particle::LifetimeAttribute>            lifetime;
     particle::ParticleAttributeKey<particle::RandomAttribute>              random;
-    particle::ParticleAttributeKey<particle::InitialColorAttribute>        initial_color;
-    particle::ParticleAttributeKey<particle::InitialAlphaAttribute>        initial_alpha;
+    particle::ParticleAttributeKey<particle::ColorAttribute>               initial_color;
+    particle::ParticleAttributeKey<particle::AlphaAttribute>               initial_alpha;
     particle::ParticleAttributeKey<particle::InitialSizeAttribute>         initial_size;
-    particle::ParticleAttributeKey<particle::InitialLifetimeAttribute>     initial_lifetime;
 
     static auto Register(particle::ParticleSchemaBuilder&) -> ParticleAttributes;
 };
@@ -240,6 +240,7 @@ struct ParticleFrame {
     f64                      time {};
     f64                      delta {};
     f64                      emitter_delta {};
+    float                    drag_time_scale { 1.0f };
     bool                     sample_trail { false };
     bool                     warming_up { false };
     bool                     world_space { false };
@@ -248,20 +249,20 @@ struct ParticleFrame {
 auto ParticleFrameFrom(ref<dyn<rstd::any::Any>>) -> ref<ParticleFrame>;
 
 struct ParticleSpawnColumns {
-    mut_ref<particle::ParticleSlotState[]> states;
-    mut_ref<Eigen::Vector3f[]>             positions;
-    mut_ref<Eigen::Vector3f[]>             velocities;
-    mut_ref<Eigen::Vector3f[]>             rotations;
-    mut_ref<Eigen::Vector3f[]>             angular_velocities;
-    mut_ref<Eigen::Vector3f[]>             colors;
-    mut_ref<float[]>                       alphas;
-    mut_ref<float[]>                       sizes;
-    mut_ref<float[]>                       lifetimes;
-    mut_ref<float[]>                       randoms;
-    mut_ref<Eigen::Vector3f[]>             initial_colors;
-    mut_ref<float[]>                       initial_alphas;
-    mut_ref<float[]>                       initial_sizes;
-    mut_ref<float[]>                       initial_lifetimes;
+    slice<particle::ParticleSlotState> states;
+    particle::ParticleVectorWriteView  positions;
+    particle::ParticleVectorWriteView  velocities;
+    mut_ref<Eigen::Vector3f[]>         rotations;
+    mut_ref<Eigen::Vector3f[]>         angular_velocities;
+    mut_ref<Eigen::Vector3f[]>         colors;
+    mut_ref<float[]>                   alphas;
+    mut_ref<float[]>                   sizes;
+    mut_ref<float[]>                   ages;
+    mut_ref<float[]>                   lifetimes;
+    mut_ref<float[]>                   randoms;
+    Option<mut_ref<Eigen::Vector3f[]>> base_colors;
+    Option<mut_ref<float[]>>           base_alphas;
+    mut_ref<float[]>                   base_sizes;
 };
 
 class ParticleSpawnInstruction {
@@ -291,7 +292,8 @@ private:
 
 class ParticleSpawnPipeline {
 public:
-    explicit ParticleSpawnPipeline(ParticleAttributes attributes): m_attributes(attributes) {}
+    explicit ParticleSpawnPipeline(const ParticleAttributes& attributes)
+        : m_attributes(attributes) {}
 
     void Add(ParticleSpawnInstruction instruction) { m_instructions.push(rstd::move(instruction)); }
     void EnableWorldSpace() noexcept { m_world_space = true; }
@@ -304,7 +306,7 @@ public:
                     ref<dyn<rstd::any::Any>>);
 
 private:
-    ParticleAttributes                                               m_attributes;
+    const ParticleAttributes&                                        m_attributes;
     Vec<ParticleSpawnInstruction>                                    m_instructions;
     particle::ParticleWriteIndex<particle::VelocityAttribute>        m_velocity;
     particle::ParticleWriteIndex<particle::RotationAttribute>        m_rotation;
@@ -312,12 +314,12 @@ private:
     particle::ParticleWriteIndex<particle::ColorAttribute>           m_color;
     particle::ParticleWriteIndex<particle::AlphaAttribute>           m_alpha;
     particle::ParticleWriteIndex<particle::SizeAttribute>            m_size;
+    particle::ParticleWriteIndex<particle::AgeAttribute>             m_age;
     particle::ParticleWriteIndex<particle::LifetimeAttribute>        m_lifetime;
     particle::ParticleWriteIndex<particle::RandomAttribute>          m_random;
-    particle::ParticleWriteIndex<particle::InitialColorAttribute>    m_initial_color;
-    particle::ParticleWriteIndex<particle::InitialAlphaAttribute>    m_initial_alpha;
+    Option<particle::ParticleWriteIndex<particle::ColorAttribute>>   m_initial_color;
+    Option<particle::ParticleWriteIndex<particle::AlphaAttribute>>   m_initial_alpha;
     particle::ParticleWriteIndex<particle::InitialSizeAttribute>     m_initial_size;
-    particle::ParticleWriteIndex<particle::InitialLifetimeAttribute> m_initial_lifetime;
     bool                                                             m_world_space { false };
     bool                                                             m_compiled { false };
 };
@@ -472,6 +474,8 @@ public:
     void AddInitializer(ParticleSpawnInstruction);
     void AddOperator(Box<dyn<particle::ParticleUpdateProgram>>);
     void AddChild(Box<ParticleSubSystem>);
+    void EnableAlphaUpdate();
+    void EnableColorUpdate();
 
     auto SchemaBuilder() noexcept -> particle::ParticleSchemaBuilder& { return m_schema_builder; }
     auto Attributes() const noexcept -> const ParticleAttributes& { return m_attributes; }
@@ -510,7 +514,7 @@ public:
     void CompileRuntimeView(particle::ParticleViewCompiler&);
     auto FollowWorldPosition(particle::ParticleInstance&, usize parent_instance_index,
                              particle::ParticleSlot) const -> Eigen::Vector3f;
-    bool LifetimeAlive(particle::ParticleInstance&, particle::ParticleSlot) const;
+    bool ParticleAlive(particle::ParticleInstance&, particle::ParticleSlot) const;
     auto InstanceState(usize index) const -> const ParticleInstanceState& {
         return m_instance_states[index];
     }
@@ -542,8 +546,7 @@ private:
     void UpdateBoundedState(ParticleInstanceRef);
     auto OwnerLocalToWorld(const Eigen::Vector3f& position) const -> Eigen::Vector3f;
     auto OwnerWorldToLocal(const Eigen::Vector3f& position) const -> Eigen::Vector3f;
-    auto HasBoundInstance(particle::ParticleInstance*, usize, particle::ParticleSlot) const -> bool;
-    void ReleaseBoundInstances(particle::ParticleInstance*, usize, particle::ParticleSlot);
+    void ReleaseBoundInstances(ParticleInstanceRef parent, particle::ParticleSlot);
     void SpawnChild(ParticleInstanceRef, ParticleSubSystem&, particle::ParticleSlot,
                     Eigen::Vector3f position = Eigen::Vector3f::Zero(), bool fixed = false);
 
@@ -579,10 +582,8 @@ private:
     Option<Arc<ParticleTrailUniformState>>                   m_trail_uniform_state;
     Option<Arc<ParticlePlaybackState>>                       m_playback_state;
     u32                                                      m_seen_reset_sequence {};
-    Vec<particle::ParticleSlot>                              m_pending_child_deaths;
     particle::ParticleReadIndex<particle::VelocityAttribute> m_follow_velocity;
     particle::ParticleReadIndex<particle::SizeAttribute>     m_follow_size;
-    particle::ParticleReadIndex<particle::LifetimeAttribute> m_follow_lifetime;
 };
 
 class ParticleRuntime {
@@ -621,16 +622,16 @@ public:
     void Extract(particle::ParticleExtractContext&);
 
 private:
-    ParticleSubSystem*                                              m_subsystem;
-    particle::ParticleReadIndex<particle::VelocityAttribute>        m_velocity;
-    particle::ParticleReadIndex<particle::RotationAttribute>        m_rotation;
-    particle::ParticleReadIndex<particle::ColorAttribute>           m_color;
-    particle::ParticleReadIndex<particle::AlphaAttribute>           m_alpha;
-    particle::ParticleReadIndex<particle::SizeAttribute>            m_size;
-    particle::ParticleReadIndex<particle::LifetimeAttribute>        m_lifetime;
-    particle::ParticleReadIndex<particle::RandomAttribute>          m_random;
-    particle::ParticleReadIndex<particle::InitialLifetimeAttribute> m_initial_lifetime;
-    particle::ParticleReadObjectIndex<TrailHistoryAttribute>        m_trail;
+    ParticleSubSystem*                                       m_subsystem;
+    particle::ParticleReadIndex<particle::VelocityAttribute> m_velocity;
+    particle::ParticleReadIndex<particle::RotationAttribute> m_rotation;
+    particle::ParticleReadIndex<particle::ColorAttribute>    m_color;
+    particle::ParticleReadIndex<particle::AlphaAttribute>    m_alpha;
+    particle::ParticleReadIndex<particle::SizeAttribute>     m_size;
+    particle::ParticleReadIndex<particle::AgeAttribute>      m_age;
+    particle::ParticleReadIndex<particle::LifetimeAttribute> m_lifetime;
+    particle::ParticleReadIndex<particle::RandomAttribute>   m_random;
+    particle::ParticleReadObjectIndex<TrailHistoryAttribute> m_trail;
 };
 
 } // namespace owe

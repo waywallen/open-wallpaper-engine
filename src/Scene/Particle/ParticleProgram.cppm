@@ -9,6 +9,7 @@ export namespace owe::particle
 {
 
 class ParticleEmitterContext;
+class ParticleInstance;
 struct ParticleSpawnContext;
 struct ParticleLifecycleContext;
 struct ParticleEventContext;
@@ -174,20 +175,14 @@ struct ParticleSpawnContext {
 
 struct ParticleLifecycleContext {
     ParticleWriteView        view;
-    slice<ParticleSlot>      slots;
+    ParticleInstance&        instance;
     ParticleSlotEvents&      events;
     ref<dyn<rstd::any::Any>> frame;
     f64                      delta {};
     f64                      elapsed {};
 
-    void Kill(ParticleSlot slot) {
-        auto states = view.StatesMut();
-        if (slot.index >= states.len()) rstd::panic { "particle slot out of bounds" };
-        if (! states[slot.index].active) return;
-        states[slot.index].active = false;
-        states[slot.index].fresh  = false;
-        events.RecordDeath(slot);
-    }
+    auto ActiveSlots() const -> slice<ParticleSlot>;
+    void Kill(ParticleSlot slot);
 };
 
 struct ParticleEventContext {
@@ -201,10 +196,12 @@ struct ParticleEventContext {
 
 struct ParticleUpdateContext {
     ParticleWriteView        view;
-    slice<ParticleSlot>      slots;
+    ParticleInstance&        instance;
     ref<dyn<rstd::any::Any>> frame;
     f64                      delta {};
     f64                      elapsed {};
+
+    auto ActiveSlots() const -> slice<ParticleSlot>;
 };
 
 class ParticleProgram {
@@ -248,7 +245,7 @@ struct ParticleDefinition {
     static auto Prepare(ParticleSchema schema, ParticleProgram program, usize max_slots)
         -> Result<ParticleDefinition, ParticleSchemaError> {
         ParticleViewCompiler compiler(schema);
-        compiler.WriteBase(schema.SlotStateKey());
+        compiler.ReadBase(schema.SlotStateKey());
         compiler.WriteBase(schema.PositionKey());
         for (auto& emitter : program.m_emitters) emitter->Compile(compiler);
         for (auto& spawn : program.m_spawn) spawn->Compile(compiler);
@@ -285,28 +282,26 @@ public:
     const ParticleStorage& Storage() const noexcept { return m_storage; }
     ParticleViewBinding&   Binding() noexcept { return m_binding; }
     ParticleSlotEvents&    Events() noexcept { return m_events; }
-    auto ActiveSlots() const noexcept -> slice<ParticleSlot> { return m_active_slots.as_slice(); }
+    // An activity change can invalidate the returned range on the next read.
+    auto ActiveSlots() -> slice<ParticleSlot> {
+        auto activity = m_storage.ActivityVersion();
+        if (m_active_version != activity) {
+            m_active_slots.clear();
+            auto count = m_storage.AliveCount();
+            if (count != usize()) {
+                auto states = m_binding.Read().States();
+                m_active_slots.reserve(count);
+                for (usize index {}; index < states.len(); ++index) {
+                    if (states[index].active)
+                        m_active_slots.emplace_back(ParticleSlot { .index = index });
+                }
+            }
+            m_active_version = activity;
+        }
+        return m_active_slots.as_slice();
+    }
     bool Active() const noexcept { return m_active; }
     void SetActive(bool active) noexcept { m_active = active; }
-
-    template<bool MarkOld = false>
-    void RefreshActiveSlots() {
-        auto states = [&] {
-            if constexpr (MarkOld)
-                return m_binding.Write().StatesMut();
-            else
-                return m_binding.Read().States();
-        }();
-        m_active_slots.clear();
-        if (m_active_slots.capacity() < states.len()) {
-            m_active_slots.reserve(states.len() - m_active_slots.len());
-        }
-        for (usize index {}; index < states.len(); ++index) {
-            if (! states[index].active) continue;
-            if constexpr (MarkOld) states[index].fresh = false;
-            m_active_slots.emplace_back(ParticleSlot { .index = index });
-        }
-    }
 
     void Reset() {
         m_storage.Clear();
@@ -320,8 +315,21 @@ private:
     ParticleViewBinding m_binding;
     ParticleSlotEvents  m_events;
     Vec<ParticleSlot>   m_active_slots;
+    u64                 m_active_version {};
     bool                m_active { true };
 };
+
+inline auto ParticleLifecycleContext::ActiveSlots() const -> slice<ParticleSlot> {
+    return instance.ActiveSlots();
+}
+
+inline void ParticleLifecycleContext::Kill(ParticleSlot slot) {
+    if (instance.Storage().DeactivateSlot(slot)) events.RecordDeath(slot);
+}
+
+inline auto ParticleUpdateContext::ActiveSlots() const -> slice<ParticleSlot> {
+    return instance.ActiveSlots();
+}
 
 struct ParticleExtractInstance {
     ParticleReadView    view;
@@ -343,7 +351,7 @@ public:
 
     auto Acquire(usize count, f64 emitter_duration) -> slice<ParticleSpawnRequest> {
         m_requests->clear();
-        m_storage->AcquireSlots(count, m_max_slots, *m_slots);
+        m_storage->AcquireSlots(count, m_max_slots, *m_slots, m_next_slot);
         m_requests->reserve(m_slots->len());
         for (auto slot : *m_slots) {
             m_events->RecordSpawn(slot);
@@ -395,6 +403,7 @@ private:
     usize                                m_max_slots;
     f64                                  m_delta;
     f64                                  m_elapsed;
+    usize                                m_next_slot {};
 };
 
 class ParticleSystem {
@@ -432,15 +441,13 @@ public:
         auto& binding = instance.Binding();
         auto& events  = instance.Events();
         events.Clear();
-        instance.RefreshActiveSlots();
-
         ParticleLifecycleContext lifecycle_context {
-            .view    = binding.Write(),
-            .slots   = instance.ActiveSlots(),
-            .events  = events,
-            .frame   = frame,
-            .delta   = delta,
-            .elapsed = elapsed,
+            .view     = binding.Write(),
+            .instance = instance,
+            .events   = events,
+            .frame    = frame,
+            .delta    = delta,
+            .elapsed  = elapsed,
         };
         for (auto& lifecycle : m_definition.program.m_lifecycle) {
             lifecycle->Update(lifecycle_context);
@@ -469,14 +476,12 @@ public:
                       elapsed,
                       had_lifecycle_events);
 
-        instance.RefreshActiveSlots<true>();
-
         ParticleUpdateContext update_context {
-            .view    = binding.Write(),
-            .slots   = instance.ActiveSlots(),
-            .frame   = frame,
-            .delta   = delta,
-            .elapsed = elapsed,
+            .view     = binding.Write(),
+            .instance = instance,
+            .frame    = frame,
+            .delta    = delta,
+            .elapsed  = elapsed,
         };
         for (auto& update : m_definition.program.m_updates) update->Update(update_context);
         for (auto& update : m_definition.program.m_post_updates) update->Update(update_context);
@@ -486,7 +491,6 @@ public:
         auto instances = Vec<ParticleExtractInstance>::with_capacity(m_instances.len());
         for (usize index {}; index < m_instances.len(); ++index) {
             auto& instance = *m_instances[index];
-            instance.RefreshActiveSlots();
             instances.emplace_back(ParticleExtractInstance {
                 .view           = instance.Binding().Read(),
                 .slots          = instance.ActiveSlots(),

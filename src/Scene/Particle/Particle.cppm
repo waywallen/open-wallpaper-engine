@@ -6,6 +6,7 @@ import rstd;
 using rstd::trait_call;
 using rstd::any::TypeId;
 using rstd::collections::HashMap;
+using rstd::mtp::same_as;
 
 using namespace rstd::prelude;
 using namespace rstd::literals;
@@ -163,6 +164,114 @@ private:
     Vec<Value>                  m_values;
 };
 
+template<typename Scalar>
+class ParticleVectorView {
+public:
+    ParticleVectorView() = default;
+    ParticleVectorView(Scalar* x, Scalar* y, Scalar* z, usize len)
+        : m_components { x, y, z }, m_len(len) {}
+
+    auto len() const noexcept -> usize { return m_len; }
+    bool is_empty() const noexcept { return m_len == usize(); }
+
+    auto Component(usize component) const {
+        if (component >= usize(3)) rstd::panic { "particle vector component out of bounds" };
+        auto* values = m_components[component.to_primitive()];
+        if constexpr (same_as<Scalar, float>)
+            return mut_ref<float[]>::from_raw_parts(values, m_len);
+        else
+            return slice<float>::from_raw_parts(values, m_len);
+    }
+
+    auto operator[](usize slot) const -> Eigen::Vector3f {
+        if (slot >= m_len) rstd::panic { "particle slot out of bounds" };
+        auto index = slot.to_primitive();
+        return { m_components[0][index], m_components[1][index], m_components[2][index] };
+    }
+
+    void Set(usize slot, const Eigen::Vector3f& value) const
+        requires same_as<Scalar, float>
+    {
+        if (slot >= m_len) rstd::panic { "particle slot out of bounds" };
+        auto index             = slot.to_primitive();
+        m_components[0][index] = value.x();
+        m_components[1][index] = value.y();
+        m_components[2][index] = value.z();
+    }
+
+private:
+    Scalar* m_components[3] {};
+    usize   m_len {};
+};
+
+using ParticleVectorReadView  = ParticleVectorView<const float>;
+using ParticleVectorWriteView = ParticleVectorView<float>;
+
+template<typename Tag>
+class ParticleVectorAttribute {
+public:
+    using Value = Eigen::Vector3f;
+
+    ParticleVectorAttribute(ParticleAttributeDescriptor descriptor, Value default_value)
+        : m_descriptor(rstd::move(descriptor)), m_default(rstd::move(default_value)) {}
+
+    auto Descriptor() const -> ref<ParticleAttributeDescriptor> {
+        return ref<ParticleAttributeDescriptor>::from_raw_parts(rstd::addressof(m_descriptor));
+    }
+    auto ConcreteType() const noexcept -> TypeId { return m_descriptor.concrete_type; }
+    auto ValueType() const noexcept -> TypeId { return m_descriptor.value_type; }
+    auto Len() const noexcept -> usize { return m_components[0].len(); }
+    auto Capacity() const noexcept -> usize { return m_components[0].capacity(); }
+
+    void Reserve(usize total_slots) {
+        for (auto& component : m_components) {
+            if (total_slots > component.capacity()) component.reserve(total_slots - Len());
+        }
+    }
+    void AppendDefaults(usize count) {
+        for (rstd::int32_t axis = 0; axis < 3; ++axis) {
+            for (usize index {}; index < count; ++index)
+                m_components[axis].emplace_back(m_default[axis]);
+        }
+    }
+    void ResetSlots(slice<ParticleSlot> slots) {
+        auto values = ValuesMut();
+        for (auto slot : slots) values.Set(slot.index, m_default);
+    }
+    void Clear() {
+        for (auto& component : m_components) component.clear();
+    }
+    auto Values() const noexcept -> ParticleVectorReadView {
+        return { m_components[0].as_ptr().as_raw_ptr(),
+                 m_components[1].as_ptr().as_raw_ptr(),
+                 m_components[2].as_ptr().as_raw_ptr(),
+                 Len() };
+    }
+    auto ValuesMut() noexcept -> ParticleVectorWriteView {
+        return { m_components[0].as_mut_ptr().as_raw_ptr(),
+                 m_components[1].as_mut_ptr().as_raw_ptr(),
+                 m_components[2].as_mut_ptr().as_raw_ptr(),
+                 Len() };
+    }
+    auto CloneEmpty() const -> ParticleVectorAttribute {
+        return ParticleVectorAttribute(m_descriptor.Clone(), m_default);
+    }
+
+private:
+    ParticleAttributeDescriptor m_descriptor;
+    Value                       m_default;
+    Vec<float>                  m_components[3];
+};
+
+struct ParticlePositionTag;
+struct ParticleVelocityTag;
+using PositionAttribute = ParticleVectorAttribute<ParticlePositionTag>;
+using VelocityAttribute = ParticleVectorAttribute<ParticleVelocityTag>;
+
+template<typename Attribute>
+concept ParticleComponentAttribute =
+    same_as<Attribute, PositionAttribute> || same_as<Attribute, VelocityAttribute>;
+
 #define OWE_PARTICLE_VALUE_ATTRIBUTE(Name, Type)                                        \
     struct Name {                                                                       \
         using Value = Type;                                                             \
@@ -192,13 +301,10 @@ private:
 
 struct ParticleSlotState {
     bool active { false };
-    bool fresh { false };
     u64  spawn_sequence {};
 };
 
 OWE_PARTICLE_VALUE_ATTRIBUTE(SlotStateAttribute, ParticleSlotState);
-OWE_PARTICLE_VALUE_ATTRIBUTE(PositionAttribute, Eigen::Vector3f);
-OWE_PARTICLE_VALUE_ATTRIBUTE(VelocityAttribute, Eigen::Vector3f);
 OWE_PARTICLE_VALUE_ATTRIBUTE(AccelerationAttribute, Eigen::Vector3f);
 OWE_PARTICLE_VALUE_ATTRIBUTE(RotationAttribute, Eigen::Vector3f);
 OWE_PARTICLE_VALUE_ATTRIBUTE(AngularVelocityAttribute, Eigen::Vector3f);
@@ -206,12 +312,10 @@ OWE_PARTICLE_VALUE_ATTRIBUTE(AngularAccelerationAttribute, Eigen::Vector3f);
 OWE_PARTICLE_VALUE_ATTRIBUTE(ColorAttribute, Eigen::Vector3f);
 OWE_PARTICLE_VALUE_ATTRIBUTE(AlphaAttribute, float);
 OWE_PARTICLE_VALUE_ATTRIBUTE(SizeAttribute, float);
+OWE_PARTICLE_VALUE_ATTRIBUTE(AgeAttribute, float);
 OWE_PARTICLE_VALUE_ATTRIBUTE(LifetimeAttribute, float);
 OWE_PARTICLE_VALUE_ATTRIBUTE(RandomAttribute, float);
-OWE_PARTICLE_VALUE_ATTRIBUTE(InitialColorAttribute, Eigen::Vector3f);
-OWE_PARTICLE_VALUE_ATTRIBUTE(InitialAlphaAttribute, float);
 OWE_PARTICLE_VALUE_ATTRIBUTE(InitialSizeAttribute, float);
-OWE_PARTICLE_VALUE_ATTRIBUTE(InitialLifetimeAttribute, float);
 
 #undef OWE_PARTICLE_VALUE_ATTRIBUTE
 
@@ -364,7 +468,9 @@ public:
     ParticleStorage& operator=(ParticleStorage&&) noexcept = default;
 
     auto Len() const noexcept -> usize { return m_len; }
+    auto AliveCount() const noexcept -> usize { return m_alive_count; }
     auto StructureVersion() const noexcept -> u64 { return m_structure_version; }
+    auto ActivityVersion() const noexcept -> u64 { return m_activity_version; }
     auto SlotStateKey() const noexcept -> ParticleAttributeKey<SlotStateAttribute> {
         return m_slot_state_key;
     }
@@ -385,16 +491,11 @@ public:
 
     auto AppendSlots(usize count) -> Vec<ParticleSlot> {
         auto slots = Vec<ParticleSlot>::with_capacity(count);
-        if (count == usize()) return slots;
-
-        Reserve(m_len + count);
-        for (auto& attribute : m_attributes) attribute->AppendDefaults(count);
-        for (usize index {}; index < count; ++index) {
-            slots.emplace_back(ParticleSlot { .index = m_len + index });
+        auto first = m_len;
+        AppendDefaults(count);
+        for (auto index = first; index < m_len; ++index) {
+            slots.emplace_back(ParticleSlot { .index = index });
         }
-        m_len += count;
-        BumpStructureVersion();
-        CheckInvariant();
         return slots;
     }
 
@@ -404,11 +505,19 @@ public:
     }
 
     void ResetSlots(slice<ParticleSlot> slots) {
+        auto states = MutableStates();
+        auto count  = m_alive_count;
         for (auto slot : slots) {
-            if (slot.index >= m_len) rstd::panic { "particle slot out of bounds" };
+            auto& state = states[slot.index];
+            if (! state.active) continue;
+            state.active = false;
+            --count;
         }
-        for (auto& attribute : m_attributes) attribute->ResetSlots(slots);
-        CheckInvariant();
+        ResetAttributeSlots(slots);
+        if (m_alive_count != count) {
+            m_alive_count = count;
+            ++m_activity_version;
+        }
     }
 
     void ResetSlot(ParticleSlot slot) {
@@ -418,7 +527,9 @@ public:
     void Clear() {
         for (auto& attribute : m_attributes) attribute->Clear();
         m_len                 = usize();
+        m_alive_count         = usize();
         m_next_spawn_sequence = u64();
+        ++m_activity_version;
         BumpStructureVersion();
         CheckInvariant();
     }
@@ -430,35 +541,45 @@ public:
     }
 
     void AcquireSlots(usize count, usize max_slots, Vec<ParticleSlot>& acquired) {
+        usize next_slot {};
+        AcquireSlots(count, max_slots, acquired, next_slot);
+    }
+
+    void AcquireSlots(usize count, usize max_slots, Vec<ParticleSlot>& acquired, usize& next_slot) {
         acquired.clear();
         if (count == usize()) return;
         acquired.reserve(rstd::cmp::min(count, rstd::cmp::max(m_len, max_slots)));
 
-        auto states = Values(m_slot_state_key);
-        for (usize index {}; index < states.len(); ++index) {
+        if (m_alive_count == m_len) next_slot = m_len;
+        auto states = States();
+        while (next_slot < states.len() && acquired.len() < count) {
+            auto index = next_slot++;
             if (states[index].active) continue;
             acquired.emplace_back(ParticleSlot { .index = index });
-            if (acquired.len() == count) break;
         }
-
-        auto reused_count = acquired.len();
-        if (reused_count != usize()) ResetSlots(acquired.as_slice());
+        if (! acquired.is_empty()) ResetAttributeSlots(acquired.as_slice());
 
         auto available    = max_slots > m_len ? max_slots - m_len : usize();
         auto append_count = rstd::cmp::min(count - acquired.len(), available);
         if (append_count != usize()) {
-            auto appended = AppendSlots(append_count);
-            for (auto slot : appended) acquired.emplace_back(slot);
+            auto first = m_len;
+            AppendDefaults(append_count);
+            for (auto index = first; index < m_len; ++index) {
+                acquired.emplace_back(ParticleSlot { .index = index });
+            }
+            next_slot = m_len;
         }
 
-        auto current = ValuesMut(m_slot_state_key);
+        if (acquired.is_empty()) return;
+        auto current = MutableStates();
         for (auto slot : acquired) {
             current[slot.index] = {
                 .active         = true,
-                .fresh          = true,
                 .spawn_sequence = m_next_spawn_sequence++,
             };
         }
+        m_alive_count += acquired.len();
+        ++m_activity_version;
     }
 
     auto AcquireSlot(usize max_slots) -> Option<ParticleSlot> {
@@ -469,15 +590,21 @@ public:
     }
 
     void ReleaseSlot(ParticleSlot slot) {
-        auto states = ValuesMut(m_slot_state_key);
-        if (slot.index >= states.len()) rstd::panic { "particle slot out of bounds" };
-        states[slot.index] = {};
+        auto& state = MutableStates()[slot.index];
+        if (state.active) {
+            --m_alive_count;
+            ++m_activity_version;
+        }
+        state = {};
     }
 
-    void MarkOld(ParticleSlot slot) {
-        auto states = ValuesMut(m_slot_state_key);
-        if (slot.index >= states.len()) rstd::panic { "particle slot out of bounds" };
-        states[slot.index].fresh = false;
+    bool DeactivateSlot(ParticleSlot slot) {
+        auto& state = MutableStates()[slot.index];
+        if (! state.active) return false;
+        state.active = false;
+        --m_alive_count;
+        ++m_activity_version;
+        return true;
     }
 
     template<typename Attribute>
@@ -488,19 +615,23 @@ public:
     }
 
     template<typename Attribute>
-    auto AttributeMut(ParticleAttributeKey<Attribute> key) -> mut_ref<Attribute> {
+    auto AttributeMut(ParticleAttributeKey<Attribute> key) -> mut_ref<Attribute>
+        requires(! same_as<Attribute, SlotStateAttribute>)
+    {
         ValidateKey(key);
         auto erased = m_attributes[key.schema_slot].as_mut_ptr();
         return mut_ref<Attribute>::from_raw_parts(static_cast<Attribute*>(erased.as_raw_ptr()));
     }
 
     template<typename Attribute>
-    auto Values(ParticleAttributeKey<Attribute> key) const -> slice<typename Attribute::Value> {
+    auto Values(ParticleAttributeKey<Attribute> key) const {
         return AttributeRef(key)->Values();
     }
 
     template<typename Attribute>
-    auto ValuesMut(ParticleAttributeKey<Attribute> key) -> mut_ref<typename Attribute::Value[]> {
+    auto ValuesMut(ParticleAttributeKey<Attribute> key)
+        requires(! same_as<Attribute, SlotStateAttribute>)
+    {
         return AttributeMut(key)->ValuesMut();
     }
 
@@ -514,7 +645,28 @@ private:
                     ParticleAttributeKey<PositionAttribute>  position_key)
         : m_attributes(rstd::move(attributes)),
           m_slot_state_key(slot_state_key),
-          m_position_key(position_key) {
+          m_position_key(position_key),
+          m_state_attribute(static_cast<SlotStateAttribute*>(
+              m_attributes[m_slot_state_key.schema_slot].as_mut_ptr().as_raw_ptr())) {
+        CheckInvariant();
+    }
+
+    auto States() const noexcept -> slice<ParticleSlotState> { return m_state_attribute->Values(); }
+    auto MutableStates() noexcept -> mut_ref<ParticleSlotState[]> {
+        return m_state_attribute->ValuesMut();
+    }
+
+    void AppendDefaults(usize count) {
+        if (count == usize()) return;
+        Reserve(m_len + count);
+        for (auto& attribute : m_attributes) attribute->AppendDefaults(count);
+        m_len += count;
+        BumpStructureVersion();
+        CheckInvariant();
+    }
+
+    void ResetAttributeSlots(slice<ParticleSlot> slots) {
+        for (auto& attribute : m_attributes) attribute->ResetSlots(slots);
         CheckInvariant();
     }
 
@@ -541,11 +693,14 @@ private:
     }
 
     usize                                    m_len {};
+    usize                                    m_alive_count {};
     u64                                      m_next_spawn_sequence {};
     u64                                      m_structure_version { 1 };
+    u64                                      m_activity_version { 1 };
     Vec<Box<dyn<ParticleAttribute>>>         m_attributes;
     ParticleAttributeKey<SlotStateAttribute> m_slot_state_key;
     ParticleAttributeKey<PositionAttribute>  m_position_key;
+    SlotStateAttribute*                      m_state_attribute;
 };
 
 template<typename Attribute>
@@ -681,13 +836,12 @@ class ParticleViewCompiler {
 public:
     explicit ParticleViewCompiler(const ParticleSchema& schema)
         : m_schema(rstd::addressof(schema)),
-          m_layout(MakeColumnLayout(schema.SlotStateKey(), true),
+          m_layout(MakeColumnLayout(schema.SlotStateKey(), false),
                    MakeColumnLayout(schema.PositionKey(), true)) {}
 
     void ReadBase(ParticleAttributeKey<SlotStateAttribute> key) {
         ValidateBase(key, m_schema->SlotStateKey());
     }
-    void WriteBase(ParticleAttributeKey<SlotStateAttribute> key) { ReadBase(key); }
     void ReadBase(ParticleAttributeKey<PositionAttribute> key) {
         ValidateBase(key, m_schema->PositionKey());
     }
@@ -725,14 +879,20 @@ public:
 private:
     template<typename Attribute>
     static auto ReadValues(void* object) -> ParticleBoundAddress {
-        return ParticleBoundAddress::ReadOnly(
-            static_cast<const Attribute*>(object)->Values().as_raw_ptr());
+        if constexpr (ParticleComponentAttribute<Attribute>)
+            return ParticleBoundAddress::ReadOnly(object);
+        else
+            return ParticleBoundAddress::ReadOnly(
+                static_cast<const Attribute*>(object)->Values().as_raw_ptr());
     }
 
     template<typename Attribute>
     static auto WriteValues(void* object) -> ParticleBoundAddress {
-        return ParticleBoundAddress::Writable(
-            static_cast<Attribute*>(object)->ValuesMut().as_raw_ptr());
+        if constexpr (ParticleComponentAttribute<Attribute>)
+            return ParticleBoundAddress::Writable(object);
+        else
+            return ParticleBoundAddress::Writable(
+                static_cast<Attribute*>(object)->ValuesMut().as_raw_ptr());
     }
 
     template<typename Attribute>
@@ -793,6 +953,10 @@ private:
     auto CompileObject(ParticleAttributeKey<Attribute> key, bool write) -> usize {
         Validate(key);
         if (m_error.is_some()) return usize::MAX;
+        if (write && key.schema_slot == m_layout.m_state.schema_slot) {
+            SetError("particle slot activity must be changed through storage"_str);
+            return usize::MAX;
+        }
         return AddBinding(m_layout.m_objects,
                           ParticleViewObjectLayout {
                               .schema_slot = key.schema_slot,
@@ -831,18 +995,19 @@ public:
     auto States() const noexcept -> slice<ParticleSlotState> {
         return slice<ParticleSlotState>::from_raw_parts(m_states, m_len);
     }
-    auto Positions() const noexcept -> slice<Eigen::Vector3f> {
-        return slice<Eigen::Vector3f>::from_raw_parts(m_positions, m_len);
-    }
+    auto Positions() const noexcept -> ParticleVectorReadView { return m_positions->Values(); }
 
     template<typename Attribute>
-    auto Read(ParticleReadIndex<Attribute> index) const -> slice<typename Attribute::Value> {
+    auto Read(ParticleReadIndex<Attribute> index) const {
         if (! index.Valid() || index.m_value >= m_columns.len()) {
             rstd::panic { "invalid particle read index" };
         }
-        return slice<typename Attribute::Value>::from_raw_parts(
-            static_cast<const typename Attribute::Value*>(m_columns[index.m_value].address.Read()),
-            m_len);
+        auto* data = m_columns[index.m_value].address.Read();
+        if constexpr (ParticleComponentAttribute<Attribute>)
+            return static_cast<const Attribute*>(data)->Values();
+        else
+            return slice<typename Attribute::Value>::from_raw_parts(
+                static_cast<const typename Attribute::Value*>(data), m_len);
     }
 
     template<typename Attribute>
@@ -858,7 +1023,7 @@ private:
     friend class ParticleViewBinding;
 
     ParticleReadView(usize len, u64 generation, const ParticleSlotState* states,
-                     const Eigen::Vector3f* positions, slice<ParticleBoundColumn> columns,
+                     const PositionAttribute* positions, slice<ParticleBoundColumn> columns,
                      slice<ParticleBoundAddress> objects)
         : m_len(len),
           m_generation(generation),
@@ -870,7 +1035,7 @@ private:
     usize                       m_len {};
     u64                         m_generation {};
     const ParticleSlotState*    m_states { nullptr };
-    const Eigen::Vector3f*      m_positions { nullptr };
+    const PositionAttribute*    m_positions { nullptr };
     slice<ParticleBoundColumn>  m_columns;
     slice<ParticleBoundAddress> m_objects;
 };
@@ -882,34 +1047,35 @@ public:
     auto States() const noexcept -> slice<ParticleSlotState> {
         return slice<ParticleSlotState>::from_raw_parts(m_states, m_len);
     }
-    auto StatesMut() const noexcept -> mut_ref<ParticleSlotState[]> {
-        return mut_ref<ParticleSlotState[]>::from_raw_parts(m_states, m_len);
-    }
-    auto Positions() const noexcept -> slice<Eigen::Vector3f> {
-        return slice<Eigen::Vector3f>::from_raw_parts(m_positions, m_len);
-    }
-    auto PositionsMut() const noexcept -> mut_ref<Eigen::Vector3f[]> {
-        return mut_ref<Eigen::Vector3f[]>::from_raw_parts(m_positions, m_len);
+    auto Positions() const noexcept -> ParticleVectorReadView { return m_positions->Values(); }
+    auto PositionsMut() const noexcept -> ParticleVectorWriteView {
+        return m_positions->ValuesMut();
     }
 
     template<typename Attribute>
-    auto Read(ParticleReadIndex<Attribute> index) const -> slice<typename Attribute::Value> {
+    auto Read(ParticleReadIndex<Attribute> index) const {
         if (! index.Valid() || index.m_value >= m_columns.len()) {
             rstd::panic { "invalid particle read index" };
         }
-        return slice<typename Attribute::Value>::from_raw_parts(
-            static_cast<const typename Attribute::Value*>(m_columns[index.m_value].address.Read()),
-            m_len);
+        auto* data = m_columns[index.m_value].address.Read();
+        if constexpr (ParticleComponentAttribute<Attribute>)
+            return static_cast<const Attribute*>(data)->Values();
+        else
+            return slice<typename Attribute::Value>::from_raw_parts(
+                static_cast<const typename Attribute::Value*>(data), m_len);
     }
 
     template<typename Attribute>
-    auto Write(ParticleWriteIndex<Attribute> index) const -> mut_ref<typename Attribute::Value[]> {
+    auto Write(ParticleWriteIndex<Attribute> index) const {
         if (! index.Valid() || index.m_value >= m_columns.len()) {
             rstd::panic { "invalid particle write index" };
         }
-        return mut_ref<typename Attribute::Value[]>::from_raw_parts(
-            static_cast<typename Attribute::Value*>(m_columns[index.m_value].address.Write()),
-            m_len);
+        auto* data = m_columns[index.m_value].address.Write();
+        if constexpr (ParticleComponentAttribute<Attribute>)
+            return static_cast<Attribute*>(data)->ValuesMut();
+        else
+            return mut_ref<typename Attribute::Value[]>::from_raw_parts(
+                static_cast<typename Attribute::Value*>(data), m_len);
     }
 
     template<typename Attribute>
@@ -933,8 +1099,8 @@ public:
 private:
     friend class ParticleViewBinding;
 
-    ParticleWriteView(usize len, u64 generation, ParticleSlotState* states,
-                      Eigen::Vector3f* positions, slice<ParticleBoundColumn> columns,
+    ParticleWriteView(usize len, u64 generation, const ParticleSlotState* states,
+                      PositionAttribute* positions, slice<ParticleBoundColumn> columns,
                       slice<ParticleBoundAddress> objects)
         : m_len(len),
           m_generation(generation),
@@ -945,8 +1111,8 @@ private:
 
     usize                       m_len {};
     u64                         m_generation {};
-    ParticleSlotState*          m_states { nullptr };
-    Eigen::Vector3f*            m_positions { nullptr };
+    const ParticleSlotState*    m_states { nullptr };
+    PositionAttribute*          m_positions { nullptr };
     slice<ParticleBoundColumn>  m_columns;
     slice<ParticleBoundAddress> m_objects;
 };
@@ -977,7 +1143,7 @@ public:
         return ParticleReadView(m_len,
                                 m_version,
                                 static_cast<const ParticleSlotState*>(m_state.address.Read()),
-                                static_cast<const Eigen::Vector3f*>(m_position.address.Read()),
+                                static_cast<const PositionAttribute*>(m_position.address.Read()),
                                 m_columns.as_slice(),
                                 m_objects.as_slice());
     }
@@ -986,8 +1152,8 @@ public:
         Refresh();
         return ParticleWriteView(m_len,
                                  m_version,
-                                 static_cast<ParticleSlotState*>(m_state.address.Write()),
-                                 static_cast<Eigen::Vector3f*>(m_position.address.Write()),
+                                 static_cast<const ParticleSlotState*>(m_state.address.Read()),
+                                 static_cast<PositionAttribute*>(m_position.address.Write()),
                                  m_columns.as_slice(),
                                  m_objects.as_slice());
     }
@@ -1025,7 +1191,7 @@ public:
     }
 
     template<typename Attribute>
-    auto Read(ParticleAttributeKey<Attribute> key) const -> const typename Attribute::Value& {
+    decltype(auto) Read(ParticleAttributeKey<Attribute> key) const {
         CheckVersion();
         return m_storage->Values(key)[m_slot.index];
     }
@@ -1052,15 +1218,24 @@ public:
     }
 
     template<typename Attribute>
-    auto Read(ParticleAttributeKey<Attribute> key) const -> const typename Attribute::Value& {
+    decltype(auto) Read(ParticleAttributeKey<Attribute> key) const {
         CheckVersion();
         return m_storage->Values(key)[m_slot.index];
     }
 
     template<typename Attribute>
-    auto Write(ParticleAttributeKey<Attribute> key) -> typename Attribute::Value& {
+    auto Write(ParticleAttributeKey<Attribute> key) -> typename Attribute::Value&
+        requires(! ParticleComponentAttribute<Attribute> &&
+                 ! same_as<Attribute, SlotStateAttribute>)
+    {
         CheckVersion();
         return m_storage->ValuesMut(key)[m_slot.index];
+    }
+
+    template<ParticleComponentAttribute Attribute>
+    void Write(ParticleAttributeKey<Attribute> key, const Eigen::Vector3f& value) {
+        CheckVersion();
+        m_storage->ValuesMut(key).Set(m_slot.index, value);
     }
 
     auto Slot() const noexcept -> ParticleSlot { return m_slot; }

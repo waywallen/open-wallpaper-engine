@@ -14,6 +14,7 @@ import wescene.scene;
 import wescene.utils;
 
 using namespace rstd::prelude;
+using rstd::slice_::copy_from_slice;
 using rstd::slice_::sort_unstable_by;
 using namespace rstd::literals;
 using namespace owe;
@@ -42,41 +43,93 @@ public:
     explicit LifecycleProgram(ParticleAttributes attributes): m_attributes(attributes) {}
 
     void Compile(particle::ParticleViewCompiler& compiler) {
-        m_alpha         = compiler.Write(m_attributes.alpha);
-        m_size          = compiler.Write(m_attributes.size);
-        m_color         = compiler.Write(m_attributes.color);
-        m_lifetime      = compiler.Write(m_attributes.lifetime);
-        m_initial_alpha = compiler.Read(m_attributes.initial_alpha);
-        m_initial_size  = compiler.Read(m_attributes.initial_size);
-        m_initial_color = compiler.Read(m_attributes.initial_color);
+        m_age      = compiler.Write(m_attributes.age);
+        m_lifetime = compiler.Write(m_attributes.lifetime);
     }
 
     void Update(particle::ParticleLifecycleContext& context) {
-        auto alpha         = context.view.Write(m_alpha);
-        auto size          = context.view.Write(m_size);
-        auto color         = context.view.Write(m_color);
-        auto lifetime      = context.view.Write(m_lifetime);
-        auto initial_alpha = context.view.Read(m_initial_alpha);
-        auto initial_size  = context.view.Read(m_initial_size);
-        auto initial_color = context.view.Read(m_initial_color);
-        for (auto slot : context.slots) {
-            alpha[slot.index] = initial_alpha[slot.index];
-            size[slot.index]  = initial_size[slot.index];
-            color[slot.index] = initial_color[slot.index];
-            lifetime[slot.index] -= context.delta.to_primitive();
-            if (lifetime[slot.index] <= 0.0f) context.Kill(slot);
+        using Float4           = rstd::simd::Simd<f32, 4>;
+        auto         ages      = context.view.Write(m_age);
+        auto         lifetimes = context.view.Write(m_lifetime);
+        auto*        age       = ages.as_raw_ptr();
+        auto*        lifetime  = lifetimes.as_raw_ptr();
+        const auto   len       = ages.len().to_primitive();
+        const auto   delta     = rstd::as_cast<float>(context.delta);
+        const auto   step      = Float4::splat(f32(delta));
+        const Float4 zero;
+        auto         expire = [&](size_t index) {
+            lifetime[index] = 0.0f;
+            context.Kill(particle::ParticleSlot { .index = usize(index) });
+        };
+        size_t index = 0;
+        for (; len - index >= 4; index += 4) {
+            Float4 limit;
+            Float4 next;
+            [[unsafe]] {
+                limit = Float4::load_unaligned(reinterpret_cast<const f32*>(lifetime + index));
+                auto* start = reinterpret_cast<f32*>(age + index);
+                next        = Float4::load_unaligned(start) + step;
+                next.store_unaligned(start);
+            }
+            auto expired = next.simd_gt(limit) & limit.simd_ne(zero);
+            if (expired.any()) {
+                for (usize lane {}; lane < Float4::LANES; ++lane) {
+                    if (expired[lane]) expire(index + lane.to_primitive());
+                }
+            }
+        }
+        for (; index < len; ++index) {
+            age[index] += delta;
+            if (lifetime[index] != 0.0f && age[index] > lifetime[index]) expire(index);
         }
     }
 
 private:
-    ParticleAttributes                                           m_attributes;
-    particle::ParticleWriteIndex<particle::AlphaAttribute>       m_alpha;
-    particle::ParticleWriteIndex<particle::SizeAttribute>        m_size;
-    particle::ParticleWriteIndex<particle::ColorAttribute>       m_color;
-    particle::ParticleWriteIndex<particle::LifetimeAttribute>    m_lifetime;
-    particle::ParticleReadIndex<particle::InitialAlphaAttribute> m_initial_alpha;
-    particle::ParticleReadIndex<particle::InitialSizeAttribute>  m_initial_size;
-    particle::ParticleReadIndex<particle::InitialColorAttribute> m_initial_color;
+    ParticleAttributes                                        m_attributes;
+    particle::ParticleWriteIndex<particle::AgeAttribute>      m_age;
+    particle::ParticleWriteIndex<particle::LifetimeAttribute> m_lifetime;
+};
+
+class ResetAppearanceProgram {
+public:
+    explicit ResetAppearanceProgram(const ParticleAttributes& attributes)
+        : m_attributes(attributes) {}
+
+    void Compile(particle::ParticleViewCompiler& compiler) {
+        m_size         = compiler.Write(m_attributes.size);
+        m_initial_size = compiler.Read(m_attributes.initial_size);
+        if (m_attributes.alpha.id != m_attributes.initial_alpha.id) {
+            m_alpha         = compiler.Write(m_attributes.alpha);
+            m_initial_alpha = Some(compiler.Read(m_attributes.initial_alpha));
+        }
+        if (m_attributes.color.id != m_attributes.initial_color.id) {
+            m_color         = compiler.Write(m_attributes.color);
+            m_initial_color = Some(compiler.Read(m_attributes.initial_color));
+        }
+    }
+
+    void Update(particle::ParticleUpdateContext& context) {
+        auto view = context.view;
+        copy_from_slice(view.Write(m_size), view.Read(m_initial_size));
+        if (m_initial_alpha) copy_from_slice(view.Write(m_alpha), view.Read(*m_initial_alpha));
+        if (m_initial_color) {
+            auto  colors         = view.Write(m_color);
+            auto  initial_colors = view.Read(*m_initial_color);
+            auto* source         = initial_colors.as_raw_ptr();
+            auto* target         = colors.as_raw_ptr();
+            for (size_t index = 0, len = colors.len().to_primitive(); index < len; ++index)
+                target[index] = source[index];
+        }
+    }
+
+private:
+    const ParticleAttributes&                                     m_attributes;
+    particle::ParticleWriteIndex<particle::SizeAttribute>         m_size;
+    particle::ParticleReadIndex<particle::InitialSizeAttribute>   m_initial_size;
+    particle::ParticleWriteIndex<particle::AlphaAttribute>        m_alpha;
+    Option<particle::ParticleReadIndex<particle::AlphaAttribute>> m_initial_alpha;
+    particle::ParticleWriteIndex<particle::ColorAttribute>        m_color;
+    Option<particle::ParticleReadIndex<particle::ColorAttribute>> m_initial_color;
 };
 
 class ChildEventProgram {
@@ -111,7 +164,7 @@ public:
         auto positions = context.view.Positions();
         auto trail     = context.view.WriteObject(m_trail_object);
 
-        for (auto slot : context.slots) {
+        for (auto slot : context.ActiveSlots()) {
             if (trail->State(slot).sample_count == usize()) {
                 trail->Initialize(slot, positions[slot.index]);
             } else if (frame->sample_trail) {
@@ -131,6 +184,8 @@ private:
 auto ParticleAttributes::Register(particle::ParticleSchemaBuilder& builder) -> ParticleAttributes {
     const Eigen::Vector3f zero = Eigen::Vector3f::Zero();
     const Eigen::Vector3f one  = Eigen::Vector3f::Ones();
+    auto color = RegisterAttribute<particle::ColorAttribute>(builder, "color"_str, "we"_str, one);
+    auto alpha = RegisterAttribute<particle::AlphaAttribute>(builder, "alpha"_str, "we"_str, 1.0f);
     return {
         .position = builder.PositionKey(),
         .velocity =
@@ -143,21 +198,18 @@ auto ParticleAttributes::Register(particle::ParticleSchemaBuilder& builder) -> P
             builder, "angular_velocity"_str, "we"_str, zero),
         .angular_acceleration = RegisterAttribute<particle::AngularAccelerationAttribute>(
             builder, "angular_acceleration"_str, "we"_str, zero),
-        .color = RegisterAttribute<particle::ColorAttribute>(builder, "color"_str, "we"_str, one),
-        .alpha = RegisterAttribute<particle::AlphaAttribute>(builder, "alpha"_str, "we"_str, 1.0f),
+        .color = color,
+        .alpha = alpha,
         .size  = RegisterAttribute<particle::SizeAttribute>(builder, "size"_str, "we"_str, 20.0f),
+        .age   = RegisterAttribute<particle::AgeAttribute>(builder, "age"_str, "we"_str, 0.0f),
         .lifetime =
-            RegisterAttribute<particle::LifetimeAttribute>(builder, "lifetime"_str, "we"_str, 1.0f),
+            RegisterAttribute<particle::LifetimeAttribute>(builder, "lifetime"_str, "we"_str, 0.0f),
         .random =
             RegisterAttribute<particle::RandomAttribute>(builder, "random"_str, "we"_str, 0.0f),
-        .initial_color = RegisterAttribute<particle::InitialColorAttribute>(
-            builder, "initial_color"_str, "we"_str, one),
-        .initial_alpha = RegisterAttribute<particle::InitialAlphaAttribute>(
-            builder, "initial_alpha"_str, "we"_str, 1.0f),
-        .initial_size = RegisterAttribute<particle::InitialSizeAttribute>(
+        .initial_color = color,
+        .initial_alpha = alpha,
+        .initial_size  = RegisterAttribute<particle::InitialSizeAttribute>(
             builder, "initial_size"_str, "we"_str, 20.0f),
-        .initial_lifetime = RegisterAttribute<particle::InitialLifetimeAttribute>(
-            builder, "initial_lifetime"_str, "we"_str, 1.0f),
     };
 }
 
@@ -271,19 +323,21 @@ void ParticleSpawnPipeline::Compile(particle::ParticleViewCompiler& compiler) {
     m_color            = compiler.Write(m_attributes.color);
     m_alpha            = compiler.Write(m_attributes.alpha);
     m_size             = compiler.Write(m_attributes.size);
+    m_age              = compiler.Write(m_attributes.age);
     m_lifetime         = compiler.Write(m_attributes.lifetime);
     m_random           = compiler.Write(m_attributes.random);
-    m_initial_color    = compiler.Write(m_attributes.initial_color);
-    m_initial_alpha    = compiler.Write(m_attributes.initial_alpha);
-    m_initial_size     = compiler.Write(m_attributes.initial_size);
-    m_initial_lifetime = compiler.Write(m_attributes.initial_lifetime);
-    m_compiled         = true;
+    if (m_attributes.color.id != m_attributes.initial_color.id)
+        m_initial_color = Some(compiler.Write(m_attributes.initial_color));
+    if (m_attributes.alpha.id != m_attributes.initial_alpha.id)
+        m_initial_alpha = Some(compiler.Write(m_attributes.initial_alpha));
+    m_initial_size = compiler.Write(m_attributes.initial_size);
+    m_compiled     = true;
 }
 
 auto ParticleSpawnPipeline::Bind(particle::ParticleWriteView view) -> ParticleSpawnColumns {
     if (! m_compiled) rstd::panic { "particle spawn pipeline is not compiled" };
     return {
-        .states             = view.StatesMut(),
+        .states             = view.States(),
         .positions          = view.PositionsMut(),
         .velocities         = view.Write(m_velocity),
         .rotations          = view.Write(m_rotation),
@@ -291,33 +345,47 @@ auto ParticleSpawnPipeline::Bind(particle::ParticleWriteView view) -> ParticleSp
         .colors             = view.Write(m_color),
         .alphas             = view.Write(m_alpha),
         .sizes              = view.Write(m_size),
+        .ages               = view.Write(m_age),
         .lifetimes          = view.Write(m_lifetime),
         .randoms            = view.Write(m_random),
-        .initial_colors     = view.Write(m_initial_color),
-        .initial_alphas     = view.Write(m_initial_alpha),
-        .initial_sizes      = view.Write(m_initial_size),
-        .initial_lifetimes  = view.Write(m_initial_lifetime),
+        .base_colors        = m_initial_color.map([&](auto index) {
+            return view.Write(index);
+        }),
+        .base_alphas = m_initial_alpha.map([&](auto index) {
+            return view.Write(index);
+        }),
+        .base_sizes = view.Write(m_initial_size),
     };
 }
 
 void ParticleSpawnPipeline::Initialize(ParticleSpawnColumns&          columns,
                                        particle::ParticleSpawnRequest request,
                                        ref<dyn<rstd::any::Any>>       frame) {
-    columns.randoms[request.slot.index] = Random::get(0.0f, 1.0f);
+    const auto index         = request.slot.index;
+    columns.randoms[index]   = Random::get(0.0f, 1.0f);
+    columns.ages[index]      = 0.0f;
+    columns.lifetimes[index] = 1.0f;
     for (auto& instruction : m_instructions) instruction.Initialize(columns, request, frame);
+    if (columns.lifetimes[index] == 0.0f) {
+        // Zero is reserved for available slots.
+        columns.lifetimes[index] = f32::MIN_POSITIVE.to_primitive();
+    }
+    if (columns.base_colors) (*columns.base_colors)[index] = columns.colors[index];
+    if (columns.base_alphas) (*columns.base_alphas)[index] = columns.alphas[index];
+    columns.base_sizes[index] = columns.sizes[index];
     if (! m_world_space) return;
     auto            wp_frame = ParticleFrameFrom(frame);
-    auto            index    = request.slot.index;
     Eigen::Vector3f local_position =
         columns.positions[index] +
         wp_frame->subsystem->InstanceState(wp_frame->instance_index).bounded.position;
     Eigen::Vector4d world_position =
         wp_frame->world_from_spawn_space *
         Eigen::Vector4d(local_position.x(), local_position.y(), local_position.z(), 1.0);
-    columns.positions[index]  = world_position.head<3>().cast<float>();
-    columns.velocities[index] = (wp_frame->world_from_spawn_space.block<3, 3>(0, 0) *
-                                 columns.velocities[index].cast<double>())
-                                    .cast<float>();
+    columns.positions.Set(index, world_position.head<3>().cast<float>());
+    columns.velocities.Set(index,
+                           (wp_frame->world_from_spawn_space.block<3, 3>(0, 0) *
+                            columns.velocities[index].cast<double>())
+                               .cast<float>());
 }
 
 ParticleSubSystem::ParticleSubSystem(Scene& scene, Arc<SceneMesh> mesh, u32 max_count, f64 rate,
@@ -346,6 +414,8 @@ ParticleSubSystem::ParticleSubSystem(Scene& scene, Arc<SceneMesh> mesh, u32 max_
                                         static_cast<double>(trail_length.to_primitive()))),
       m_trail_sample_remaining(m_trail_sample_interval),
       m_trail_uniform_state(rstd::move(trail_uniform_state)) {
+    m_program.AddUpdate(
+        Box<dyn<particle::ParticleUpdateProgram>>::make(ResetAppearanceProgram(m_attributes)));
     if (m_trail_length != u32()) {
         m_trail_key =
             Some(RegisterAttribute<TrailHistoryAttribute>(m_schema_builder,
@@ -396,6 +466,18 @@ void ParticleSubSystem::AddOperator(Box<dyn<particle::ParticleUpdateProgram>> up
     m_program.AddUpdate(rstd::move(update));
 }
 
+void ParticleSubSystem::EnableAlphaUpdate() {
+    if (m_attributes.initial_alpha.id != m_attributes.alpha.id) return;
+    m_attributes.initial_alpha = RegisterAttribute<particle::AlphaAttribute>(
+        m_schema_builder, "initial_alpha"_str, "we"_str, 1.0f);
+}
+
+void ParticleSubSystem::EnableColorUpdate() {
+    if (m_attributes.initial_color.id != m_attributes.color.id) return;
+    m_attributes.initial_color = RegisterAttribute<particle::ColorAttribute>(
+        m_schema_builder, "initial_color"_str, "we"_str, Eigen::Vector3f::Ones().eval());
+}
+
 void ParticleSubSystem::AddChild(Box<ParticleSubSystem> child) {
     if (m_system.is_some()) rstd::panic { "cannot add a child to a finalized particle subsystem" };
     m_children.push(rstd::move(child));
@@ -443,7 +525,6 @@ void ParticleSubSystem::CompileRuntimeView(particle::ParticleViewCompiler& compi
     compiler.ReadBase(m_attributes.position);
     m_follow_velocity = compiler.Read(m_attributes.velocity);
     m_follow_size     = compiler.Read(m_attributes.size);
-    m_follow_lifetime = compiler.Read(m_attributes.lifetime);
 }
 
 auto ParticleSubSystem::FollowWorldPosition(particle::ParticleInstance& instance,
@@ -456,20 +537,21 @@ auto ParticleSubSystem::FollowWorldPosition(particle::ParticleInstance& instance
     auto       pos        = RenderPosition(parent_instance_index, positions[slot.index]);
     if (! m_follow_anchor.trail_renderer) return m_world_space ? pos : OwnerLocalToWorld(pos);
 
-    float speed = velocities[slot.index].norm();
+    const auto velocity = velocities[slot.index];
+    float      speed    = velocity.norm();
     if (speed <= 1e-6f) return m_world_space ? pos : OwnerLocalToWorld(pos);
     float trail_length = rstd::cmp::max(
         rstd::cmp::min(m_follow_anchor.max_length, speed * m_follow_anchor.length), 0.0f);
     if (trail_length <= 0.0f) return m_world_space ? pos : OwnerLocalToWorld(pos);
     float visual_half_length =
         (sizes[slot.index] * 0.5f) * m_follow_anchor.texture_ratio * trail_length * 0.5f;
-    pos += velocities[slot.index].normalized() * visual_half_length;
+    pos += velocity.normalized() * visual_half_length;
     return m_world_space ? pos : OwnerLocalToWorld(pos);
 }
 
-bool ParticleSubSystem::LifetimeAlive(particle::ParticleInstance& instance,
+bool ParticleSubSystem::ParticleAlive(particle::ParticleInstance& instance,
                                       particle::ParticleSlot      slot) const {
-    return instance.Binding().Read().Read(m_follow_lifetime)[slot.index] > 0.0f;
+    return instance.Binding().Read().States()[slot.index].active;
 }
 
 auto ParticleSubSystem::RenderPosition(usize instance_index, const Eigen::Vector3f& position) const
@@ -643,7 +725,7 @@ void ParticleSubSystem::UpdateBoundedState(ParticleInstanceRef current) {
         if (m_spawn_type == SpawnType::EVENT_DEATH) bounded.particle_index = isize(-1);
 
         if (! current.state->death && type_has_death) {
-            bool lifetime_ok     = bounded.parent_subsystem->LifetimeAlive(*bounded.parent, slot);
+            bool lifetime_ok     = bounded.parent_subsystem->ParticleAlive(*bounded.parent, slot);
             current.state->death = ! lifetime_ok && bounded.previous_lifetime_ok;
             bounded.previous_lifetime_ok = lifetime_ok;
         }
@@ -658,6 +740,9 @@ void ParticleSubSystem::UpdateBoundedState(ParticleInstanceRef current) {
 void ParticleSubSystem::Advance(f64 frame_time, f64 child_frame_time, bool update_mesh) {
     m_time += frame_time;
     UpdateFrameInput(frame_time);
+    const float render_delta = rstd::as_cast<float>(child_frame_time);
+    m_frame.drag_time_scale =
+        render_delta > 0.025f ? f32(0.025f / render_delta).powf(f32(0.7f)).to_primitive() : 1.0f;
     m_spawn_pipeline.Refresh();
     if (m_spawn_type == SpawnType::STATIC && System().InstanceCount() == usize()) {
         (void)System().CreateInstance();
@@ -672,23 +757,15 @@ void ParticleSubSystem::Advance(f64 frame_time, f64 child_frame_time, bool updat
             .index    = index,
         };
         UpdateBoundedState(current);
-        if (current.state->death && (m_spawn_type == SpawnType::EVENT_FOLLOW ||
-                                     m_spawn_type == SpawnType::STATIC_CONTROLPOINT)) {
+        if (current.state->death && m_spawn_type == SpawnType::STATIC_CONTROLPOINT) {
             current.instance->Storage().Clear();
         }
 
         m_frame.instance_index = index;
         UpdateControlpoints(current);
         Warmup(current, frame_ref);
-        m_pending_child_deaths.clear();
         System().Advance(*current.instance, frame_ref, frame_time, m_time);
-        current.state->no_live_particle = true;
-        auto states                     = current.instance->Binding().Read().States();
-        for (const auto& state : states) {
-            if (! state.active) continue;
-            current.state->no_live_particle = false;
-            break;
-        }
+        current.state->no_live_particle = current.instance->Storage().AliveCount() == usize();
         if (m_spawn_type == SpawnType::EVENT_DEATH) current.state->death = true;
     }
 
@@ -705,10 +782,11 @@ void ParticleSubSystem::Advance(f64 frame_time, f64 child_frame_time, bool updat
 void ParticleSubSystem::Warmup(ParticleInstanceRef current, ref<dyn<rstd::any::Any>> frame_ref) {
     if (! current.state->warmup_pending) return;
     current.state->warmup_pending = false;
-    if (m_start_time <= f64() || ! m_start_time.is_finite()) return;
+    const auto target             = rstd::as_cast<f32>(m_start_time);
+    if (target <= f32() || ! target.is_finite()) return;
 
-    const auto frame_time  = m_max_count < u32(500) ? f64(0.05) : f64(0.2);
-    const auto frame_count = (m_start_time / frame_time).ceil();
+    const auto step       = m_max_count < u32(500) ? f32(0.05f) : f32(0.2f);
+    const auto frame_time = rstd::as_cast<f64>(step);
 
     auto saved_time          = m_frame.time;
     auto saved_delta         = m_frame.delta;
@@ -717,9 +795,11 @@ void ParticleSubSystem::Warmup(ParticleInstanceRef current, ref<dyn<rstd::any::A
     m_frame.delta            = frame_time;
     m_frame.emitter_delta    = frame_time;
     m_frame.warming_up       = true;
-    for (f64 index {}; index < frame_count; index += f64(1.0)) {
-        m_frame.time = warmup_start + frame_time * (index + f64(1.0));
-        m_pending_child_deaths.clear();
+    for (f32 elapsed {}; elapsed < target;) {
+        const auto next = elapsed + step;
+        if (next <= elapsed) break;
+        elapsed      = next;
+        m_frame.time = warmup_start + rstd::as_cast<f64>(elapsed);
         System().Advance(*current.instance, frame_ref, frame_time, m_frame.time);
     }
     m_frame.warming_up    = false;
@@ -732,8 +812,7 @@ void ParticleSubSystem::Warmup(ParticleInstanceRef current, ref<dyn<rstd::any::A
         auto positions = current.instance->Binding().Read().Positions();
         auto trail     = current.instance->Storage().AttributeMut(*m_trail_key);
         for (auto slot : current.instance->ActiveSlots()) {
-            const auto& position = positions[slot.index];
-            trail->Initialize(slot, position);
+            trail->Initialize(slot, positions[slot.index]);
         }
     }
 }
@@ -799,35 +878,21 @@ void ParticleSubSystem::SpawnChild(ParticleInstanceRef parent, ParticleSubSystem
     };
 }
 
-auto ParticleSubSystem::HasBoundInstance(particle::ParticleInstance* parent,
-                                         usize                       parent_instance_index,
-                                         particle::ParticleSlot      slot) const -> bool {
-    for (const auto& state : m_instance_states) {
-        const auto& bounded = state.bounded;
-        if (! state.death && bounded.parent == parent &&
-            bounded.parent_instance_index == parent_instance_index &&
-            bounded.particle_index ==
-                isize(static_cast<rstd::intptr_t>(slot.index.to_primitive()))) {
-            return true;
-        }
-    }
-    return false;
-}
-
-void ParticleSubSystem::ReleaseBoundInstances(particle::ParticleInstance* parent,
-                                              usize                       parent_instance_index,
-                                              particle::ParticleSlot      slot) {
+void ParticleSubSystem::ReleaseBoundInstances(ParticleInstanceRef    parent,
+                                              particle::ParticleSlot slot) {
     for (usize index {}; index < System().InstanceCount(); ++index) {
         auto& state   = m_instance_states[index];
         auto& bounded = state.bounded;
-        if (bounded.parent != parent || bounded.parent_instance_index != parent_instance_index ||
+        if (bounded.parent != parent.instance || bounded.parent_instance_index != parent.index ||
             bounded.particle_index !=
                 isize(static_cast<rstd::intptr_t>(slot.index.to_primitive()))) {
             continue;
         }
         state.death = true;
-        if (m_spawn_type == SpawnType::EVENT_FOLLOW ||
-            m_spawn_type == SpawnType::STATIC_CONTROLPOINT) {
+        if (m_spawn_type == SpawnType::EVENT_FOLLOW) {
+            // Retain living particles at the last anchor without following a reused parent slot.
+            bounded.particle_index = isize(-1);
+        } else if (m_spawn_type == SpawnType::STATIC_CONTROLPOINT) {
             System().Instance(index).Storage().Clear();
             state.no_live_particle = true;
         }
@@ -843,45 +908,30 @@ void ParticleSubSystem::ProcessChildEvents(particle::ParticleEventContext& conte
     };
 
     if (context.phase == particle::ParticleEventPhase::BeforeEmit) {
-        for (const auto& transition : context.events->transitions) {
-            if (! transition.died) continue;
-            m_pending_child_deaths.emplace_back(transition.slot);
+        for (auto slot : context.events->died) {
             for (auto& child : m_children) {
-                if (child->Type() != SpawnType::EVENT_DEATH) continue;
-                SpawnChild(parent,
-                           *child,
-                           transition.slot,
-                           FollowWorldPosition(*parent.instance, parent.index, transition.slot),
-                           true);
+                switch (child->Type()) {
+                case SpawnType::EVENT_DEATH:
+                    SpawnChild(parent,
+                               *child,
+                               slot,
+                               FollowWorldPosition(*parent.instance, parent.index, slot),
+                               true);
+                    break;
+                case SpawnType::EVENT_FOLLOW:
+                case SpawnType::EVENT_SPAWN:
+                case SpawnType::STATIC_CONTROLPOINT:
+                    child->ReleaseBoundInstances(parent, slot);
+                    break;
+                case SpawnType::STATIC: break;
+                }
             }
         }
         return;
     }
 
-    auto spawned = [&](particle::ParticleSlot slot) {
-        for (const auto& value : context.events->spawned) {
-            if (value == slot) return true;
-        }
-        return false;
-    };
-    for (const auto& slot : m_pending_child_deaths) {
-        bool replaced = spawned(slot);
+    for (auto slot : context.events->spawned) {
         for (auto& child : m_children) {
-            if (child->Type() == SpawnType::EVENT_FOLLOW && replaced) continue;
-            if (child->Type() != SpawnType::EVENT_FOLLOW &&
-                child->Type() != SpawnType::EVENT_SPAWN &&
-                child->Type() != SpawnType::STATIC_CONTROLPOINT) {
-                continue;
-            }
-            child->ReleaseBoundInstances(parent.instance, parent.index, slot);
-        }
-    }
-    for (const auto& slot : context.events->spawned) {
-        for (auto& child : m_children) {
-            if (child->Type() == SpawnType::EVENT_FOLLOW &&
-                child->HasBoundInstance(parent.instance, parent.index, slot)) {
-                continue;
-            }
             if (child->Type() != SpawnType::EVENT_FOLLOW &&
                 child->Type() != SpawnType::EVENT_SPAWN &&
                 child->Type() != SpawnType::STATIC_CONTROLPOINT) {
@@ -890,7 +940,6 @@ void ParticleSubSystem::ProcessChildEvents(particle::ParticleEventContext& conte
             SpawnChild(parent, *child, slot);
         }
     }
-    m_pending_child_deaths.clear();
 }
 
 void ParticleRuntime::Update(ref<SceneFrame> frame) { Tick(frame->delta); }

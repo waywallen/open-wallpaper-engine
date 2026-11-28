@@ -5,6 +5,7 @@ module;
 module wescene.pkg.parse;
 import eigen;
 import wescene.core;
+import rstd;
 import rstd.log;
 import wescene.utils;
 import wescene.scene;
@@ -16,6 +17,7 @@ using namespace owe;
 using namespace Eigen;
 using namespace rstd::literals;
 using rstd::mtp::same_as;
+using rstd::simd::Simd;
 
 namespace
 {
@@ -109,28 +111,30 @@ struct MapSequenceAroundControlPointProgram {
         Eigen::Vector3d axis { Eigen::Vector3f { config.axis.data() }.cast<double>() };
         if (axis.squaredNorm() <= 1e-12) axis = Eigen::Vector3d { 0.0, 0.0, 1.0 };
         axis.normalize();
-        auto basis    = SequenceBasis(axis);
-        basis         = (basis - axis * basis.dot(axis)).normalized();
-        auto tangent  = basis.cross(axis).normalized();
-        auto slot     = request.slot;
-        auto sequence = SpawnSequence(columns.states, slot);
-        auto relative = columns.positions[slot.index].cast<double>() - center;
-        auto parallel = axis * relative.dot(axis);
-        auto radius   = (relative - parallel).norm();
-        auto angle    = kTau64 * static_cast<double>(sequence.to_primitive()) /
-                        rstd::cmp::max(static_cast<double>(config.count), 1e-6);
+        auto basis               = SequenceBasis(axis);
+        basis                    = (basis - axis * basis.dot(axis)).normalized();
+        auto            tangent  = basis.cross(axis).normalized();
+        auto            slot     = request.slot;
+        auto            sequence = SpawnSequence(columns.states, slot);
+        Eigen::Vector3d relative = columns.positions[slot.index].cast<double>() - center;
+        auto            parallel = axis * relative.dot(axis);
+        auto            radius   = (relative - parallel).norm();
+        auto            angle    = kTau64 * static_cast<double>(sequence.to_primitive()) /
+                                   rstd::cmp::max(static_cast<double>(config.count), 1e-6);
         angle *= static_cast<double>(config.bounds[usize(1)] - config.bounds[usize(0)]);
         angle += kTau64 * static_cast<double>(config.bounds[usize(0)]);
-        columns.positions[slot.index] = (center + parallel +
-                                         radius * (f64(angle).cos().to_primitive() * basis +
-                                                   f64(angle).sin().to_primitive() * tangent))
-                                            .cast<float>();
+        columns.positions.Set(slot.index,
+                              (center + parallel +
+                               radius * (f64(angle).cos().to_primitive() * basis +
+                                         f64(angle).sin().to_primitive() * tangent))
+                                  .cast<float>());
 
         auto velocity = GenRandomVec3(config.speed_min, config.speed_max);
         if (velocity.squaredNorm() > 1e-12) {
-            columns.velocities[slot.index] = (columns.velocities[slot.index].cast<double>() +
-                                              Eigen::AngleAxisd(-angle, axis) * velocity)
-                                                 .cast<float>();
+            columns.velocities.Set(slot.index,
+                                   (columns.velocities[slot.index].cast<double>() +
+                                    Eigen::AngleAxisd(-angle, axis) * velocity)
+                                       .cast<float>());
         }
     }
 };
@@ -179,7 +183,7 @@ struct MapSequenceBetweenControlPointsProgram {
             auto direction = path.normalized();
             relative -= direction * relative.dot(direction);
         }
-        columns.positions[request.slot.index] = (start + amount * path + relative).cast<float>();
+        columns.positions.Set(request.slot.index, (start + amount * path + relative).cast<float>());
     }
 };
 
@@ -250,8 +254,7 @@ struct ColorRandomProgram {
             auto raw   = component.to_primitive();
             value[raw] = static_cast<float>(algorism::lerp(random, min[component], max[component]));
         }
-        columns.colors[request.slot.index]         = value;
-        columns.initial_colors[request.slot.index] = value;
+        columns.colors[request.slot.index] = value;
     }
 };
 
@@ -261,8 +264,7 @@ struct LifetimeRandomProgram {
     void Initialize(ParticleSpawnColumns& columns, particle::ParticleSpawnRequest request,
                     ref<dyn<rstd::any::Any>>) {
         auto value                            = GenRandom(config.min, config.max, config.exponent);
-        columns.lifetimes[request.slot.index] = value;
-        columns.initial_lifetimes[request.slot.index] = value;
+        columns.lifetimes[request.slot.index] = f32(value).max(f32(0.001f)).to_primitive();
     }
 };
 
@@ -273,7 +275,6 @@ struct SizeRandomProgram {
                     ref<dyn<rstd::any::Any>>) {
         auto value                        = GenRandom(config.min, config.max, config.exponent);
         columns.sizes[request.slot.index] = value;
-        columns.initial_sizes[request.slot.index] = value;
     }
 };
 
@@ -284,7 +285,6 @@ struct AlphaRandomProgram {
                     ref<dyn<rstd::any::Any>>) {
         auto value                         = GenRandom(config.min, config.max, config.exponent);
         columns.alphas[request.slot.index] = value;
-        columns.initial_alphas[request.slot.index] = value;
     }
 };
 
@@ -307,7 +307,8 @@ struct VectorRandomProgram {
             value[raw] = GenRandom(config.min[component], config.max[component], config.exponent);
         }
         if (target == Target::Velocity) {
-            columns.velocities[request.slot.index] += value;
+            columns.velocities.Set(request.slot.index,
+                                   columns.velocities[request.slot.index] + value);
         } else if (target == Target::Rotation) {
             columns.rotations[request.slot.index] += value;
         } else {
@@ -346,7 +347,8 @@ struct TurbulentVelocityRandomProgram {
             f32(normal.dot(forward.cross(result))).atan2(f32(cosine)).to_primitive());
         auto scale = rstd::cmp::max(config.scale * 0.5f, 0.0f);
         result     = Eigen::AngleAxisf(angle * scale + config.offset, normal) * forward;
-        columns.velocities[request.slot.index] += result * speed;
+        columns.velocities.Set(request.slot.index,
+                               columns.velocities[request.slot.index] + result * speed);
     }
 };
 
@@ -375,19 +377,14 @@ struct OverrideSpawnProgram {
     void Initialize(ParticleSpawnColumns& columns, particle::ParticleSpawnRequest request,
                     ref<dyn<rstd::any::Any>>) {
         auto index = request.slot.index;
-        // Defaults and authored initializers already seed both value columns.
-        if (lifetime != 1.0f)
-            columns.initial_lifetimes[index] = (columns.lifetimes[index] *= lifetime);
-        if (alpha != 1.0f) columns.initial_alphas[index] = (columns.alphas[index] *= alpha);
-        if (size != 1.0f) columns.initial_sizes[index] = (columns.sizes[index] *= size);
+        if (lifetime != 1.0f) columns.lifetimes[index] *= lifetime;
+        if (alpha != 1.0f) columns.alphas[index] *= alpha;
+        if (size != 1.0f) columns.sizes[index] *= size;
         if (speed != 1.0f) {
-            columns.velocities[index] *= speed;
+            columns.velocities.Set(index, columns.velocities[index] * speed);
             columns.angular_velocities[index] *= speed;
         }
-        if (color) {
-            columns.colors[index]         = *color;
-            columns.initial_colors[index] = *color;
-        }
+        if (color) columns.colors[index] = *color;
     }
 };
 
@@ -918,19 +915,49 @@ auto RegisterOscillationAttributes(ParticleSubSystem& subsystem, usize operator_
     return attributes;
 }
 
-auto LifetimePosition(float lifetime, float initial_lifetime) noexcept -> double {
-    if (lifetime < 0.0f) return 1.0;
-    return 1.0 - static_cast<double>(lifetime / initial_lifetime);
+auto LifetimePosition(float age, float lifetime) noexcept -> float {
+    return lifetime > 0.0f ? age / lifetime : 1.0f;
 }
 
-auto LifetimePassed(float lifetime, float initial_lifetime) noexcept -> double {
-    return static_cast<double>(initial_lifetime - lifetime);
+using FloatLanes = Simd<f32, 4>;
+
+auto LoadLanes(const float* data) noexcept -> FloatLanes {
+    // The SIMD load copies the object representation without dereferencing an f32 pointer.
+    [[unsafe]] { return FloatLanes::load_unaligned(reinterpret_cast<const f32*>(data)); }
+}
+
+void StoreLanes(float* data, FloatLanes values) noexcept {
+    [[unsafe]] { values.store_unaligned(reinterpret_cast<f32*>(data)); }
+}
+
+void MoveComponent(mut_ref<float[]> positions, mut_ref<float[]> velocities, float dt,
+                   float gravity_step, float retention) {
+    auto            count = positions.len().to_primitive();
+    auto*           pos   = positions.as_raw_ptr();
+    auto*           vel   = velocities.as_raw_ptr();
+    auto            delta = FloatLanes::splat(f32(dt));
+    auto            g     = FloatLanes::splat(f32(gravity_step));
+    auto            damp  = FloatLanes::splat(f32(retention));
+    constexpr auto  lanes = FloatLanes::LANES.to_primitive();
+    decltype(count) index = 0;
+    for (; count - index >= lanes; index += lanes) {
+        auto velocity = LoadLanes(vel + index) + g;
+        auto offset   = velocity * delta;
+        StoreLanes(pos + index, LoadLanes(pos + index) + offset);
+        StoreLanes(vel + index, velocity * damp);
+    }
+    for (; index < count; ++index) {
+        auto velocity = vel[index] + gravity_step;
+        auto offset   = velocity * dt;
+        pos[index] += offset;
+        vel[index] = velocity * retention;
+    }
 }
 
 struct MovementOperator {
     ParticleAttributes                                        attributes;
     float                                                     drag {};
-    Eigen::Vector3d                                           gravity;
+    Eigen::Vector3f                                           gravity;
     ParticleInstanceModifiers                                 modifiers;
     particle::ParticleWriteIndex<particle::VelocityAttribute> velocity;
 
@@ -942,16 +969,18 @@ struct MovementOperator {
     void Update(particle::ParticleUpdateContext& context) {
         auto positions  = context.view.PositionsMut();
         auto velocities = context.view.Write(velocity);
-        auto delta      = context.delta.to_primitive();
+        auto delta      = static_cast<float>(context.delta.to_primitive());
         // WE damps the retained velocity after moving and caps drag below unity.
-        const auto            retention    = 1.0 - rstd::cmp::min(drag * delta, 0x1.fffffcp-1);
-        const Eigen::Vector3d gravity_step = gravity * (modifiers.Speed() * delta);
-        for (auto slot : context.slots) {
-            const Eigen::Vector3d velocity = velocities[slot.index].cast<double>() + gravity_step;
-            positions[slot.index] =
-                (positions[slot.index].cast<double>() + velocity * delta).cast<float>();
-            velocities[slot.index] = (velocity * retention).cast<float>();
-        }
+        const auto drag_delta = delta * ParticleFrameFrom(context.frame)->drag_time_scale;
+        const auto retention =
+            1.0f - f32(drag * drag_delta).min(f32(0x1.fffffcp-1f)).to_primitive();
+        const auto gravity_delta = modifiers.Speed() * delta;
+        for (usize index {}; index < usize(3); ++index)
+            MoveComponent(positions.Component(index),
+                          velocities.Component(index),
+                          delta,
+                          gravity[index.to_primitive()] * gravity_delta,
+                          retention);
     }
 };
 
@@ -971,7 +1000,7 @@ struct AngularMovementOperator {
         auto rotations  = context.view.Write(rotation);
         auto velocities = context.view.Write(angular_velocity);
         auto delta      = context.delta.to_primitive();
-        for (auto slot : context.slots) {
+        for (auto slot : context.ActiveSlots()) {
             Eigen::Vector3d acceleration =
                 algorism::DragForce(rotations[slot.index].cast<double>(), drag) + force;
             velocities[slot.index] =
@@ -990,94 +1019,122 @@ struct ScalarChangeOperator {
         Alpha,
     };
 
-    ParticleAttributes                                              attributes;
-    ValueChange                                                     change;
-    Target                                                          target { Target::Alpha };
-    ParticleInstanceModifiers                                       modifiers;
-    particle::ParticleWriteIndex<particle::SizeAttribute>           size;
-    particle::ParticleWriteIndex<particle::AlphaAttribute>          alpha;
-    particle::ParticleReadIndex<particle::LifetimeAttribute>        lifetime;
-    particle::ParticleReadIndex<particle::InitialLifetimeAttribute> initial_lifetime;
+    ParticleAttributes                                       attributes;
+    ValueChange                                              change;
+    Target                                                   target { Target::Alpha };
+    ParticleInstanceModifiers                                modifiers;
+    particle::ParticleWriteIndex<particle::SizeAttribute>    size;
+    particle::ParticleWriteIndex<particle::AlphaAttribute>   alpha;
+    particle::ParticleReadIndex<particle::AgeAttribute>      age;
+    particle::ParticleReadIndex<particle::LifetimeAttribute> lifetime;
 
     void Compile(particle::ParticleViewCompiler& compiler) {
         if (target == Target::Size)
             size = compiler.Write(attributes.size);
         else
             alpha = compiler.Write(attributes.alpha);
-        lifetime         = compiler.Read(attributes.lifetime);
-        initial_lifetime = compiler.Read(attributes.initial_lifetime);
+        age      = compiler.Read(attributes.age);
+        lifetime = compiler.Read(attributes.lifetime);
     }
 
     void Update(particle::ParticleUpdateContext& context) {
+        auto ages      = context.view.Read(age);
         auto lifetimes = context.view.Read(lifetime);
-        auto initial   = context.view.Read(initial_lifetime);
         if (target == Target::Size) {
             auto values = context.view.Write(size);
             auto scale  = modifiers.Size();
-            for (auto slot : context.slots) {
+            for (auto slot : context.ActiveSlots()) {
                 values[slot.index] *=
-                    scale *
-                    FadeValueChange(LifetimePosition(lifetimes[slot.index], initial[slot.index]),
-                                    change);
+                    scale * FadeValueChange(
+                                LifetimePosition(ages[slot.index], lifetimes[slot.index]), change);
             }
         } else {
             auto values = context.view.Write(alpha);
-            for (auto slot : context.slots) {
+            for (auto slot : context.ActiveSlots()) {
                 values[slot.index] *= FadeValueChange(
-                    LifetimePosition(lifetimes[slot.index], initial[slot.index]), change);
+                    LifetimePosition(ages[slot.index], lifetimes[slot.index]), change);
             }
         }
     }
 };
 
 struct AlphaFadeOperator {
-    ParticleAttributes                                              attributes;
-    float                                                           fade_in { 0.5f };
-    float                                                           fade_out { 0.5f };
-    particle::ParticleWriteIndex<particle::AlphaAttribute>          alpha;
-    particle::ParticleReadIndex<particle::LifetimeAttribute>        lifetime;
-    particle::ParticleReadIndex<particle::InitialLifetimeAttribute> initial_lifetime;
+    ParticleAttributes                                       attributes;
+    float                                                    fade_in { 0.5f };
+    float                                                    fade_out { 0.5f };
+    particle::ParticleWriteIndex<particle::AlphaAttribute>   alpha;
+    particle::ParticleReadIndex<particle::AgeAttribute>      age;
+    particle::ParticleReadIndex<particle::LifetimeAttribute> lifetime;
 
     void Compile(particle::ParticleViewCompiler& compiler) {
-        alpha            = compiler.Write(attributes.alpha);
-        lifetime         = compiler.Read(attributes.lifetime);
-        initial_lifetime = compiler.Read(attributes.initial_lifetime);
+        alpha    = compiler.Write(attributes.alpha);
+        age      = compiler.Read(attributes.age);
+        lifetime = compiler.Read(attributes.lifetime);
     }
 
     void Update(particle::ParticleUpdateContext& context) {
-        auto values    = context.view.Write(alpha);
-        auto lifetimes = context.view.Read(lifetime);
-        auto initial   = context.view.Read(initial_lifetime);
-        for (auto slot : context.slots) {
-            auto life = LifetimePosition(lifetimes[slot.index], initial[slot.index]);
-            if (life <= fade_in) {
-                values[slot.index] *= FadeValueChange(life, 0, fade_in, 0, 1.0f);
-            } else if (life > fade_out) {
-                values[slot.index] *= 1.0f - FadeValueChange(life, fade_out, 1.0f, 0, 1.0f);
-            }
+        auto            column         = context.view.Write(alpha);
+        auto*           values         = column.as_raw_ptr();
+        const auto*     ages           = context.view.Read(age).as_raw_ptr();
+        const auto*     lifetimes      = context.view.Read(lifetime).as_raw_ptr();
+        auto            count          = column.len().to_primitive();
+        auto            fade_in_scale  = fade_in == 0.0f ? 0.0f : 1.0f / fade_in;
+        auto            fade_out_scale = fade_out == 1.0f ? 0.0f : 1.0f / (1.0f - fade_out);
+        auto            zero           = FloatLanes {};
+        auto            one            = FloatLanes::splat(f32(1.0f));
+        auto            in_end         = FloatLanes::splat(f32(fade_in));
+        auto            out_start      = FloatLanes::splat(f32(fade_out));
+        auto            in_scale       = FloatLanes::splat(f32(fade_in_scale));
+        auto            out_scale      = FloatLanes::splat(f32(fade_out_scale));
+        constexpr auto  lanes          = FloatLanes::LANES.to_primitive();
+        decltype(count) index          = 0;
+        for (; count - index >= lanes; index += lanes) {
+            auto duration   = LoadLanes(lifetimes + index);
+            auto valid      = duration.simd_gt(zero);
+            auto life       = LoadLanes(ages + index) / valid.select(duration, one);
+            auto fading_in  = valid & life.simd_lt(in_end);
+            auto fading_out = valid & life.simd_gt(out_start);
+            auto fade_up    = fading_in.select(life * in_scale, zero);
+            auto fade_down  = fading_out.select((one - life) * out_scale, zero);
+            auto plateau    = (fading_in | fading_out).select(zero, one);
+            // WE combines independent masks even when the authored intervals overlap.
+            auto factor =
+                FloatLanes::from_bits(fade_up.to_bits() | fade_down.to_bits() | plateau.to_bits());
+            StoreLanes(values + index, LoadLanes(values + index) * factor);
+        }
+        for (; index < count; ++index) {
+            if (lifetimes[index] <= 0.0f) continue;
+            auto life       = ages[index] / lifetimes[index];
+            auto fading_in  = life < fade_in;
+            auto fading_out = life > fade_out;
+            if (! fading_in && ! fading_out) continue;
+            auto fade_up   = fading_in ? life * fade_in_scale : 0.0f;
+            auto fade_down = fading_out ? (1.0f - life) * fade_out_scale : 0.0f;
+            values[index] *=
+                f32::from_bits(f32(fade_up).to_bits() | f32(fade_down).to_bits()).to_primitive();
         }
     }
 };
 
 struct ColorChangeOperator {
-    ParticleAttributes                                              attributes;
-    VecChange                                                       change;
-    particle::ParticleWriteIndex<particle::ColorAttribute>          color;
-    particle::ParticleReadIndex<particle::LifetimeAttribute>        lifetime;
-    particle::ParticleReadIndex<particle::InitialLifetimeAttribute> initial_lifetime;
+    ParticleAttributes                                       attributes;
+    VecChange                                                change;
+    particle::ParticleWriteIndex<particle::ColorAttribute>   color;
+    particle::ParticleReadIndex<particle::AgeAttribute>      age;
+    particle::ParticleReadIndex<particle::LifetimeAttribute> lifetime;
 
     void Compile(particle::ParticleViewCompiler& compiler) {
-        color            = compiler.Write(attributes.color);
-        lifetime         = compiler.Read(attributes.lifetime);
-        initial_lifetime = compiler.Read(attributes.initial_lifetime);
+        color    = compiler.Write(attributes.color);
+        age      = compiler.Read(attributes.age);
+        lifetime = compiler.Read(attributes.lifetime);
     }
 
     void Update(particle::ParticleUpdateContext& context) {
         auto colors    = context.view.Write(color);
+        auto ages      = context.view.Read(age);
         auto lifetimes = context.view.Read(lifetime);
-        auto initial   = context.view.Read(initial_lifetime);
-        for (auto slot : context.slots) {
-            auto            life = LifetimePosition(lifetimes[slot.index], initial[slot.index]);
+        for (auto slot : context.ActiveSlots()) {
+            auto            life = LifetimePosition(ages[slot.index], lifetimes[slot.index]);
             Eigen::Vector3f factor;
             for (usize component {}; component < usize(3); ++component) {
                 auto raw    = component.to_primitive();
@@ -1123,36 +1180,35 @@ struct OscillateScalarOperator {
         Size,
     };
 
-    ParticleAttributes                                              attributes;
-    OscillationAttributes                                           state_attributes;
-    FrequencyValue                                                  frequency;
-    Target                                                          target { Target::Alpha };
-    OscillationIndices                                              state;
-    particle::ParticleWriteIndex<particle::AlphaAttribute>          alpha;
-    particle::ParticleWriteIndex<particle::SizeAttribute>           size;
-    particle::ParticleReadIndex<particle::LifetimeAttribute>        lifetime;
-    particle::ParticleReadIndex<particle::InitialLifetimeAttribute> initial_lifetime;
+    ParticleAttributes                                       attributes;
+    OscillationAttributes                                    state_attributes;
+    FrequencyValue                                           frequency;
+    Target                                                   target { Target::Alpha };
+    OscillationIndices                                       state;
+    particle::ParticleWriteIndex<particle::AlphaAttribute>   alpha;
+    particle::ParticleWriteIndex<particle::SizeAttribute>    size;
+    particle::ParticleReadIndex<particle::AgeAttribute>      age;
+    particle::ParticleReadIndex<particle::LifetimeAttribute> lifetime;
 
     void Compile(particle::ParticleViewCompiler& compiler) {
         if (target == Target::Alpha)
             alpha = compiler.Write(attributes.alpha);
         else
             size = compiler.Write(attributes.size);
-        lifetime         = compiler.Read(attributes.lifetime);
-        initial_lifetime = compiler.Read(attributes.initial_lifetime);
+        age      = compiler.Read(attributes.age);
+        lifetime = compiler.Read(attributes.lifetime);
         state.Compile(compiler, state_attributes);
     }
 
     template<typename Values>
     void Apply(Values values, particle::ParticleUpdateContext& context) {
+        auto ages      = context.view.Read(age);
         auto lifetimes = context.view.Read(lifetime);
-        auto initial   = context.view.Read(initial_lifetime);
         auto states    = state.Bind(context.view);
-        for (auto slot : context.slots) {
+        for (auto slot : context.ActiveSlots()) {
             auto oscillator = states.At(slot.index);
             frequency.GenFrequency(lifetimes[slot.index] > 0.0f, oscillator);
-            values[slot.index] *= frequency.GetScale(
-                oscillator, LifetimePassed(lifetimes[slot.index], initial[slot.index]));
+            values[slot.index] *= frequency.GetScale(oscillator, ages[slot.index]);
         }
     }
 
@@ -1165,17 +1221,17 @@ struct OscillateScalarOperator {
 };
 
 struct OscillatePositionOperator {
-    ParticleAttributes                                              attributes;
-    array<FrequencyValue, 3>                                        frequencies;
-    array<OscillationAttributes, 3>                                 state_attributes;
-    array<OscillationIndices, 3>                                    states;
-    particle::ParticleReadIndex<particle::LifetimeAttribute>        lifetime;
-    particle::ParticleReadIndex<particle::InitialLifetimeAttribute> initial_lifetime;
+    ParticleAttributes                                       attributes;
+    array<FrequencyValue, 3>                                 frequencies;
+    array<OscillationAttributes, 3>                          state_attributes;
+    array<OscillationIndices, 3>                             states;
+    particle::ParticleReadIndex<particle::AgeAttribute>      age;
+    particle::ParticleReadIndex<particle::LifetimeAttribute> lifetime;
 
     void Compile(particle::ParticleViewCompiler& compiler) {
         compiler.WriteBase(attributes.position);
-        lifetime         = compiler.Read(attributes.lifetime);
-        initial_lifetime = compiler.Read(attributes.initial_lifetime);
+        age      = compiler.Read(attributes.age);
+        lifetime = compiler.Read(attributes.lifetime);
         for (usize index {}; index < usize(3); ++index) {
             states[index].Compile(compiler, state_attributes[index]);
         }
@@ -1183,16 +1239,16 @@ struct OscillatePositionOperator {
 
     void Update(particle::ParticleUpdateContext& context) {
         auto                        positions = context.view.PositionsMut();
+        auto                        ages      = context.view.Read(age);
         auto                        lifetimes = context.view.Read(lifetime);
-        auto                        initial   = context.view.Read(initial_lifetime);
         array<OscillationValues, 3> values {
             states[usize()].Bind(context.view),
             states[usize(1)].Bind(context.view),
             states[usize(2)].Bind(context.view),
         };
-        for (auto slot : context.slots) {
+        for (auto slot : context.ActiveSlots()) {
             Eigen::Vector3d offset { Eigen::Vector3d::Zero() };
-            auto            time = LifetimePassed(lifetimes[slot.index], initial[slot.index]);
+            auto            time = ages[slot.index];
             for (usize component {}; component < usize(3); ++component) {
                 auto raw = component.to_primitive();
                 if (frequencies[usize()].mask[component] < 0.01f) continue;
@@ -1200,7 +1256,8 @@ struct OscillatePositionOperator {
                 frequencies[component].GenFrequency(lifetimes[slot.index] > 0.0f, oscillator);
                 offset[raw] = frequencies[component].GetMove(oscillator, time, context.delta);
             }
-            positions[slot.index] = (positions[slot.index].cast<double>() + offset).cast<float>();
+            positions.Set(slot.index,
+                          (positions[slot.index].cast<double>() + offset).cast<float>());
         }
     }
 };
@@ -1225,23 +1282,24 @@ struct TurbulenceOperator {
         auto velocities = context.view.Write(velocity);
         auto time       = static_cast<float>(frame->time.to_primitive()) * config.timescale;
         auto delta      = static_cast<float>(context.delta.to_primitive()) * modifiers.Speed();
-        for (auto slot : context.slots) {
+        for (auto slot : context.ActiveSlots()) {
             const auto weight = randoms[slot.index];
             const auto offset =
                 config.phasemin + (config.phasemax - config.phasemin) * weight + time;
             const auto speed =
                 (config.speedmin + (config.speedmax - config.speedmin) * weight) * delta;
-            const auto& position = positions[slot.index];
-            const auto  x        = (position.x() + offset) * config.scale;
-            const auto  y        = (position.y() + offset) * config.scale;
-            const auto  z        = (position.z() + offset) * config.scale;
-            auto&       v        = velocities[slot.index];
+            const auto position = positions[slot.index];
+            const auto x        = (position.x() + offset) * config.scale;
+            const auto y        = (position.y() + offset) * config.scale;
+            const auto z        = (position.z() + offset) * config.scale;
+            auto       v        = velocities[slot.index];
             if (auto mask = config.mask[usize(0)]; mask != 0.0f)
                 v.x() += speed * mask * algorism::SimplexNoise(x, y, z);
             if (auto mask = config.mask[usize(1)]; mask != 0.0f)
                 v.y() += speed * mask * algorism::SimplexNoise(z, x, y);
             if (auto mask = config.mask[usize(2)]; mask != 0.0f)
                 v.z() += speed * mask * algorism::SimplexNoise(y, z, x);
+            velocities.Set(slot.index, v);
         }
     }
 };
@@ -1263,18 +1321,19 @@ struct VortexOperator {
         auto positions      = context.view.Positions();
         auto velocities     = context.view.Write(velocity);
         auto delta          = context.delta.to_primitive();
-        for (auto slot : context.slots) {
-            auto relative        = positions[slot.index].cast<double>() - frame.center;
-            auto radial          = relative - frame.axis * relative.dot(frame.axis);
-            auto radial_distance = radial.norm();
+        for (auto slot : context.ActiveSlots()) {
+            Eigen::Vector3d relative        = positions[slot.index].cast<double>() - frame.center;
+            auto            radial          = relative - frame.axis * relative.dot(frame.axis);
+            auto            radial_distance = radial.norm();
             if (radial_distance <= 1e-9) continue;
 
             if (! extended) {
                 Eigen::Vector3d direction = -frame.axis.cross(radial).normalized();
-                velocities[slot.index] =
+                velocities.Set(
+                    slot.index,
                     (velocities[slot.index].cast<double>() +
                      direction * VortexSpeedAtDistance(config, radial_distance) * 0.5 * delta)
-                        .cast<float>();
+                        .cast<float>());
                 continue;
             }
 
@@ -1319,7 +1378,7 @@ struct VortexOperator {
                 auto pull_strength =
                     f64(VortexSpeedAtDistance(config, distance)).abs().to_primitive() * 0.5;
                 current += ring_delta.normalized() * pull_strength * pull_influence * delta;
-                velocities[slot.index] = current.cast<float>();
+                velocities.Set(slot.index, current.cast<float>());
                 continue;
             }
 
@@ -1334,7 +1393,7 @@ struct VortexOperator {
                 auto tangent_speed = current.dot(tangent) + strength * delta;
                 current            = axis_velocity + tangent * tangent_speed;
             }
-            velocities[slot.index] = current.cast<float>();
+            velocities.Set(slot.index, current.cast<float>());
         }
     }
 };
@@ -1360,21 +1419,22 @@ struct MaintainDistanceOperator {
         auto center =
             frame->subsystem->SimulationControlpoint(rstd::as_cast<usize>(config.controlpoint))
                 .center;
-        for (auto slot : context.slots) {
-            auto relative = positions[slot.index].cast<double>() - center;
-            auto distance = relative.norm();
+        for (auto slot : context.ActiveSlots()) {
+            Eigen::Vector3d relative = positions[slot.index].cast<double>() - center;
+            auto            distance = relative.norm();
             if (distance <= 1e-9) continue;
             if (! states[slot.index].initialized) {
                 states[slot.index].distance    = static_cast<float>(distance);
                 states[slot.index].initialized = true;
             }
-            auto direction       = relative / distance;
-            auto current         = velocities[slot.index].cast<double>();
-            auto radial_velocity = current.dot(direction);
+            auto            direction       = relative / distance;
+            Eigen::Vector3d current         = velocities[slot.index].cast<double>();
+            auto            radial_velocity = current.dot(direction);
             auto target_velocity = (static_cast<double>(states[slot.index].distance) - distance) *
                                    static_cast<double>(config.variable_strength);
-            velocities[slot.index] =
-                (current + direction * (target_velocity - radial_velocity)).cast<float>();
+            velocities.Set(
+                slot.index,
+                (current + direction * (target_velocity - radial_velocity)).cast<float>());
         }
     }
 };
@@ -1399,16 +1459,17 @@ struct ControlPointAttractOperator {
             controlpoint.center +
             controlpoint.basis * Eigen::Vector3f { config.origin.data() }.cast<double>();
         auto delta = context.delta.to_primitive();
-        for (auto slot : context.slots) {
+        for (auto slot : context.ActiveSlots()) {
             Eigen::Vector3d difference = offset - positions[slot.index].cast<double>();
             auto            distance   = difference.norm();
             if (distance <= 0.0 || distance >= config.threshold) continue;
             auto impulse = config.scale * delta * (1.0 - distance / config.threshold);
             // WE limits the velocity increment near the control point by default.
             if ((config.flags & u32(2)) != u32()) impulse = rstd::cmp::min(distance, impulse);
-            velocities[slot.index] =
+            velocities.Set(
+                slot.index,
                 (velocities[slot.index].cast<double>() + difference * (impulse / distance))
-                    .cast<float>();
+                    .cast<float>());
         }
     }
 };
@@ -1435,7 +1496,7 @@ ParticleParser::GenOperator(const Json& wpj, ParticleInstanceModifiers modifiers
             return Box<dyn<particle::ParticleUpdateProgram>>::make(MovementOperator {
                 .attributes = attributes,
                 .drag       = drag,
-                .gravity    = Vector3f(gravity.data()).cast<double>(),
+                .gravity    = Vector3f(gravity.data()),
                 .modifiers  = modifiers.Clone(),
             });
         } else if (name == "angularmovement"_str) {
@@ -1456,6 +1517,7 @@ ParticleParser::GenOperator(const Json& wpj, ParticleInstanceModifiers modifiers
                 .modifiers  = modifiers.Clone(),
             });
         } else if (name == "alphafade"_str) {
+            subsystem.EnableAlphaUpdate();
             float fadeintime { 0.5f }, fadeouttime { 0.5f };
             owe::GetJsonValue(wpj, "fadeintime"_str, fadeintime, false);
             owe::GetJsonValue(wpj, "fadeouttime"_str, fadeouttime, false);
@@ -1465,6 +1527,7 @@ ParticleParser::GenOperator(const Json& wpj, ParticleInstanceModifiers modifiers
                 .fade_out   = fadeouttime,
             });
         } else if (name == "alphachange"_str) {
+            subsystem.EnableAlphaUpdate();
             return Box<dyn<particle::ParticleUpdateProgram>>::make(ScalarChangeOperator {
                 .attributes = attributes,
                 .change     = ValueChange::ReadFromJson(wpj),
@@ -1472,11 +1535,13 @@ ParticleParser::GenOperator(const Json& wpj, ParticleInstanceModifiers modifiers
                 .modifiers  = modifiers.Clone(),
             });
         } else if (name == "colorchange"_str) {
+            subsystem.EnableColorUpdate();
             return Box<dyn<particle::ParticleUpdateProgram>>::make(ColorChangeOperator {
                 .attributes = attributes,
                 .change     = VecChange::ReadFromJson(wpj),
             });
         } else if (name == "oscillatealpha"_str) {
+            subsystem.EnableAlphaUpdate();
             return Box<dyn<particle::ParticleUpdateProgram>>::make(OscillateScalarOperator {
                 .attributes = attributes,
                 .state_attributes =

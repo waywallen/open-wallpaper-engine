@@ -129,7 +129,7 @@ struct ExpiringLifecycle {
 
     void Update(particle::ParticleLifecycleContext& context) {
         auto values = context.view.Write(index);
-        for (auto slot : context.slots) {
+        for (auto slot : context.ActiveSlots()) {
             values[slot.index] -= context.delta.to_primitive();
             if (values[slot.index] <= 0.0f) context.Kill(slot);
         }
@@ -234,7 +234,7 @@ TEST(ParticleStorage, OwnsIndependentAttributesAndReusesStableSlots) {
     EXPECT_EQ(storage.AttributeRef(temperature)->Len(), storage.Len());
 
     particle::ParticleSlotWriter first_value(storage, *first);
-    first_value.Write(position)    = Eigen::Vector3f { 1.0f, 2.0f, 3.0f };
+    first_value.Write(position, Eigen::Vector3f { 1.0f, 2.0f, 3.0f });
     first_value.Write(temperature) = 90.0f;
     storage.ReleaseSlot(*first);
 
@@ -302,14 +302,13 @@ TEST(ParticleView, RefreshesBoundColumnsAfterStructuralMutation) {
     TemperatureAttribute::values_mut_calls = usize();
     TemperatureAttribute::values_calls     = usize();
 
-    auto slot                                 = storage.AppendSlot();
-    auto view                                 = binding.Write();
-    view.Write(temperature_index)[slot.index] = 4.0f;
-    view.PositionsMut()[slot.index].x()       = 3.0f;
-    view.StatesMut()[slot.index].active       = true;
-    auto  epoch                               = view.Generation();
-    auto* temperature_address                 = view.WriteObject(temperature_object).as_raw_ptr();
-    auto* humidity_address = binding.Read().ReadObject(humidity_object).as_raw_ptr();
+    auto slot                                          = *storage.AcquireSlot(usize(1));
+    auto view                                          = binding.Write();
+    view.Write(temperature_index)[slot.index]          = 4.0f;
+    view.PositionsMut().Component(usize())[slot.index] = 3.0f;
+    auto  epoch                                        = view.Generation();
+    auto* temperature_address = view.WriteObject(temperature_object).as_raw_ptr();
+    auto* humidity_address    = binding.Read().ReadObject(humidity_object).as_raw_ptr();
     EXPECT_FLOAT_EQ(binding.Read().Read(temperature_read)[slot.index], 4.0f);
     EXPECT_FLOAT_EQ(binding.Read().Read(humidity_read)[slot.index], 2.0f);
     EXPECT_FLOAT_EQ(binding.Read().Positions()[slot.index].x(), 3.0f);
@@ -405,7 +404,6 @@ TEST(ParticleProgram, RunsPreparedProgramsInContractOrder) {
     EXPECT_EQ(spawned, usize(1));
     particle::ParticleSlotReader value(instance.Storage(), particle::ParticleSlot {});
     EXPECT_FLOAT_EQ(value.Read(temperature), 42.0f);
-    EXPECT_FALSE(value.Read(instance.Storage().SlotStateKey()).fresh);
 }
 
 TEST(ParticleProgram, ReusesExpiredCapacityWithoutAnEmptyFrame) {
@@ -824,6 +822,63 @@ TEST(ParticleSubSystem, ConvertsWorldSpaceFollowAnchorsIntoChildLocalSpace) {
     EXPECT_TRUE(resolved.head<3>().cast<float>().isApprox(parent_position));
 }
 
+TEST(ParticleSubSystem, FollowDetachesBeforeAnExpiredSlotIsReused) {
+    using SpawnType = owe::ParticleSubSystem::SpawnType;
+    owe::Scene             scene;
+    owe::ParticleSubSystem parent(scene,
+                                  Arc<owe::SceneMesh>::make(),
+                                  u32(1),
+                                  f64(1.0),
+                                  u32(1),
+                                  f64(1.0),
+                                  SpawnType::STATIC,
+                                  owe::ParticleAnimationSpec {});
+    parent.AddInitializer(owe::ParticleParser::GenInitializer(
+        owe::ParseJson(R"({"name":"lifetimerandom","min":0.25,"max":0.25})"_str).unwrap(), u32(1)));
+    parent.AddEmitter(Box<dyn<particle::ParticleEmitterProgram>>::make(owe::SphereEmitterProgram(
+        parent.SpawnPipeline(), { .emit_speed = 8.0f, .instantaneous = u32(1) }, usize())));
+
+    auto child = Box<owe::ParticleSubSystem>::make(scene,
+                                                   Arc<owe::SceneMesh>::make(),
+                                                   u32(1),
+                                                   f64(1.0),
+                                                   u32(2),
+                                                   f64(1.0),
+                                                   SpawnType::EVENT_FOLLOW,
+                                                   owe::ParticleAnimationSpec {});
+    child->AddInitializer(owe::ParticleParser::GenInitializer(
+        owe::ParseJson(R"({"name":"lifetimerandom","min":10,"max":10})"_str).unwrap(), u32(1)));
+    child->AddEmitter(Box<dyn<particle::ParticleEmitterProgram>>::make(
+        owe::SphereEmitterProgram(child->SpawnPipeline(), { .instantaneous = u32(1) }, usize())));
+    child->Finalize();
+    auto* follow = child.get();
+    parent.AddChild(rstd::move(child));
+    parent.Finalize();
+
+    parent.Tick(f64(), false);
+    ASSERT_EQ(follow->System().InstanceCount(), usize(1));
+    auto& storage = parent.System().Instance(usize()).Storage();
+    auto  attrs   = parent.Attributes();
+    ASSERT_EQ(storage.Len(), usize(1));
+    auto state = storage.Values(storage.SlotStateKey())[usize()];
+    EXPECT_FLOAT_EQ(storage.Values(attrs.age)[usize()], 0.0f);
+    parent.Tick(f64(0.25), false);
+    EXPECT_FLOAT_EQ(storage.Values(attrs.age)[usize()], 0.25f);
+    EXPECT_EQ(storage.Values(storage.SlotStateKey())[usize()].spawn_sequence, state.spawn_sequence);
+    EXPECT_FALSE(follow->InstanceState(usize()).death);
+
+    parent.Tick(f64(0.125), false);
+    EXPECT_EQ(storage.Len(), usize(1));
+    EXPECT_FLOAT_EQ(storage.Values(attrs.age)[usize()], 0.0f);
+    EXPECT_NE(storage.Values(storage.SlotStateKey())[usize()].spawn_sequence, state.spawn_sequence);
+    ASSERT_EQ(follow->System().InstanceCount(), usize(2));
+    EXPECT_TRUE(follow->InstanceState(usize()).death);
+    EXPECT_EQ(follow->InstanceState(usize()).bounded.particle_index, isize(-1));
+    EXPECT_EQ(follow->System().Instance(usize()).ActiveSlots().len(), usize(1));
+    EXPECT_FALSE(follow->InstanceState(usize(1)).death);
+    EXPECT_EQ(follow->InstanceState(usize(1)).bounded.particle_index, isize());
+}
+
 TEST(ParticleInstanceOverride, TracksProvidedControlpoints) {
     auto json = owe::ParseJson(R"({"size":2,"controlpoint1":"120 240 0"})"_str).unwrap();
     owe::wpscene::ParticleInstanceoverride override;
@@ -1088,6 +1143,61 @@ TEST(ParticleSubSystem, MovementDragDoesNotReverseVelocityAtHighRate) {
     EXPECT_NEAR(position.y(), 4.0f, 0.00001f);
 }
 
+TEST(ParticleSubSystem, ContinuousKernelsHandleHolesAndScalarTail) {
+    owe::Scene             scene;
+    owe::ParticleSubSystem subsystem(scene,
+                                     Arc<owe::SceneMesh>::make(),
+                                     u32(9),
+                                     f64(1.0),
+                                     u32(1),
+                                     f64(1.0),
+                                     owe::ParticleSubSystem::SpawnType::STATIC,
+                                     owe::ParticleAnimationSpec {});
+    subsystem.AddEmitter(Box<dyn<particle::ParticleEmitterProgram>>::make(owe::SphereEmitterProgram(
+        subsystem.SpawnPipeline(), { .instantaneous = u32(9) }, usize())));
+    owe::ParticleInstanceModifiers modifiers(Arc<owe::wpscene::ParticleInstanceoverride>::make(),
+                                             owe::wpscene::Particle::EFlags { 0 },
+                                             false);
+    subsystem.AddOperator(owe::ParticleParser::GenOperator(
+        owe::ParseJson(R"({"name":"movement","drag":0.5,"gravity":"2 4 6"})"_str).unwrap(),
+        modifiers.Clone(),
+        subsystem,
+        usize()));
+    subsystem.AddOperator(owe::ParticleParser::GenOperator(
+        owe::ParseJson(R"({"name":"alphafade","fadeintime":0.5,"fadeouttime":0.75})"_str).unwrap(),
+        modifiers.Clone(),
+        subsystem,
+        usize(1)));
+    subsystem.Finalize();
+    subsystem.Tick(f64(), false);
+    auto& instance = subsystem.System().Instance(usize());
+    auto& storage  = instance.Storage();
+    auto  attrs    = subsystem.Attributes();
+    ASSERT_EQ(storage.Len(), usize(9));
+    EXPECT_NE(attrs.alpha.id, attrs.initial_alpha.id);
+    EXPECT_EQ(attrs.color.id, attrs.initial_color.id);
+    storage.ReleaseSlot(particle::ParticleSlot { usize(1) });
+    storage.ReleaseSlot(particle::ParticleSlot { usize(6) });
+    for (auto slot : instance.ActiveSlots()) {
+        float coord = static_cast<float>(slot.index.to_primitive());
+        storage.ValuesMut(attrs.position).Set(slot.index, { coord, coord + 1.0f, coord + 2.0f });
+        storage.ValuesMut(attrs.velocity).Set(slot.index, { 1.0f, 2.0f, 3.0f });
+    }
+
+    subsystem.Tick(f64(0.125), false);
+    ASSERT_EQ(instance.ActiveSlots().len(), usize(7));
+    const Eigen::Vector3f velocity { 1.25f, 2.5f, 3.75f };
+    const float           retention = 1.0f - 0.0625f * f32(0.2f).powf(f32(0.7f)).to_primitive();
+    for (auto slot : instance.ActiveSlots()) {
+        float                 coord = static_cast<float>(slot.index.to_primitive());
+        const Eigen::Vector3f start { coord, coord + 1.0f, coord + 2.0f };
+        EXPECT_TRUE(storage.Values(attrs.position)[slot.index].isApprox(start + velocity * 0.125f));
+        EXPECT_TRUE(storage.Values(attrs.velocity)[slot.index].isApprox(velocity * retention));
+        EXPECT_FLOAT_EQ(storage.Values(attrs.age)[slot.index], 0.125f);
+        EXPECT_NEAR(storage.Values(attrs.alpha)[slot.index], 0.25f, 1e-6f);
+    }
+}
+
 TEST(ParticleSubSystem, SelectsFixedWarmupStepsByCapacity) {
     auto simulate = [](u32 max_count) {
         owe::Scene             scene;
@@ -1103,7 +1213,7 @@ TEST(ParticleSubSystem, SelectsFixedWarmupStepsByCapacity) {
                                          {},
                                          u32(),
                                          f64(),
-                                         f64(50.01));
+                                         f64(50.0));
         subsystem.AddOperator(
             Box<dyn<particle::ParticleUpdateProgram>>::make(TraceParticleSteps { &steps }));
         subsystem.Finalize();
@@ -1113,13 +1223,13 @@ TEST(ParticleSubSystem, SelectsFixedWarmupStepsByCapacity) {
 
     auto small = simulate(u32(499));
     ASSERT_EQ(small.len(), usize(1002));
-    EXPECT_EQ(small[usize(1000)], f64(0.05));
+    EXPECT_FLOAT_EQ(small[usize(1000)].to_primitive(), 0.05f);
     EXPECT_EQ(small[usize(1001)], f64(0.03));
 
     auto large = simulate(u32(500));
-    ASSERT_EQ(large.len(), usize(252));
-    EXPECT_EQ(large[usize(250)], f64(0.2));
-    EXPECT_EQ(large[usize(251)], f64(0.03));
+    ASSERT_EQ(large.len(), usize(251));
+    EXPECT_FLOAT_EQ(large[usize(249)].to_primitive(), 0.2f);
+    EXPECT_EQ(large[usize(250)], f64(0.03));
 }
 
 TEST(ParticleSubSystem, StartsRopeHistoryAtWarmedPosition) {

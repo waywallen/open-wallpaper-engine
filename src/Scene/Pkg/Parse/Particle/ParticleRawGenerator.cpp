@@ -50,28 +50,28 @@ struct RopeVertexLayout {
 struct ExtractParticle {
     particle::ParticleSlot             slot;
     const particle::ParticleSlotState& state;
-    const Eigen::Vector3f&             position;
-    const Eigen::Vector3f&             velocity;
+    Eigen::Vector3f                    position;
+    Eigen::Vector3f                    velocity;
     const Eigen::Vector3f&             rotation;
     const Eigen::Vector3f&             color;
     const float&                       alpha;
     const float&                       size;
     const float&                       lifetime;
     const float&                       random;
-    const float&                       initial_lifetime;
+    const float&                       age;
 };
 
 struct ExtractInstance {
     slice<particle::ParticleSlotState> states;
-    slice<Eigen::Vector3f>             positions;
-    slice<Eigen::Vector3f>             velocities;
+    particle::ParticleVectorReadView   positions;
+    particle::ParticleVectorReadView   velocities;
     slice<Eigen::Vector3f>             rotations;
     slice<Eigen::Vector3f>             colors;
     slice<float>                       alphas;
     slice<float>                       sizes;
     slice<float>                       lifetimes;
     slice<float>                       randoms;
-    slice<float>                       initial_lifetimes;
+    slice<float>                       ages;
     slice<particle::ParticleSlot>      slots;
     Option<ref<TrailHistoryAttribute>> trail;
     usize                              instance_index {};
@@ -84,17 +84,17 @@ struct ExtractInstance {
             [[unsafe]] { return *column.get_unchecked(index).as_raw_ptr(); }
         };
         return {
-            .slot             = slot,
-            .state            = at_slot(states),
-            .position         = at_slot(positions),
-            .velocity         = at_slot(velocities),
-            .rotation         = at_slot(rotations),
-            .color            = at_slot(colors),
-            .alpha            = at_slot(alphas),
-            .size             = at_slot(sizes),
-            .lifetime         = at_slot(lifetimes),
-            .random           = at_slot(randoms),
-            .initial_lifetime = at_slot(initial_lifetimes),
+            .slot     = slot,
+            .state    = at_slot(states),
+            .position = positions[index],
+            .velocity = velocities[index],
+            .rotation = at_slot(rotations),
+            .color    = at_slot(colors),
+            .alpha    = at_slot(alphas),
+            .size     = at_slot(sizes),
+            .lifetime = at_slot(lifetimes),
+            .random   = at_slot(randoms),
+            .age      = at_slot(ages),
         };
     }
 };
@@ -179,8 +179,7 @@ auto AnimationLifetime(const ExtractParticle& value, ParticleAnimationSpec anima
         return rstd::cmp::min(f32(1.0f).next_down().to_primitive(),
                               rstd::cmp::max(0.0f, value.random));
     case ParticleAnimationMode::SEQUENCE:
-        if (value.initial_lifetime == 0.0f) return 0.0f;
-        return (1.0f - (value.lifetime / value.initial_lifetime)) * animation.sequence_multiplier;
+        return (value.age / value.lifetime) * animation.sequence_multiplier;
     }
     return 0.0f;
 }
@@ -297,8 +296,8 @@ void GenRopeParticleData(slice<ExtractInstance> instances, const ParticleSubSyst
 
             auto  newest      = particle(end - 1);
             auto  before      = particle(end - 2);
-            auto  newest_age  = newest.initial_lifetime - newest.lifetime;
-            auto  before_age  = before.initial_lifetime - before.lifetime;
+            auto  newest_age  = newest.age;
+            auto  before_age  = before.age;
             auto  emit_period = before_age - newest_age;
             float sequence_offset {};
             if (emit_period > 1e-6f)
@@ -470,15 +469,15 @@ void GenRopeTrailData(slice<ExtractInstance> instances, const ParticleSubSystem&
 void ParticleRawGenerator::Compile(particle::ParticleViewCompiler& compiler) {
     auto attributes = m_subsystem->Attributes();
     compiler.ReadBase(attributes.position);
-    m_velocity         = compiler.Read(attributes.velocity);
-    m_rotation         = compiler.Read(attributes.rotation);
-    m_color            = compiler.Read(attributes.color);
-    m_alpha            = compiler.Read(attributes.alpha);
-    m_size             = compiler.Read(attributes.size);
-    m_lifetime         = compiler.Read(attributes.lifetime);
-    m_random           = compiler.Read(attributes.random);
-    m_initial_lifetime = compiler.Read(attributes.initial_lifetime);
-    auto trail_key     = m_subsystem->TrailKey();
+    m_velocity     = compiler.Read(attributes.velocity);
+    m_rotation     = compiler.Read(attributes.rotation);
+    m_color        = compiler.Read(attributes.color);
+    m_alpha        = compiler.Read(attributes.alpha);
+    m_size         = compiler.Read(attributes.size);
+    m_lifetime     = compiler.Read(attributes.lifetime);
+    m_random       = compiler.Read(attributes.random);
+    m_age          = compiler.Read(attributes.age);
+    auto trail_key = m_subsystem->TrailKey();
     if (trail_key.is_some()) m_trail = compiler.ReadObject(*trail_key);
 }
 
@@ -488,19 +487,19 @@ void ParticleRawGenerator::Extract(particle::ParticleExtractContext& context) {
         Option<ref<TrailHistoryAttribute>> trail = None();
         if (m_trail.Valid()) trail = Some(instance.view.ReadObject(m_trail));
         instances.emplace_back(ExtractInstance {
-            .states            = instance.view.States(),
-            .positions         = instance.view.Positions(),
-            .velocities        = instance.view.Read(m_velocity),
-            .rotations         = instance.view.Read(m_rotation),
-            .colors            = instance.view.Read(m_color),
-            .alphas            = instance.view.Read(m_alpha),
-            .sizes             = instance.view.Read(m_size),
-            .lifetimes         = instance.view.Read(m_lifetime),
-            .randoms           = instance.view.Read(m_random),
-            .initial_lifetimes = instance.view.Read(m_initial_lifetime),
-            .slots             = instance.slots,
-            .trail             = trail,
-            .instance_index    = instance.instance_index,
+            .states         = instance.view.States(),
+            .positions      = instance.view.Positions(),
+            .velocities     = instance.view.Read(m_velocity),
+            .rotations      = instance.view.Read(m_rotation),
+            .colors         = instance.view.Read(m_color),
+            .alphas         = instance.view.Read(m_alpha),
+            .sizes          = instance.view.Read(m_size),
+            .lifetimes      = instance.view.Read(m_lifetime),
+            .randoms        = instance.view.Read(m_random),
+            .ages           = instance.view.Read(m_age),
+            .slots          = instance.slots,
+            .trail          = trail,
+            .instance_index = instance.instance_index,
         });
     }
 

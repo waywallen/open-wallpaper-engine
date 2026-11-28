@@ -218,17 +218,16 @@ void BoxEmitterProgram::Emit(particle::ParticleEmitterContext& context) {
         }
         position =
             position.cwiseProduct(Eigen::Vector3f { m_args.directions.data() }.cast<double>());
-        columns.positions[request.slot.index] = position.cast<float>();
-        columns.positions[request.slot.index] =
-            (columns.positions[request.slot.index].cast<double>() + origin).cast<float>();
+        columns.positions.Set(request.slot.index,
+                              (position.cast<float>().cast<double>() + origin).cast<float>());
         double speed = m_args.min_speed == m_args.max_speed
                            ? m_args.min_speed
                            : Random::get(m_args.min_speed, m_args.max_speed);
         if (speed != 0.0 && position.squaredNorm() > 1e-12) {
-            columns.velocities[request.slot.index] =
-                (columns.velocities[request.slot.index].cast<double>() +
-                 speed * position.normalized())
-                    .cast<float>();
+            columns.velocities.Set(request.slot.index,
+                                   (columns.velocities[request.slot.index].cast<double>() +
+                                    speed * position.normalized())
+                                       .cast<float>());
         }
         m_pipeline->Initialize(columns, request, context.Frame());
     }
@@ -275,17 +274,16 @@ void SphereEmitterProgram::Emit(particle::ParticleEmitterContext& context) {
         Eigen::Vector3d position = sampling.Offset().cwiseProduct(scale);
         ApplySign(position, m_args.sign[usize()], m_args.sign[usize(1)], m_args.sign[usize(2)]);
 
-        columns.positions[request.slot.index] = position.cast<float>();
-        columns.positions[request.slot.index] =
-            (columns.positions[request.slot.index].cast<double>() + origin).cast<float>();
+        columns.positions.Set(request.slot.index,
+                              (position.cast<float>().cast<double>() + origin).cast<float>());
         double speed = m_args.min_speed == m_args.max_speed
                            ? m_args.min_speed
                            : Random::get(m_args.min_speed, m_args.max_speed);
         if (speed != 0.0 && position.squaredNorm() > 1e-12) {
-            columns.velocities[request.slot.index] =
-                (columns.velocities[request.slot.index].cast<double>() +
-                 speed * position.normalized())
-                    .cast<float>();
+            columns.velocities.Set(request.slot.index,
+                                   (columns.velocities[request.slot.index].cast<double>() +
+                                    speed * position.normalized())
+                                       .cast<float>());
         }
         m_pipeline->Initialize(columns, request, context.Frame());
     }
