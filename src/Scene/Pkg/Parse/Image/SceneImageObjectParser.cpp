@@ -16,8 +16,6 @@ import wescene.scene;
 import wescene.text;
 import wescene.script;
 
-using rstd::collections::BTreeSet;
-
 using namespace rstd::prelude;
 using namespace rstd::literals;
 using rstd::slice_::sort_unstable_by;
@@ -210,10 +208,12 @@ void ParseImageObjImpl(SceneLayerBuildContext& context, wpscene::ImageObject& im
     // submeshes (pre-pass + clipped main) are emitted below after the base
     // material/mesh are built. Main material stays unmodified — only the
     // clipped-main submesh gets a CLIPPINGTARGET combo + g_Texture8 binding.
-    constexpr ref<str> PUPPET_MASK_RT   = "_rt_puppet_mask"_str;
-    bool               puppet_has_masks = false;
-    if (primary_puppet_mesh != nullptr) puppet_has_masks = ! primary_puppet_mesh->masks.is_empty();
-    if (puppet_has_masks && has_bones && context.scene->RenderTarget(PUPPET_MASK_RT).is_none()) {
+    constexpr ref<str> PUPPET_MASK_RT = "_rt_puppet_mask"_str;
+    const auto puppet_batches   = has_bones && primary_puppet_mesh != nullptr
+                                      ? MdlParser::BuildMaskedDrawBatches(*primary_puppet_mesh)
+                                      : Vec<MdlParser::DrawBatch>();
+    const bool puppet_has_masks = ! puppet_batches.is_empty();
+    if (puppet_has_masks && context.scene->RenderTarget(PUPPET_MASK_RT).is_none()) {
         SceneRenderTarget rt {};
         rt.width       = i32(2);
         rt.height      = i32(2);
@@ -288,51 +288,34 @@ void ParseImageObjImpl(SceneLayerBuildContext& context, wpscene::ImageObject& im
     const array<float, 2> mapRate = Texture0UvScale(*context.scene, material, wpimgobj.nopadding);
     const bool            source_uses_framebuffer_space = hasEffect && wpimgobj.composite_layer;
     const Vector3f        source_alignment_offset = hasEffect ? Vector3f::Zero() : alignment_offset;
-    auto                  add_puppet_mask_submeshes = [&](SceneMesh& target, u32 first_mask_slot) {
-        if (! puppet_has_masks || primary_puppet_mesh == nullptr) return;
-        BTreeSet<u32> clipped_indices;
-        for (const auto& pmesh : (*puppet)->meshes) {
-            if (&pmesh != primary_puppet_mesh) continue;
-            for (const auto& mb : pmesh.masks) {
-                for (auto idx : mb.part_ids_a) clipped_indices.insert(u32(idx));
+    auto                  apply_puppet_batches    = [&](SceneMesh& target, auto&& mask_slot) {
+        if (puppet_batches.is_empty() || target.Submeshes().is_empty()) return;
+        auto  original  = rstd::move(target.Submeshes());
+        auto& submeshes = target.Submeshes();
+        bool  has_color = false;
+        for (const auto& batch : puppet_batches) {
+            using Kind = MdlParser::DrawBatchKind;
+            auto slot  = batch.kind == Kind::Ordinary ? Some(u32()) : mask_slot(batch.mask_index);
+            if (! slot) continue;
+            if (submeshes.is_empty()) {
+                submeshes.push(rstd::move(original[usize()]));
+            } else {
+                submeshes.emplace_back().ShareGeometryFrom(u32());
+            }
+            auto& submesh         = submeshes.last_mut().unwrap().get_mut();
+            submesh.draw_ranges   = batch.ranges.clone();
+            submesh.material_slot = *slot + (batch.kind == Kind::Clipped ? u32(1) : u32());
+            if (batch.kind == Kind::Mask) {
+                submesh.output_override = String::make(PUPPET_MASK_RT);
+            } else {
+                submesh.preserve_output = has_color;
+                has_color               = true;
             }
         }
-        if (! clipped_indices.is_empty()) {
-            size_t smi = 0;
-            for (const auto& pmesh : (*puppet)->meshes) {
-                if (&pmesh != primary_puppet_mesh) continue;
-                if (pmesh.positions.is_empty()) continue;
-                if (smi >= target.Submeshes().len().to_primitive()) break;
-                Vec<SceneMesh::DrawRange> kept;
-                kept.reserve(pmesh.parts.len());
-                for (usize i {}; i < pmesh.parts.len(); ++i) {
-                    const auto& p = pmesh.parts[i];
-                    if (p.size == 0) continue;
-                    if (clipped_indices.contains(rstd::as_cast<u32>(i))) continue;
-                    kept.push({ u32(p.start), u32(p.size) });
-                }
-                target.Submeshes()[usize(smi)].draw_ranges = rstd::move(kept);
-                ++smi;
-            }
-        }
-
-        u32 slot = first_mask_slot;
-        for (const auto& pmesh : (*puppet)->meshes) {
-            if (&pmesh != primary_puppet_mesh) continue;
-            for (const auto& mb : pmesh.masks) {
-                target.Submeshes().emplace_back();
-                auto& pre_sm = target.Submeshes().last_mut().unwrap().get_mut();
-                MdlParser::GenMaskSubmeshFromMdl(
-                    pre_sm, pmesh, mb.part_ids_b.as_slice(), { 1.0f, 1.0f });
-                pre_sm.material_slot   = slot++;
-                pre_sm.output_override = rstd::into(PUPPET_MASK_RT);
-
-                target.Submeshes().emplace_back();
-                auto& clip_sm = target.Submeshes().last_mut().unwrap().get_mut();
-                MdlParser::GenMaskSubmeshFromMdl(
-                    clip_sm, pmesh, mb.part_ids_a.as_slice(), { 1.0f, 1.0f });
-                clip_sm.material_slot = slot++;
-            }
+        if (submeshes.is_empty()) {
+            submeshes = rstd::move(original);
+        } else {
+            for (usize i(1); i < original.len(); ++i) submeshes.push(rstd::move(original[i]));
         }
     };
 
@@ -351,7 +334,9 @@ void ParseImageObjImpl(SceneLayerBuildContext& context, wpscene::ImageObject& im
                     *primary_puppet_mesh,
                     { 1.0f, 1.0f });
             }
-            if (has_bones) add_puppet_mask_submeshes(effct_final_mesh, u32(1));
+            apply_puppet_batches(effct_final_mesh, [](usize mask) {
+                return Some(u32(1) + rstd::as_cast<u32>(mask) * u32(2));
+            });
 
             if (has_bones) {
                 wpscene::ImageEffect puppet_effect;
@@ -485,133 +470,80 @@ void ParseImageObjImpl(SceneLayerBuildContext& context, wpscene::ImageObject& im
         supplemental_submesh.preserve_output = true;
     }
 
-    // Puppet clipping masks: each MaskBlock becomes a pair of submeshes.
-    // 1) Pre-pass: clippingmaskimage4 over `part_ids_b` (mask shape mesh)
-    //    writes the mask RT.
-    // 2) Clipped main: a clone of the main material with CLIPPINGTARGET combo
-    //    + g_Texture8 = mask RT, draw range = `part_ids_a` (the clipped parts).
-    // The original main submesh has all `part_ids_a` parts removed so the
-    // clipped region is only drawn through the masked variant.
-    if (puppet.is_some() && ! hasEffect && has_bones && puppet_has_masks) {
-        // `part_ids_a` indexes into pmesh.parts[] (position), not part.id.
-        BTreeSet<u32> clipped_indices;
-        for (const auto& pmesh : (*puppet)->meshes) {
-            if (&pmesh != primary_puppet_mesh) continue;
-            for (const auto& mb : pmesh.masks) {
-                for (auto idx : mb.part_ids_a) clipped_indices.insert(u32(idx));
-            }
-        }
-        // Rebuild main submeshes' draw_ranges: drop any part whose position
-        // index is in `part_ids_a` of any mask block.
-        if (! clipped_indices.is_empty()) {
-            size_t smi = 0;
-            for (const auto& pmesh : (*puppet)->meshes) {
-                if (&pmesh != primary_puppet_mesh) continue;
-                if (pmesh.positions.is_empty()) continue;
-                if (smi >= mesh.Submeshes().len().to_primitive()) break;
-                Vec<SceneMesh::DrawRange> kept;
-                kept.reserve(pmesh.parts.len());
-                for (usize i {}; i < pmesh.parts.len(); ++i) {
-                    const auto& p = pmesh.parts[i];
-                    if (p.size == 0) continue;
-                    if (clipped_indices.contains(rstd::as_cast<u32>(i))) continue;
-                    kept.push({ u32(p.start), u32(p.size) });
-                }
-                mesh.Submeshes()[usize(smi)].draw_ranges = rstd::move(kept);
-                ++smi;
-            }
-        }
-
+    if (! hasEffect && puppet_has_masks) {
         const auto albedo_tex =
             image_wpmat.textures.is_empty() ? String {} : image_wpmat.textures[usize(0)].clone();
-        for (const auto& pmesh : (*puppet)->meshes) {
-            if (&pmesh != primary_puppet_mesh) continue;
-            for (const auto& mb : pmesh.masks) {
-                // (1) mask pre-pass submesh
-                wpscene::Material mask_wpmat;
-                mask_wpmat.shader     = "clippingmaskimage4"_Str;
-                mask_wpmat.blending   = "translucent"_Str;
-                mask_wpmat.depthtest  = "disabled"_Str;
-                mask_wpmat.depthwrite = "disabled"_Str;
-                // Blink animations hide mask parts by turning them away from the camera.
-                mask_wpmat.cullmode = "normal"_Str;
-                mask_wpmat.textures.resize(usize(2), String {});
-                mask_wpmat.textures[usize(0)] = albedo_tex.clone();
-                mask_wpmat.textures[usize(1)] = mb.mat_json.clone();
-                MdlParser::AddPuppetMatInfo(mask_wpmat, **puppet);
+        Vec<Option<u32>> mask_slots;
+        mask_slots.resize(primary_puppet_mesh->masks.len(), None<u32>());
+        for (usize mask_index {}; mask_index < primary_puppet_mesh->masks.len(); ++mask_index) {
+            const auto&       mb = primary_puppet_mesh->masks[mask_index];
+            wpscene::Material mask_wpmat;
+            mask_wpmat.shader     = "clippingmaskimage4"_Str;
+            mask_wpmat.blending   = "translucent"_Str;
+            mask_wpmat.depthtest  = "disabled"_Str;
+            mask_wpmat.depthwrite = "disabled"_Str;
+            // Blink animations hide mask parts by turning them away from the camera.
+            mask_wpmat.cullmode = "normal"_Str;
+            mask_wpmat.textures.resize(usize(2), String {});
+            mask_wpmat.textures[usize(0)] = albedo_tex.clone();
+            mask_wpmat.textures[usize(1)] = mb.mat_json.clone();
+            MdlParser::AddPuppetMatInfo(mask_wpmat, **puppet);
 
-                SceneMaterial mask_scene_mat;
-                ShaderInfo    mask_shaderInfo;
-                mask_shaderInfo.baseConstSvs = baseConstSvs.clone();
-                auto mask_result = BuildMaterial(vfs,
-                                                 *context.layer_resources->shader_cache,
-                                                 context.layer_resources->shader_environment,
-                                                 mask_wpmat,
-                                                 *context.scene,
-                                                 rstd::move(mask_shaderInfo),
-                                                 GeometryStageRequirement::None,
-                                                 context.load_bench);
-                if (mask_result.is_err()) {
-                    rstd_warn("load mask pre-pass material failed for '{}'", wpimgobj.name);
-                    continue;
-                }
-                auto mask_build = rstd::move(mask_result).unwrap_unchecked();
-                mask_scene_mat  = rstd::move(mask_build.material);
-                mask_shaderInfo = rstd::move(mask_build.shader_info);
-                const auto pre_slot =
-                    rstd::as_cast<u32>(usize(mesh.MaterialSlots().len().to_primitive()));
-                mesh.AddMaterial(rstd::move(mask_scene_mat));
-                track_image_property_material(mesh.MaterialSlots().last_mut().unwrap().get_mut());
-                mesh.Submeshes().emplace_back();
-                auto& pre_sm = mesh.Submeshes().last_mut().unwrap().get_mut();
-                MdlParser::GenMaskSubmeshFromMdl(pre_sm,
-                                                 pmesh,
-                                                 mb.part_ids_b.as_slice(),
-                                                 { mapRate[usize()], mapRate[usize(1)] });
-                pre_sm.material_slot   = pre_slot;
-                pre_sm.output_override = rstd::into(PUPPET_MASK_RT);
-
-                // (2) clipped-main submesh: main material + CLIPPINGTARGET
-                wpscene::Material clip_wpmat = image_wpmat.clone();
-                (void)clip_wpmat.combos.insert("CLIPPINGTARGET"_Str, i32(1));
-                (void)clip_wpmat.combos.insert("CLIPPINGUVS"_Str, i32(1));
-                if (clip_wpmat.textures.len() < usize(9))
-                    clip_wpmat.textures.resize(usize(9), String {});
-                clip_wpmat.textures[usize(8)] = rstd::into(PUPPET_MASK_RT);
-                MdlParser::AddPuppetMatInfo(clip_wpmat, **puppet);
-
-                SceneMaterial clip_scene_mat;
-                ShaderInfo    clip_shaderInfo;
-                clip_shaderInfo.baseConstSvs = baseConstSvs.clone();
-                auto clip_result = BuildMaterial(vfs,
-                                                 *context.layer_resources->shader_cache,
-                                                 context.layer_resources->shader_environment,
-                                                 clip_wpmat,
-                                                 *context.scene,
-                                                 rstd::move(clip_shaderInfo),
-                                                 GeometryStageRequirement::None,
-                                                 context.load_bench);
-                if (clip_result.is_err()) {
-                    rstd_warn("load clipped main material failed for '{}'", wpimgobj.name);
-                    continue;
-                }
-                auto clip_build = rstd::move(clip_result).unwrap_unchecked();
-                clip_scene_mat  = rstd::move(clip_build.material);
-                clip_shaderInfo = rstd::move(clip_build.shader_info);
-                LoadConstvalue(context, clip_scene_mat, clip_wpmat, clip_shaderInfo);
-                const auto clip_slot =
-                    rstd::as_cast<u32>(usize(mesh.MaterialSlots().len().to_primitive()));
-                mesh.AddMaterial(rstd::move(clip_scene_mat));
-                track_image_property_material(mesh.MaterialSlots().last_mut().unwrap().get_mut());
-                mesh.Submeshes().emplace_back();
-                auto& clip_sm = mesh.Submeshes().last_mut().unwrap().get_mut();
-                MdlParser::GenMaskSubmeshFromMdl(clip_sm,
-                                                 pmesh,
-                                                 mb.part_ids_a.as_slice(),
-                                                 { mapRate[usize()], mapRate[usize(1)] });
-                clip_sm.material_slot = clip_slot;
+            SceneMaterial mask_scene_mat;
+            ShaderInfo    mask_shaderInfo;
+            mask_shaderInfo.baseConstSvs = baseConstSvs.clone();
+            auto mask_result = BuildMaterial(vfs,
+                                             *context.layer_resources->shader_cache,
+                                             context.layer_resources->shader_environment,
+                                             mask_wpmat,
+                                             *context.scene,
+                                             rstd::move(mask_shaderInfo),
+                                             GeometryStageRequirement::None,
+                                             context.load_bench);
+            if (mask_result.is_err()) {
+                rstd_warn("load mask pre-pass material failed for '{}'", wpimgobj.name);
+                continue;
             }
+            auto mask_build              = rstd::move(mask_result).unwrap_unchecked();
+            mask_scene_mat               = rstd::move(mask_build.material);
+            mask_shaderInfo              = rstd::move(mask_build.shader_info);
+            wpscene::Material clip_wpmat = image_wpmat.clone();
+            (void)clip_wpmat.combos.insert("CLIPPINGTARGET"_Str, i32(1));
+            (void)clip_wpmat.combos.insert("CLIPPINGUVS"_Str, i32(1));
+            if (clip_wpmat.textures.len() < usize(9))
+                clip_wpmat.textures.resize(usize(9), String {});
+            clip_wpmat.textures[usize(8)] = rstd::into(PUPPET_MASK_RT);
+            MdlParser::AddPuppetMatInfo(clip_wpmat, **puppet);
+
+            SceneMaterial clip_scene_mat;
+            ShaderInfo    clip_shaderInfo;
+            clip_shaderInfo.baseConstSvs = baseConstSvs.clone();
+            auto clip_result = BuildMaterial(vfs,
+                                             *context.layer_resources->shader_cache,
+                                             context.layer_resources->shader_environment,
+                                             clip_wpmat,
+                                             *context.scene,
+                                             rstd::move(clip_shaderInfo),
+                                             GeometryStageRequirement::None,
+                                             context.load_bench);
+            if (clip_result.is_err()) {
+                rstd_warn("load clipped main material failed for '{}'", wpimgobj.name);
+                continue;
+            }
+            auto clip_build = rstd::move(clip_result).unwrap_unchecked();
+            clip_scene_mat  = rstd::move(clip_build.material);
+            clip_shaderInfo = rstd::move(clip_build.shader_info);
+            LoadConstvalue(context, clip_scene_mat, clip_wpmat, clip_shaderInfo);
+            const auto pre_slot = rstd::as_cast<u32>(mesh.MaterialSlots().len());
+            mesh.AddMaterial(rstd::move(mask_scene_mat));
+            track_image_property_material(mesh.MaterialSlots().last_mut().unwrap().get_mut());
+            mesh.AddMaterial(rstd::move(clip_scene_mat));
+            track_image_property_material(mesh.MaterialSlots().last_mut().unwrap().get_mut());
+            mask_slots[mask_index] = Some(u32(pre_slot));
         }
+        apply_puppet_batches(mesh, [&](usize mask) {
+            return mask_slots[mask];
+        });
     }
 
     if (image_puppet_layer.is_some() && primary_puppet_mesh != nullptr) {

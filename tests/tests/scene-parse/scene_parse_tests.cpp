@@ -2998,7 +2998,8 @@ TEST(PuppetUvParsing, ImageAndEffectMasksUseTheirBoundTextureSpace) {
             mesh = effect->Nodes().last().unwrap().get()->sceneNode->Mesh();
         }
         ASSERT_NE(mesh, nullptr);
-        ASSERT_EQ(mesh->Submeshes().len(), usize(1) + source.masks.len() * usize(2));
+        const auto batches = owe::MdlParser::BuildMaskedDrawBatches(source);
+        ASSERT_EQ(mesh->Submeshes().len(), batches.len());
         array<float, 2> scale { 1.0f, 1.0f };
         if (name == "Direct"_str) {
             auto resolution =
@@ -3008,9 +3009,12 @@ TEST(PuppetUvParsing, ImageAndEffectMasksUseTheirBoundTextureSpace) {
             scale = { value[usize(2)] / value[usize()], value[usize(3)] / value[usize(1)] };
             EXPECT_TRUE(scale[usize()] != 1.0f || scale[usize(1)] != 1.0f);
         }
-        for (const auto& submesh : mesh->Submeshes()) {
-            ASSERT_EQ(submesh.vertex_arrays.len(), usize(1));
-            const auto& vertices = submesh.vertex_arrays[usize()];
+        for (usize i {}; i < mesh->Submeshes().len(); ++i) {
+            const auto* geometry = mesh->GeometrySubmesh(rstd::as_cast<u32>(i));
+            ASSERT_NE(geometry, nullptr);
+            EXPECT_EQ(geometry, mesh->GeometrySubmesh(u32()));
+            ASSERT_EQ(geometry->vertex_arrays.len(), usize(1));
+            const auto& vertices = geometry->vertex_arrays[usize()];
             const auto  uv =
                 vertices.AttributeOffset(owe::VAttr::TexCoord.name).unwrap() / usize(sizeof(float));
             EXPECT_FLOAT_EQ(vertices.Data()[uv.to_primitive()],

@@ -1288,20 +1288,73 @@ void MdlParser::BindDrawOrder(SceneMesh::Submesh& submesh, const Mdl::Mesh& src,
         }));
 }
 
-void MdlParser::GenMaskSubmeshFromMdl(SceneMesh::Submesh& submesh, const Mdl::Mesh& src,
-                                      slice<uint32_t> clip_part_indices,
-                                      array<float, 2> texcoord_scale) {
-    GenMeshFromMdl(submesh, src, texcoord_scale);
-    // `clip_part_indices` are positions in src.parts[] (0-based), not `part.id`.
+static auto PartDrawRanges(const Mdl::Mesh& src, slice<uint32_t> part_indices)
+    -> Vec<SceneMesh::DrawRange> {
     Vec<SceneMesh::DrawRange> ranges;
-    for (usize i {}; i < clip_part_indices.len(); ++i) {
-        const uint32_t idx = clip_part_indices[i];
-        if (idx >= src.parts.len().to_primitive()) continue;
-        const auto& p = src.parts[usize(idx)];
-        if (p.size == 0) continue;
+    for (auto index : part_indices) {
+        const usize part(index);
+        if (part >= src.parts.len()) continue;
+        const auto& p = src.parts[part];
+        if (! p.size) continue;
         ranges.push({ u32(p.start), u32(p.size) });
     }
-    submesh.draw_ranges = rstd::move(ranges);
+    return ranges;
+}
+
+auto MdlParser::BuildMaskedDrawBatches(const Mdl::Mesh& mesh) -> Vec<DrawBatch> {
+    struct Group {
+        usize                     index;
+        usize                     boundary;
+        Vec<SceneMesh::DrawRange> mask, clipped;
+    };
+    Vec<Group> groups;
+    Vec<u8>    claimed;
+    claimed.resize(mesh.parts.len(), u8());
+    auto valid = [&](usize position) {
+        return position < mesh.parts.len() && mesh.parts[position].size != 0;
+    };
+    for (usize i {}; i < mesh.masks.len(); ++i) {
+        const auto& mask     = mesh.masks[i];
+        auto        coverage = PartDrawRanges(mesh, mask.part_ids_b.as_slice());
+        auto        clipped  = PartDrawRanges(mesh, mask.part_ids_a.as_slice());
+        if (coverage.is_empty() || clipped.is_empty()) continue;
+        usize boundary {};
+        for (auto index : mask.part_ids_b) {
+            const usize part(index);
+            if (valid(part) && part > boundary) boundary = part;
+        }
+        usize first_clipped = mesh.parts.len();
+        for (auto index : mask.part_ids_a) {
+            const usize part(index);
+            if (! valid(part)) continue;
+            claimed[part] = u8(1);
+            if (part < first_clipped) first_clipped = part;
+        }
+        if (first_clipped > boundary) boundary = first_clipped;
+        groups.push({ i, boundary, rstd::move(coverage), rstd::move(clipped) });
+    }
+    if (groups.is_empty()) return {};
+
+    Vec<DrawBatch> batches;
+    usize          ordinary {};
+    auto           append_ordinary = [&](usize end) {
+        DrawBatch batch;
+        for (; ordinary < end; ++ordinary) {
+            const auto& part = mesh.parts[ordinary];
+            if (part.size && claimed[ordinary] == u8())
+                batch.ranges.push({ u32(part.start), u32(part.size) });
+        }
+        if (! batch.ranges.is_empty()) batches.push(rstd::move(batch));
+    };
+    for (auto& group : groups) {
+        // Make the ordinary coverage visible before its clipped parts, without
+        // pulling forward later parts that are meant to cover them.
+        append_ordinary(group.boundary + usize(1));
+        batches.push({ DrawBatchKind::Mask, group.index, rstd::move(group.mask) });
+        batches.push({ DrawBatchKind::Clipped, group.index, rstd::move(group.clipped) });
+    }
+    append_ordinary(mesh.parts.len());
+    return batches;
 }
 
 void MdlParser::AddPuppetShaderInfo(ShaderInfo& info, const Mdl& mdl) {

@@ -65,8 +65,9 @@ void SceneDraw::captureGeometry() {
     primitive_          = mesh.Primitive();
     default_alpha_      = ! ((*updates_.node)->Camera().is_empty() ||
                              (*updates_.node)->Camera().starts_with("global"_str));
-    const auto& submesh = mesh.Submeshes()[rstd::as_cast<usize>(m_desc.submesh_index)];
-    for (const auto& vertex : submesh.vertex_arrays) {
+    const auto* submesh = mesh.GeometrySubmesh(m_desc.submesh_index);
+    rstd_assert(submesh != nullptr);
+    for (const auto& vertex : submesh->vertex_arrays) {
         DrawVertexLayout layout { .stride = vertex.OneSizeOf() };
         layout.attributes.reserve(vertex.Attributes().len());
         for (const auto& attribute : vertex.Attributes())

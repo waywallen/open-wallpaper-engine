@@ -712,6 +712,52 @@ TEST(Puppet, FirstFrameRotationDeltasUseReferenceLocalSpace) {
     }
 }
 
+TEST(MdlMesh, MaskedDrawBatchesKeepCoverageBeforeClipsAndOverlaysAfter) {
+    using Kind = owe::MdlParser::DrawBatchKind;
+    for (const bool shared_coverage : { true, false }) {
+        owe::Mdl::Mesh mesh;
+        for (std::uint32_t i = 0; i < 7; ++i) {
+            auto& part = mesh.parts.emplace_back();
+            part.id    = 50 - i;
+            part.start = i * 3;
+            part.size  = 3;
+        }
+        auto& first = mesh.masks.emplace_back();
+        first.part_ids_a.push(0u);
+        first.part_ids_a.push(2u);
+        first.part_ids_b.push(4u);
+        auto& second = mesh.masks.emplace_back();
+        second.part_ids_a.push(1u);
+        second.part_ids_a.push(3u);
+        second.part_ids_b.push(shared_coverage ? 4u : 5u);
+        auto  batches = owe::MdlParser::BuildMaskedDrawBatches(mesh);
+        usize i {};
+        auto  expect = [&](Kind kind, usize mask, std::initializer_list<std::uint32_t> positions) {
+            ASSERT_LT(i, batches.len());
+            const auto& batch = batches[i++];
+            EXPECT_EQ(batch.kind, kind);
+            EXPECT_EQ(batch.mask_index, mask);
+            ASSERT_EQ(batch.ranges.len(), usize(positions.size()));
+            usize range {};
+            for (auto pos : positions) {
+                EXPECT_EQ(batch.ranges[range].first_index, u32(pos * 3));
+                EXPECT_EQ(batch.ranges[range++].index_count, u32(3));
+            }
+        };
+        expect(Kind::Ordinary, usize(), { 4 });
+        expect(Kind::Mask, usize(), { 4 });
+        expect(Kind::Clipped, usize(), { 0, 2 });
+        if (! shared_coverage) expect(Kind::Ordinary, usize(), { 5 });
+        expect(Kind::Mask, usize(1), { shared_coverage ? 4u : 5u });
+        expect(Kind::Clipped, usize(1), { 1, 3 });
+        if (shared_coverage)
+            expect(Kind::Ordinary, usize(), { 5, 6 });
+        else
+            expect(Kind::Ordinary, usize(), { 6 });
+        EXPECT_EQ(i, batches.len());
+    }
+}
+
 TEST(MdlMesh, StaggeredBodyAnimationsReproduceCapturedPose) {
     const auto pkg_path =
         std::filesystem::path(WAYWALLEN_WORKSHOP_DIR) / "3462491575" / "scene.pkg";
@@ -1069,24 +1115,28 @@ TEST(MdlMesh, MaskUvScaleMatchesMainMeshWithoutChangingPartSelection) {
     source.indices.push(array<rstd::uint32_t, 3> { 0u, 0u, 0u });
     source.parts.push(owe::Mdl::Mesh::Part { 12, 0, 3 });
     source.parts.push(owe::Mdl::Mesh::Part { 34, 3, 3 });
-    Vec<rstd::uint32_t> selected;
-    selected.push(1u);
+    auto& group = source.masks.emplace_back();
+    group.part_ids_a.push(0u);
+    group.part_ids_b.push(1u);
+    const auto batches = owe::MdlParser::BuildMaskedDrawBatches(source);
+    ASSERT_EQ(batches.len(), usize(3));
     for (const auto scale : { array<float, 2> { 0.5f, 0.25f }, array<float, 2> { 1.0f, 1.0f } }) {
-        owe::SceneMesh::Submesh main, mask;
-        owe::MdlParser::GenMeshFromMdl(main, source, scale);
-        owe::MdlParser::GenMaskSubmeshFromMdl(mask, source, selected.as_slice(), scale);
+        owe::SceneMesh mesh;
+        owe::MdlParser::GenMeshFromMdl(mesh.Submeshes().emplace_back(), source, scale);
+        auto& mask = mesh.Submeshes().emplace_back();
+        mask.ShareGeometryFrom(u32());
+        mask.draw_ranges = batches[usize(1)].ranges.clone();
         ASSERT_EQ(mask.draw_ranges.len(), usize(1));
         EXPECT_EQ(mask.draw_ranges[usize()].first_index, u32(3));
         EXPECT_EQ(mask.draw_ranges[usize()].index_count, u32(3));
-        const auto& vertex  = mask.vertex_arrays[usize()];
-        const auto& primary = main.vertex_arrays[usize()];
+        const auto* shared = mesh.GeometrySubmesh(u32(1));
+        ASSERT_NE(shared, nullptr);
+        EXPECT_EQ(shared, mesh.GeometrySubmesh(u32()));
+        const auto& vertex = shared->vertex_arrays[usize()];
         const auto  uv =
             vertex.AttributeOffset(owe::VAttr::TexCoord.name).unwrap() / usize(sizeof(float));
         EXPECT_FLOAT_EQ(vertex.Data()[uv.to_primitive()], 0.5f * scale[usize()]);
         EXPECT_FLOAT_EQ(vertex.Data()[uv.to_primitive() + 1], 0.75f * scale[usize(1)]);
-        EXPECT_FLOAT_EQ(vertex.Data()[uv.to_primitive()], primary.Data()[uv.to_primitive()]);
-        EXPECT_FLOAT_EQ(vertex.Data()[uv.to_primitive() + 1],
-                        primary.Data()[uv.to_primitive() + 1]);
     }
 }
 

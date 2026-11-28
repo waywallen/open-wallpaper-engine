@@ -1080,6 +1080,8 @@ public:
         String output_override;
         bool   preserve_output { false };
 
+        void ShareGeometryFrom(u32 submesh_index) { geometry_source = Some(submesh_index); }
+
         void PublishGeometry() {
             for (auto& vertex : vertex_arrays) (void)vertex.PublishContent();
             for (auto& index : index_arrays) (void)index.PublishContent();
@@ -1089,6 +1091,7 @@ public:
 
     private:
         friend class SceneMesh;
+        Option<u32>                      geometry_source;
         Option<vrento::GeometrySnapshot> geometry_snapshot;
         bool                             shared_geometry {};
     };
@@ -1127,21 +1130,40 @@ public:
     const Vec<Submesh>& Submeshes() const { return m_data->submeshes; }
     Vec<Submesh>&       Submeshes() { return m_data->submeshes; }
 
+private:
+    auto GeometrySubmeshIndex(u32 submesh_index) const -> Option<usize> {
+        auto index = rstd::as_cast<usize>(submesh_index);
+        if (index >= m_data->submeshes.len()) return None();
+        const auto source = m_data->submeshes[index].geometry_source;
+        if (! source) return Some(index);
+        const auto owner = rstd::as_cast<usize>(*source);
+        if (owner >= index || m_data->submeshes[owner].geometry_source) return None();
+        return Some(usize(owner));
+    }
+
+public:
+    auto GeometrySubmesh(u32 submesh_index) const -> const Submesh* {
+        auto index = GeometrySubmeshIndex(submesh_index);
+        return index ? &m_data->submeshes[*index] : nullptr;
+    }
+
     auto BufferView(u32 submesh_index) const -> Option<vrento::GeometryView> {
-        if (submesh_index.to_primitive() >= m_data->submeshes.len().to_primitive()) return None();
-        const auto&          submesh = m_data->submeshes[usize(submesh_index.to_primitive())];
+        const auto* submesh = GeometrySubmesh(submesh_index);
+        if (! submesh) return None();
         vrento::GeometryView view { .dynamic = m_dynamic };
-        view.vertices.reserve(submesh.vertex_arrays.len());
-        for (const auto& vertex : submesh.vertex_arrays) view.vertices.push(vertex.BufferView());
-        if (! submesh.index_arrays.is_empty())
-            view.index = Some(submesh.index_arrays[usize(0)].BufferView());
+        view.vertices.reserve(submesh->vertex_arrays.len());
+        for (const auto& vertex : submesh->vertex_arrays) view.vertices.push(vertex.BufferView());
+        if (! submesh->index_arrays.is_empty())
+            view.index = Some(submesh->index_arrays[usize(0)].BufferView());
         return Some(rstd::move(view));
     }
 
     auto CaptureGeometry(u32 submesh_index) const -> Option<vrento::GeometrySnapshot> {
-        auto view = BufferView(submesh_index);
+        auto index = GeometrySubmeshIndex(submesh_index);
+        if (! index) return None();
+        auto view = BufferView(rstd::as_cast<u32>(*index));
         if (! view) return None();
-        auto& submesh  = m_data->submeshes[rstd::as_cast<usize>(submesh_index)];
+        auto& submesh  = m_data->submeshes[*index];
         auto& snapshot = submesh.geometry_snapshot;
         if (! snapshot || snapshot->layout() != view->layout()) {
             if (submesh.shared_geometry) {

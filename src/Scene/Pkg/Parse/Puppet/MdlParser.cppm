@@ -111,6 +111,18 @@ struct Mdl {
 
 class MdlParser {
 public:
+    enum class DrawBatchKind
+    {
+        Ordinary,
+        Mask,
+        Clipped
+    };
+    struct DrawBatch {
+        DrawBatchKind             kind { DrawBatchKind::Ordinary };
+        usize                     mask_index {};
+        Vec<SceneMesh::DrawRange> ranges;
+    };
+
     // Reads only the bytes preceding mat_json_files. Cheap; safe to call
     // over the whole corpus even on mdls that would hang full Parse.
     static bool ParseHeader(ref<str> path, fs::VFS&, MdlHeader&);
@@ -130,12 +142,7 @@ public:
                                array<float, 2> texcoord_scale  = { 1.0f, 1.0f },
                                array<float, 3> position_offset = {});
 
-    // Like GenMeshFromMdl, but the submesh draws only the parts whose `id` is
-    // in `clip_part_ids` — used for clipping-mask submeshes that only cover the
-    // affected (e.g. iris) parts. Material slot is the caller's responsibility.
-    static void GenMaskSubmeshFromMdl(SceneMesh::Submesh& submesh, const Mdl::Mesh& src,
-                                      slice<rstd::uint32_t> clip_part_ids,
-                                      array<float, 2>       texcoord_scale = { 1.0f, 1.0f });
+    static auto BuildMaskedDrawBatches(const Mdl::Mesh&) -> Vec<DrawBatch>;
     static void BindDrawOrder(SceneMesh::Submesh&, const Mdl::Mesh&, Arc<PuppetLayer>);
 };
 
