@@ -2311,10 +2311,11 @@ bool SceneMaterial::SetShaderValueAnimation(String uniform_name, Arc<SceneAnimat
 
 auto SceneMaterialCustomShader::Clone() const -> SceneMaterialCustomShader {
     SceneMaterialCustomShader cloned {
-        .shader        = shader.clone(),
-        .constValues   = constValues.clone(),
-        .variant       = variant.clone(),
-        .value_version = value_version,
+        .shader           = shader.clone(),
+        .constValues      = constValues.clone(),
+        .owned_parameters = owned_parameters.clone(),
+        .variant          = variant.clone(),
+        .value_version    = value_version,
     };
     struct PlaybackClone {
         const SceneAnimationPlayback* source { nullptr };

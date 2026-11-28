@@ -630,8 +630,17 @@ auto SceneDraw::createUniformBufferUpdates(
                     .message = "uniform update draw is unavailable"_Str,
                 });
         }
-        const auto& block = artifact.uniform_blocks[use.block_index];
-        auto plan = cache.prepare(prepare, draw->node_id, (**prepared).shader, use.block_index);
+        const auto& block            = artifact.uniform_blocks[use.block_index];
+        const auto material_override = updates_.material_override
+                                           ? Some(ref<SceneMaterial>::from_raw_parts(
+                                                 updates_.material_override->as_ptr().as_raw_ptr()))
+                                           : None<ref<SceneMaterial>>();
+        const auto material = material_override.is_some() ? *material_override : draw->material;
+        auto       plan     = cache.prepare(prepare,
+                                            draw->node_id,
+                                            (**prepared).shader,
+                                            use.block_index,
+                                            material->customShader.owned_parameters.as_slice());
         if (plan.is_err()) return Err(plan.unwrap_err());
         if (block.scope == resource::ShaderArtifactUniformBlock::Scope::Shared) {
             updates.add(Box<dyn<UniformBufferUpdate>>::make(
@@ -643,15 +652,12 @@ auto SceneDraw::createUniformBufferUpdates(
             if (metadata.is_err()) return Err(metadata.unwrap_err());
             textures = Some(metadata.unwrap());
         }
-        auto binding = BindUniformBuffer(
-            *draw,
-            use.use,
-            plan.unwrap(),
-            textures->clone(),
-            m_desc.render_view,
-            updates_.material_override ? Some(ref<SceneMaterial>::from_raw_parts(
-                                             updates_.material_override->as_ptr().as_raw_ptr()))
-                                       : None<ref<SceneMaterial>>());
+        auto binding = BindUniformBuffer(*draw,
+                                         use.use,
+                                         plan.unwrap(),
+                                         textures->clone(),
+                                         m_desc.render_view,
+                                         material_override);
         if (binding.is_err()) return Err(rstd::move(binding).unwrap_err_unchecked());
         updates.add(rstd::move(binding).unwrap_unchecked());
     }

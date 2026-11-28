@@ -98,6 +98,8 @@ auto RegisterEffectRenderTarget(SceneLayerBuildContext&, SceneNodeId, SceneEffec
                                 const wpscene::EffectFbo&, SceneRenderTarget) -> String;
 void LoadConstvalue(SceneLayerBuildContext&, SceneMaterial&, const wpscene::Material&,
                     const ShaderInfo&, SceneShaderValueAnimationMap* = nullptr);
+void LoadEffectConstvalue(SceneLayerBuildContext&, SceneMaterial&, const wpscene::Material&,
+                          const ShaderInfo&, SceneShaderValueAnimationMap* = nullptr);
 
 using DirectDrawQuad = array<array<float, 2>, 4>;
 void GenCardMesh(SceneMesh&, array<float, 2>, array<float, 2> = { 1.0f, 1.0f },

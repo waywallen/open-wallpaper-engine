@@ -209,7 +209,7 @@ auto GetUniformAttachments(ref<dyn<UniformBindingPrepareContext>> prepare, Scene
 auto CompileUniformPlan(ref<dyn<UniformBindingPrepareContext>>      prepare,
                         const resource::ShaderArtifactUniformBlock& block,
                         UniformAttachments attachments, ShaderMatrixConvention convention,
-                        ShaderMatrixAbi abi)
+                        ShaderMatrixAbi abi, slice<String> owned_parameters)
     -> Result<Arc<UniformBindingPlan>, UniformBufferUpdateError> {
     auto layout_result = CompileUniformBufferLayout(block);
     if (layout_result.is_err()) return Err(layout_result.unwrap_err());
@@ -233,6 +233,15 @@ auto CompileUniformPlan(ref<dyn<UniformBindingPrepareContext>>      prepare,
         if (! value) continue;
         auto bound = value.unwrap();
         if (! shared) {
+            if (! owned_parameters.is_empty()) {
+                bound.outputs.retain([&](const auto& output) {
+                    const auto& name = layout.slots[output.slot_index].name;
+                    for (const auto& parameter : owned_parameters)
+                        if (name == parameter) return false;
+                    return true;
+                });
+                if (bound.outputs.is_empty()) continue;
+            }
             const auto ordinal = sources.len();
             for (const auto& output : bound.outputs) {
                 auto previous = slot_sources.get(output.slot_index);
@@ -267,11 +276,12 @@ auto CopyAttachments(slice<UniformSourceAttachment> attachments) -> Vec<UniformS
 
 auto PrepareUniformPlan(ref<dyn<UniformBindingPrepareContext>> prepare, SceneNodeId node,
                         const resource::ShaderArtifactUniformBlock& block,
-                        ShaderMatrixConvention convention, ShaderMatrixAbi abi)
+                        ShaderMatrixConvention convention, ShaderMatrixAbi abi,
+                        slice<String> owned_parameters = {})
     -> Result<Arc<UniformBindingPlan>, UniformBufferUpdateError> {
     auto attachments = GetUniformAttachments(prepare, node, block);
     if (attachments.is_err()) return Err(attachments.unwrap_err());
-    return CompileUniformPlan(prepare, block, *attachments, convention, abi);
+    return CompileUniformPlan(prepare, block, *attachments, convention, abi, owned_parameters);
 }
 } // namespace
 
@@ -286,13 +296,14 @@ void SceneUniformPreparationCache::begin(u32 scene_generation) {
 auto SceneUniformPreparationCache::prepare(ref<dyn<UniformBindingPrepareContext>>   prepare,
                                            SceneNodeId                              node,
                                            const resource_registry::PreparedShader& shader,
-                                           usize                                    block_index)
+                                           usize block_index, slice<String> owned_parameters)
     -> Result<Arc<UniformBindingPlan>, UniformBufferUpdateError> {
     const auto& artifact = shader.physical->artifact;
     if (block_index >= artifact.uniform_blocks.len())
         return Err(UniformBufferUpdateError { "uniform block index is unavailable"_Str });
-    const auto& block       = artifact.uniform_blocks[block_index];
-    auto        attachments = GetUniformAttachments(prepare, node, block);
+    const auto& block = artifact.uniform_blocks[block_index];
+    if (block.scope == resource::ShaderArtifactUniformBlock::Scope::Shared) owned_parameters = {};
+    auto attachments = GetUniformAttachments(prepare, node, block);
     if (attachments.is_err()) return Err(attachments.unwrap_err());
     const auto key =
         block.scope == resource::ShaderArtifactUniformBlock::Scope::Shared ? u32::MAX : node.index;
@@ -302,7 +313,8 @@ auto SceneUniformPreparationCache::prepare(ref<dyn<UniformBindingPrepareContext>
             if (entry.block_index != block_index ||
                 ! Arc<resource_registry::ShaderPhysical>::ptr_eq(entry.shader, shader.physical) ||
                 ! SameAttachments(entry.global.as_slice(), attachments->global) ||
-                ! SameAttachments(entry.local.as_slice(), attachments->local))
+                ! SameAttachments(entry.local.as_slice(), attachments->local) ||
+                entry.owned_parameters.as_slice() != owned_parameters)
                 continue;
             entry.used = m_use;
             ++m_stats.hits;
@@ -310,14 +322,21 @@ auto SceneUniformPreparationCache::prepare(ref<dyn<UniformBindingPrepareContext>
         }
     }
     ++m_stats.misses;
-    auto compiled = CompileUniformPlan(
-        prepare, block, *attachments, artifact.matrix_convention, artifact.matrix_abi);
+    auto compiled = CompileUniformPlan(prepare,
+                                       block,
+                                       *attachments,
+                                       artifact.matrix_convention,
+                                       artifact.matrix_abi,
+                                       owned_parameters);
     if (compiled.is_err()) return Err(compiled.unwrap_err());
-    auto  plan = compiled.unwrap();
+    auto plan       = compiled.unwrap();
+    auto parameters = Vec<String>::with_capacity(owned_parameters.len());
+    for (const auto& parameter : owned_parameters) parameters.push(parameter.clone());
     Entry entry { shader.physical.clone(),
                   block_index,
                   CopyAttachments(attachments->global),
                   CopyAttachments(attachments->local),
+                  rstd::move(parameters),
                   plan.clone(),
                   m_use };
     if (entries) {
@@ -369,7 +388,13 @@ auto MakeUniformBufferBinding(ref<dyn<UniformBindingPrepareContext>> prepare,
     auto draw = prepare->ResolveDraw(draw_item);
     if (! draw)
         return Err(UniformBufferUpdateError { "uniform binding scene data is unavailable"_Str });
-    auto plan = PrepareUniformPlan(prepare, draw->node_id, block, matrix_convention, matrix_abi);
+    const auto material = material_override.unwrap_or(draw->material);
+    auto       plan     = PrepareUniformPlan(prepare,
+                                             draw->node_id,
+                                             block,
+                                             matrix_convention,
+                                             matrix_abi,
+                                             material->customShader.owned_parameters.as_slice());
     if (plan.is_err()) return Err(plan.unwrap_err());
     return BindUniformBuffer(
         *draw, buffer, plan.unwrap(), rstd::move(textures), render_view, material_override);

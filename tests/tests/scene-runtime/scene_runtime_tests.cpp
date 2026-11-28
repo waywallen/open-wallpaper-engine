@@ -10,11 +10,13 @@ import wavsen.audio;
 import wescene.fs;
 import wescene.json;
 import wescene.pkg.parse;
+import wescene.resource;
 import wescene.scene;
 import wescene.scene_user_property;
 import wescene.script;
 import wescene.text;
 import wescene.utils;
+import wescene.vulkan_render;
 
 using namespace rstd::prelude;
 using namespace rstd::literals;
@@ -2746,6 +2748,41 @@ TEST(SceneCameraPath, LoopingClipWrapsWithoutAdvancingQueue) {
     EXPECT_NEAR(camera->Transforms().eye.z(), 6.0, 0.0001);
     ASSERT_TRUE(path.Tick(0.0));
     EXPECT_DOUBLE_EQ(camera->Transforms().eye.z(), 5.0);
+}
+
+TEST(UniformSourceRuntimeAlpha, PassParametersDoNotBindLayerAlpha) {
+    namespace vk = owe::vulkan;
+    owe::Scene scene;
+    auto       node    = Arc<owe::SceneNode>::make();
+    const auto node_id = scene.RegisterNode(*node);
+    const auto color =
+        scene.Register(Box<dyn<owe::UniformSource>>::make(owe::ColorUniformSource(node.clone())));
+    ASSERT_TRUE(scene.AttachNode(node_id, color));
+
+    owe::resource::ShaderArtifact             artifact;
+    owe::resource::ShaderArtifactUniformBlock block { .name = "local"_Str, .size = usize(8) };
+    block.members.push({ .name = "g_UserAlpha"_Str, .size = usize(4) });
+    block.members.push({ .name = "g_Alpha"_Str, .offset = rstd::u32(4), .size = usize(4) });
+    artifact.uniform_blocks.push(rstd::move(block));
+    owe::resource_registry::PreparedShader shader {
+        .physical =
+            Arc<owe::resource_registry::ShaderPhysical>::make(rstd::move(artifact), rstd::u64(1))
+    };
+    vk::SceneUniformBindingPrepareContext prepare_impl(scene);
+    auto prepare = dyn<vk::UniformBindingPrepareContext>::from_ref(prepare_impl);
+    vk::SceneUniformPreparationCache cache;
+    cache.begin(scene.ResourceGeneration());
+    auto layer_plan = cache.prepare(prepare.as_ref(), node_id, shader, usize()).unwrap();
+    rstd::array<String, 1> pass_parameters { "g_UserAlpha"_Str };
+    auto                   pass_plan =
+        cache.prepare(prepare.as_ref(), node_id, shader, usize(), pass_parameters.as_slice())
+            .unwrap();
+    ASSERT_EQ(layer_plan->sources.len(), usize(1));
+    EXPECT_EQ(layer_plan->sources[usize()].outputs.len(), usize(2));
+    ASSERT_EQ(pass_plan->sources.len(), usize(1));
+    const auto& outputs = pass_plan->sources[usize()].outputs;
+    ASSERT_EQ(outputs.len(), usize(1));
+    EXPECT_EQ(outputs[usize()].output, owe::ToUniformOutput(owe::ColorUniformOutput::Alpha));
 }
 
 TEST(UniformSourceRuntimeAlpha, Color4UsesBaseColorAndRuntimeAlpha) {

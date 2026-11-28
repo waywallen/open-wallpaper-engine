@@ -767,7 +767,8 @@ void ParseTextObjImpl(SceneLayerBuildContext& context, wpscene::TextObject& obj)
                     auto material_build = rstd::move(material_result).unwrap_unchecked();
                     mat                 = rstd::move(material_build.material);
                     shader_info         = rstd::move(material_build.shader_info);
-                    LoadConstvalue(context, mat, wpmat, shader_info, &final_quad_shader_values);
+                    LoadEffectConstvalue(
+                        context, mat, wpmat, shader_info, &final_quad_shader_values);
 
                     auto mesh = Arc<SceneMesh>::make();
                     mesh->AddMaterial(rstd::move(mat));

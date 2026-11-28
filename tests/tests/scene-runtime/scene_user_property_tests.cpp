@@ -493,6 +493,28 @@ TEST(SceneUserProperty, KeepsImageAlphaBindingTargetsAliveAfterParse) {
     EXPECT_FLOAT_EQ(bindings[usize()].node->UserAlpha(), 0.25f);
 }
 
+TEST(SceneUserProperty, ImageAlphaDoesNotOverwriteEffectParameter) {
+    owe::Scene scene;
+    auto       node   = Arc<owe::SceneNode>::make();
+    auto       layer  = Arc<owe::SceneMaterial>::make();
+    auto       effect = Arc<owe::SceneMaterial>::make();
+    layer->SetShaderValue("g_UserAlpha"_str, owe::ShaderValue(1.0f));
+    effect->SetShaderValue("g_UserAlpha"_str, owe::ShaderValue(0.01f));
+    effect->customShader.owned_parameters.push("g_UserAlpha"_Str);
+    rstd::array<Arc<owe::SceneMaterial>, 2> materials { layer.clone(), effect.clone() };
+    scene.RegisterImageAlphaUserBinding("fade"_Str, node, materials.as_slice());
+
+    auto property = rstd::json::from_str(R"({"type":"slider","value":0.25})"_str).unwrap();
+    (void)owe::SceneUserPropertyApplier::Apply(scene, "fade"_str, property);
+
+    auto alpha = [](const owe::SceneMaterial& material) {
+        return (**material.customShader.constValues.get("g_UserAlpha"_str))[usize()];
+    };
+    EXPECT_FLOAT_EQ(node->UserAlpha(), 0.25f);
+    EXPECT_FLOAT_EQ(alpha(*layer), 0.25f);
+    EXPECT_FLOAT_EQ(alpha(*effect), 0.01f);
+}
+
 TEST(SceneUserProperty, AppliesRegisteredParticleOverrideBinding) {
     owe::Scene scene;
     float      observed = 0.0f;

@@ -555,10 +555,16 @@ struct SceneMaterialCustomShader {
     Option<Arc<SceneShader>>     shader;
     ShaderValues                 constValues;
     SceneShaderValueAnimationMap valueAnimations;
+    Vec<String>                  owned_parameters;
     Option<SceneShaderVariant>   variant;
     u64                          value_version { 1 };
 
     auto Clone() const -> SceneMaterialCustomShader;
+    bool OwnsParameter(ref<str> name) const {
+        for (const auto& parameter : owned_parameters)
+            if (parameter.as_str() == name) return true;
+        return false;
+    }
 };
 
 struct SceneMaterialTextureMetadata {

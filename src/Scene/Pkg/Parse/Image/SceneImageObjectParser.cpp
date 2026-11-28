@@ -998,7 +998,7 @@ void ParseImageObjImpl(SceneLayerBuildContext& context, wpscene::ImageObject& im
                 wpEffShaderInfo   = rstd::move(effect_build.shader_info);
 
                 // load glname from alias and load to constvalue
-                LoadConstvalue(
+                LoadEffectConstvalue(
                     context, material, wpmat, wpEffShaderInfo, &final_quad_shader_values);
                 auto spMesh = Arc<SceneMesh>::make();
                 {
@@ -1111,7 +1111,8 @@ void ParseImageObjImpl(SceneLayerBuildContext& context, wpscene::ImageObject& im
                             auto clip_build = rstd::move(clip_result).unwrap_unchecked();
                             clip_material   = rstd::move(clip_build.material);
                             clip_shaderInfo = rstd::move(clip_build.shader_info);
-                            LoadConstvalue(context, clip_material, clip_wpmat, clip_shaderInfo);
+                            LoadEffectConstvalue(
+                                context, clip_material, clip_wpmat, clip_shaderInfo);
                             RegisterLayerPreviousBindings(*context.scene,
                                                           clip_material,
                                                           clip_wpmat,

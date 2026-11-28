@@ -1173,4 +1173,17 @@ void LoadConstvalue(SceneLayerBuildContext& context, SceneMaterial& material,
     LoadConstvalueImpl(context, material, authored, shader_info, final_quad_shader_values);
 }
 
+void LoadEffectConstvalue(SceneLayerBuildContext& context, SceneMaterial& material,
+                          const wpscene::Material& authored, const ShaderInfo& shader_info,
+                          SceneShaderValueAnimationMap* final_quad_shader_values) {
+    for (const auto& uniform : shader_info.scalar_uniforms) {
+        if (uniform.name.as_str() != G_USERALPHA || uniform.material.is_empty()) continue;
+        // An effect's opacity parameter is separate from the opacity of its input layer.
+        material.customShader.owned_parameters.push(String::make(G_USERALPHA));
+        (void)material.customShader.constValues.remove(G_USERALPHA);
+        break;
+    }
+    LoadConstvalueImpl(context, material, authored, shader_info, final_quad_shader_values);
+}
+
 } // namespace owe

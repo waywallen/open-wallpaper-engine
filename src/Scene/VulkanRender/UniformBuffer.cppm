@@ -175,7 +175,8 @@ class SceneUniformPreparationCache {
 public:
     void begin(u32 scene_generation);
     auto prepare(ref<dyn<UniformBindingPrepareContext>>, SceneNodeId,
-                 const resource_registry::PreparedShader&, usize block_index)
+                 const resource_registry::PreparedShader&, usize block_index,
+                 slice<String> owned_parameters = {})
         -> Result<Arc<UniformBindingPlan>, UniformBufferUpdateError>;
     void prune();
     void clear();
@@ -186,6 +187,7 @@ private:
         Arc<resource_registry::ShaderPhysical> shader;
         usize                                  block_index;
         Vec<UniformSourceAttachment>           global, local;
+        Vec<String>                            owned_parameters;
         Arc<UniformBindingPlan>                plan;
         u64                                    used;
     };
