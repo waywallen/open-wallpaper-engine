@@ -1012,8 +1012,9 @@ void apply_control(HostState& s, ww_bridge_control_t& msg) {
         break;
     }
     case WW_EVT_IN_POINTER_AXIS: break;
-    case WW_EVT_IN_MPRIS: {
-        const auto& mpris = msg.u.mpris.snapshot;
+    case WW_EVT_IN_MPRIS_V2: {
+        const auto& snapshot = msg.u.mpris_v2.snapshot;
+        const auto& mpris    = snapshot.media;
         if (s.wp) {
             s.wp->setMediaStatus(owe::MediaStatus {
                 .state            = mpris.state,
@@ -1023,6 +1024,9 @@ void apply_control(HostState& s, ww_bridge_control_t& msg) {
                 .album_artist     = bridge_string(mpris.album_artist),
                 .art_url          = bridge_string(mpris.art_url),
                 .previous_art_url = bridge_string(mpris.previous_art_url),
+                .timeline         = owe::MediaTimeline::from_seconds(
+                    f64(static_cast<double>(snapshot.timeline.position_us) / 1'000'000.0),
+                    f64(static_cast<double>(snapshot.timeline.duration_us) / 1'000'000.0)),
             });
         }
         break;
@@ -1370,7 +1374,7 @@ int run(int argc, char** argv) {
     *host.subscriptions.lock().unwrap() = Some(subscriptions.clone());
     auto event_kinds                    = BTreeSet<String>::make();
     event_kinds.insert("pointer"_Str);
-    event_kinds.insert("mpris"_Str);
+    event_kinds.insert("mpris-v2"_Str);
     if (host.audio_response_demand.load(rstd::sync::atomic::Ordering::Acquire)) {
         event_kinds.insert("audio"_Str);
     }

@@ -4398,6 +4398,45 @@ TEST(ScriptMedia, DispatchesPropertiesPlaybackAndThumbnailEvents) {
     EXPECT_EQ(fs->last_value().as_Scalar().value.v, 1.0);
 }
 
+TEST(ScriptMedia, DispatchesTimelineChangesAndClearsStaleTiming) {
+    JsRuntime rt;
+    rt.SetFrameInputs(FrameInputs {});
+    auto* fs = MakeProbe(rt,
+                         "test/media_timeline",
+                         R"JS(
+        let count = 0, value = 0;
+        export function mediaPropertiesChanged() { value = -1; }
+        export function mediaTimelineChanged(event) {
+            ++count;
+            value = event.duration === 180 ? event.position
+                  : event.duration === 0 && event.position === 0 ? 0 : -2;
+        }
+        export function update() { return count * 1000 + value; }
+    )JS");
+    ASSERT_NE(fs, nullptr);
+
+    auto observe = [&](const MediaStatus& media) {
+        rt.SetMediaStatus(media);
+        rt.TickAll();
+        return LastScalar(fs);
+    };
+    MediaStatus media { .state = 1, .title = "Song"_Str };
+    EXPECT_EQ(observe(media), -1.0);
+
+    media.timeline = owe::MediaTimeline::from_seconds(f64(12.5), f64(180.0));
+    EXPECT_EQ(observe(media), 1012.5);
+    EXPECT_EQ(observe(media), 1012.5);
+
+    media.timeline = owe::MediaTimeline::from_seconds(f64(60.0), f64(180.0));
+    EXPECT_EQ(observe(media), 2060.0);
+    media.title = "Next song"_Str;
+    EXPECT_EQ(observe(media), 3060.0);
+
+    media.timeline = owe::MediaTimeline::from_seconds(f64(60.0), f64(-1.0));
+    EXPECT_EQ(observe(media), 4000.0);
+    EXPECT_EQ(observe(media), 4000.0);
+}
+
 TEST(ScriptUserProperty, ScriptedOriginLandsAtCenter) {
     JsRuntime   rt;
     FrameInputs fi {};

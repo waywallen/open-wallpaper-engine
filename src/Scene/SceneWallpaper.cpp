@@ -151,16 +151,6 @@ Json RuntimeTextureProperty(ref<str> value) {
     return Json::Object(rstd::move(object));
 }
 
-owe::script::MediaStatus ToScriptMediaStatus(const MediaStatus& status) {
-    return owe::script::MediaStatus { .state            = status.state,
-                                      .title            = status.title.clone(),
-                                      .artist           = status.artist.clone(),
-                                      .album            = status.album.clone(),
-                                      .album_artist     = status.album_artist.clone(),
-                                      .art_url          = status.art_url.clone(),
-                                      .previous_art_url = status.previous_art_url.clone() };
-}
-
 } // namespace
 
 using MainSender     = rstd::sync::mpmc::Sender<MainMsg>;
@@ -745,7 +735,7 @@ void SceneRenderController::applyMediaStatus() {
         return;
     const auto& status = *m_media_status;
 
-    owe::script::SetSceneMediaStatus(*m_scene, ToScriptMediaStatus(status));
+    owe::script::SetSceneMediaStatus(*m_scene, status);
 
     (void)SceneUserPropertyApplier::ApplyTexture(
         *m_scene, "$mediaThumbnail"_str, RuntimeTextureProperty(status.art_url.as_str()));

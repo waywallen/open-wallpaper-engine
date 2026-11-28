@@ -3,6 +3,7 @@ module;
 
 export module wescene.script;
 export import owe.scene_audio_response;
+export import wescene.media;
 import wescene.core;
 import wescene.json;
 import rstd;
@@ -108,24 +109,7 @@ struct FrameInputs {
     uint32_t mouse_buttons_released { 0 };
 };
 
-struct MediaStatus {
-    uint32_t state { 0 };
-    String   title;
-    String   artist;
-    String   album;
-    String   album_artist;
-    String   art_url;
-    String   previous_art_url;
-    auto     clone() const -> MediaStatus {
-        return { state,
-                 title.clone(),
-                 artist.clone(),
-                 album.clone(),
-                 album_artist.clone(),
-                 art_url.clone(),
-                 previous_art_url.clone() };
-    }
-};
+using owe::MediaStatus;
 
 // --- script properties (configuration) --------------------------------------
 

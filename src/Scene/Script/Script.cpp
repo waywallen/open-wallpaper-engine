@@ -3169,6 +3169,15 @@ JSValue MakeMediaPlaybackEvent(JSContext* ctx, const MediaStatus& status) {
     return ev;
 }
 
+JSValue MakeMediaTimelineEvent(JSContext* ctx, const MediaTimeline& timeline) {
+    JSValue ev = JS_NewObject(ctx);
+    JS_DefinePropertyValueStr(
+        ctx, ev, "position", JS_NewFloat64(ctx, timeline.position.to_primitive()), JS_PROP_C_W_E);
+    JS_DefinePropertyValueStr(
+        ctx, ev, "duration", JS_NewFloat64(ctx, timeline.duration.to_primitive()), JS_PROP_C_W_E);
+    return ev;
+}
+
 JSValue MakeMediaPropertiesEvent(JSContext* ctx, const MediaStatus& status) {
     JSValue ev = JS_NewObject(ctx);
     JS_DefinePropertyValueStr(
@@ -3455,7 +3464,12 @@ void JsRuntime::SetMediaStatus(const MediaStatus& status) {
                                     prev.album_artist != status.album_artist;
     const bool thumbnail_changed =
         first || prev.art_url != status.art_url || prev.previous_art_url != status.previous_art_url;
-    if (! playback_changed && ! properties_changed && ! thumbnail_changed) return;
+    const bool timeline_changed = status.timeline
+                                      ? (! prev.timeline || *prev.timeline != *status.timeline ||
+                                         playback_changed || properties_changed)
+                                      : prev.timeline.is_some();
+    if (! playback_changed && ! properties_changed && ! thumbnail_changed && ! timeline_changed)
+        return;
 
     const auto script_count = m_impl->scripts.len();
     for (usize index {}; index < script_count; ++index) {
@@ -3480,6 +3494,13 @@ void JsRuntime::SetMediaStatus(const MediaStatus& status) {
             JSValue ev = MakeMediaThumbnailEvent(ctx, status);
             InvokeEventCallback(
                 ctx, I->module_ns, "mediaThumbnailChanged", ev, m_impl.get(), I->sha.as_str());
+            JS_FreeValue(ctx, ev);
+        }
+        if (timeline_changed) {
+            const auto timeline = status.timeline ? *status.timeline : MediaTimeline {};
+            JSValue    ev       = MakeMediaTimelineEvent(ctx, timeline);
+            InvokeEventCallback(
+                ctx, I->module_ns, "mediaTimelineChanged", ev, m_impl.get(), I->sha.as_str());
             JS_FreeValue(ctx, ev);
         }
     }

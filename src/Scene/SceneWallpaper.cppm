@@ -6,6 +6,7 @@ export import wescene.core;
 export import wescene.json;
 export import rstd.cppstd;
 export import wescene.load_bench;
+export import wescene.media;
 export import wescene.scene;
 export import wescene.vulkan_render;
 export import wescene.scene_render_pipeline;
@@ -37,16 +38,6 @@ using RenderPassDiagnosticCallback =
 // takes precedence over `general.clearcolor` and runtime changes are emitted.
 // Components are 0..=1 sRGB. Alpha is fixed at 1.0 by the host.
 using ClearColorCallback = Option<Box<dyn<FnMut<void(float, float, float)>>>>;
-
-struct MediaStatus {
-    uint32_t state { 0 };
-    String   title;
-    String   artist;
-    String   album;
-    String   album_artist;
-    String   art_url;
-    String   previous_art_url;
-};
 
 struct SceneAudioClientIdentity {
     String application_name;

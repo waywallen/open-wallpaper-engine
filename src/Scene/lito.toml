@@ -14,6 +14,7 @@ sources = [
   "src/Scene/Audio/SpatialSoundMixer.cppm",
   "src/Scene/Lighting/Lighting.cppm",
   "src/Scene/LoadBench.cppm",
+  "src/Scene/MediaStatus.cppm",
   "src/Scene/FrameCapture.cppm",
   "src/Scene/FrameCapture.cpp",
   "src/Scene/Particle/Particle.cppm",
