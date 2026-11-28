@@ -883,15 +883,9 @@ Json DumpWorkshop(const std::string& workshop_dir, std::string& err, DumpFlags f
             for (const auto& b : (*mdl.puppet)->bones) {
                 auto jb = owe::MakeObject();
                 SetSnapshot(jb, "name", b.name);
-                SetSnapshot(jb, "bind_parent", static_cast<int64_t>(b.bind_parent));
-                SetSnapshot(jb, "anim_parent", static_cast<int64_t>(b.anim_parent));
+                SetSnapshot(jb, "file_parent", static_cast<int64_t>(b.file_parent));
                 SetSnapshot(jb, "has_sim_json", ! b.simulation_json.is_empty());
                 SetSnapshot(jb, "has_file_skin_pivot", b.has_file_skin_pivot);
-                SetSnapshot(jb,
-                            "centroid_offset",
-                            std::array { b.vertex_centroid_offset.x(),
-                                         b.vertex_centroid_offset.y(),
-                                         b.vertex_centroid_offset.z() });
                 std::array<double, 4> col_sums { 0, 0, 0, 0 };
                 for (int c = 0; c < 4; ++c)
                     for (int r = 0; r < 4; ++r)

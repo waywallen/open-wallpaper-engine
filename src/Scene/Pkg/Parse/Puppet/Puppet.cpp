@@ -116,37 +116,17 @@ static BindLinear DecomposeBindLinear(const Matrix3f& linear) {
 void Puppet::prepared() {
     for (usize i {}; i < bones.len(); ++i) {
         auto& b = bones[i];
-        rstd_assert(b.bind_parent < i.to_primitive() || b.noBindParent());
-        // vco bracket only applies to world-anchored puppets (MDLV21): each bone
-        // is its own sprite root, and anim pivots around vertex_centroid_offset.
-        // Chain LBS (MDLV22+) keeps strict parent.world_bind * local_bind.
-        if (b.noBindParent()) {
-            b.world_bind = b.local_bind;
-            if (world_anchored_bones) {
-                b.world_bind.pretranslate(b.vertex_centroid_offset);
-            }
-        } else {
-            b.world_bind = bones[usize(b.bind_parent)].world_bind * b.local_bind;
-        }
+        rstd_assert(b.file_parent < i.to_primitive() || b.isRoot());
+        b.world_bind =
+            b.isRoot() ? b.local_bind : bones[usize(b.file_parent)].world_bind * b.local_bind;
         b.inv_bind = b.world_bind.inverse();
     }
     for (auto& attachment : attachments) {
         attachment.bind_xform = attachment.local_xform;
         if (usize(attachment.bone_index) >= bones.len()) continue;
 
-        Vec<uint32_t> chain;
-        uint32_t      bone_index = attachment.bone_index;
-        while (bone_index != NO_PARENT && usize(bone_index) < bones.len()) {
-            chain.push(uint32_t(bone_index));
-            bone_index = bones[usize(bone_index)].file_parent;
-        }
-
-        Eigen::Affine3f bone_bind = Eigen::Affine3f::Identity();
-        for (usize i = chain.len(); i > usize();) {
-            --i;
-            bone_bind = bone_bind * bones[usize(chain[i])].local_bind;
-        }
-        attachment.bind_xform = bone_bind * attachment.local_xform;
+        attachment.bind_xform =
+            bones[usize(attachment.bone_index)].world_bind * attachment.local_xform;
     }
     for (auto& anim : anims) {
         anim.frame_time = 1.0f / anim.fps;
@@ -175,7 +155,6 @@ Option<Eigen::Affine3f> Puppet::attachmentBindTransform(usize index) const noexc
 slice<Eigen::Affine3f> PuppetLayer::genFrame(double time) noexcept {
     updateInterpolation(time);
     const auto& bones                     = m_puppet->bones;
-    const bool  world_anchored_bones      = m_puppet->world_anchored_bones;
     const bool  additive_uses_first_frame = m_puppet->additive_uses_first_frame;
 
     // Compose local TRS along the animation hierarchy before applying inverse binds.
@@ -183,16 +162,7 @@ slice<Eigen::Affine3f> PuppetLayer::genFrame(double time) noexcept {
         const auto& bone   = bones[i];
         auto&       affine = m_final_affines[i];
 
-        rstd_assert(bone.anim_parent < i.to_primitive() || bone.noAnimParent());
-        Affine3f parent = Affine3f::Identity();
-        if (! bone.noAnimParent()) {
-            parent = m_final_affines[usize(bone.anim_parent)];
-            if (world_anchored_bones) {
-                // MDLV21 child bind poses are already puppet-local; inherit
-                // only the parent's animated delta to avoid double transforms.
-                parent = parent * bones[usize(bone.anim_parent)].inv_bind.matrix();
-            }
-        }
+        rstd_assert(bone.file_parent < i.to_primitive() || bone.isRoot());
 
         const Puppet::BoneFrame* replace_base_frame { nullptr };
         for (const auto& layer : m_layers) {
@@ -289,14 +259,11 @@ slice<Eigen::Affine3f> PuppetLayer::genFrame(double time) noexcept {
             trans += blend * (pos_a_delta * one_t + pos_b_delta * t);
             scale += blend * (scale_a_delta * one_t + scale_b_delta * t);
         }
-        if (bone.noBindParent() && world_anchored_bones) {
-            trans += bone.vertex_centroid_offset;
-        }
         affine = Affine3f::Identity();
         affine.pretranslate(trans);
         affine.rotate(quat.cast<float>());
         affine.scale(scale);
-        affine = parent * affine;
+        if (! bone.isRoot()) affine = m_final_affines[usize(bone.file_parent)] * affine;
         if (! m_springs.is_empty() && m_springs[i]) {
             auto& spring = *m_springs[i];
             spring.rest  = affine.translation();

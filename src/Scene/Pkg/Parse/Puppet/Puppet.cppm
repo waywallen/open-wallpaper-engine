@@ -33,15 +33,6 @@ public:
         Eigen::Vector3f axes { Eigen::Vector3f::Ones() };
     };
 
-    // Bind hierarchy and animation hierarchy are tracked independently.
-    //
-    // - bind_parent drives prepared(): world_bind = parent.world_bind * local_bind.
-    // - anim_parent drives genFrame(): the per-frame pose is composed along the
-    //   anim chain, so children inherit their parent's animated motion.
-    //
-    // MDLV<21 stores the same parent for both. MDLV21 stores a flat bind
-    // silhouette (bones are already world-anchored) but keeps the file's parent
-    // chain for animation, so eye/lash bones still inherit their parent's blink.
     struct Bone {
         String name;
         // hexpat MDLS Bone.sim_type: 0=static, 1=physics target, 3=IK chain.
@@ -49,11 +40,7 @@ public:
         rstd::int32_t           draw_order { 0 };
         Eigen::Affine3f         local_bind { Eigen::Affine3f::Identity() };
         Option<Eigen::Affine3f> animation_reference;
-        rstd::uint32_t          bind_parent { NO_PARENT };
-        rstd::uint32_t          anim_parent { NO_PARENT };
-        // Original on-file parent index. MDLV21 flattens bind_parent for
-        // skinning while keeping anim_parent on this chain.
-        rstd::uint32_t file_parent { NO_PARENT };
+        rstd::uint32_t          file_parent { NO_PARENT };
 
         // Keep the authored payload for constraint modes not evaluated yet.
         String                    simulation_json;
@@ -63,32 +50,16 @@ public:
         Eigen::Affine3f world_bind { Eigen::Affine3f::Identity() };
         Eigen::Affine3f inv_bind { Eigen::Affine3f::Identity() };
 
-        // Mean position of vertices weighted to this bone, expressed as an
-        // offset from local_bind.translation(). Used to bake frame.scale into
-        // a pure-translation g_Bones[i] (matches WE DXBC convention) — the
-        // sprite anchored to this bone is approximated as a rigid body
-        // centered at this offset, so scale compresses the sprite toward
-        // bone.t without producing LBS triangle stretching.
-        Eigen::Vector3f vertex_centroid_offset { 0.0f, 0.0f, 0.0f };
-
-        // Per-bone "offset transform" from the MDLS section's `has_offset_trans`
-        // block (3-float pos + 4x4 mat). The 3-float pos is the bone's true
-        // skinning pivot in puppet-local coords — WE scales around this point,
-        // not the computed vertex centroid. Captured even if mdls < 3 so the
-        // existing parser path stays valid.
+        // Raw MDLS offset transform; not used to compose the skinning pose.
         Eigen::Vector3f file_skin_pivot { 0.0f, 0.0f, 0.0f };
         Eigen::Matrix4f file_skin_mat { Eigen::Matrix4f::Identity() };
         bool            has_file_skin_pivot { false };
 
-        // Per-bone 4x4 from the MDLE section. Format is known; semantics
-        // unconfirmed — linear() bit-matches local_bind.linear() but
-        // translation() doesn't match world_bind / inv_bind / file_skin_pivot
-        // / (local + centroid). Captured raw; no consumer yet.
+        // Raw MDLE matrix; not necessarily the composed world bind.
         Eigen::Affine3f file_world_bind { Eigen::Affine3f::Identity() };
         bool            has_file_world_bind { false };
 
-        bool noBindParent() const { return bind_parent == NO_PARENT; }
-        bool noAnimParent() const { return anim_parent == NO_PARENT; }
+        bool isRoot() const { return file_parent == NO_PARENT; }
     };
 
     // Named locator/anchor parsed from the MDAT section between MDLS and MDLA.
@@ -244,12 +215,6 @@ public:
     Vec<Attachment>  attachments;
     Option<IkConfig> ik_config;
 
-    // MDLV21 puppets store bones as world-anchored (each `local_bind.t` is
-    // a puppet-local position, not parent-relative) and sprite vertices live
-    // at `bind.t + vertex_centroid_offset`. Skinning needs to flatten the
-    // parent chain and pivot scale/rotation around the centroid; MDLV22+
-    // uses standard chain LBS. Set at parse time from `header.mdlv`.
-    bool world_anchored_bones { false };
     bool additive_uses_first_frame { false };
 
     void                    prepared();

@@ -34,9 +34,9 @@ struct Mdl {
     // One element per header.mesh_count. Image puppets may use later meshes
     // for material-specific overlays such as texture-channel animation.
     struct Mesh {
-        Vec<String>     mat_json_files;
-        rstd::uint32_t  flag_a { 0 }; // hexpat Mesh.flag_a (usually 0; 2 has trailing 1)
-        bool            has_flag_a2_one { false };
+        Vec<String>            mat_json_files;
+        rstd::uint32_t         flag_a { 0 };
+        Option<rstd::uint32_t> flag_a_payload;
         rstd::uint32_t  flag { 0 }; // per-mesh vertex layout flag (mdlv>14); 0 = inherit header
         array<float, 3> aabb_min {};
         array<float, 3> aabb_max {};

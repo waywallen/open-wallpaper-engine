@@ -279,15 +279,15 @@ bool UsesUint32Indices(uint32_t vertex_num) {
 }
 
 // hexpat Mesh<MdlV, TopFlag, SinglePuppet, SkinCount>:
-//   CStr mat_json[SkinCount] + u32 flag_a + (if flag_a==2: u32) + (if MdlV>=17: aabb)
+//   CStr mat_json[SkinCount] + (if MdlV>=4: u32 flag_a, if flag_a&2: u32) + (if MdlV>=17: aabb)
 //   + (if MdlV>14: u32 mesh_flag) + u32 vertex_size + Vertex[]
 //   + u32 indices_size + Triangle[] + (if MdlV>=21: Parts) + (if MdlV>21: Masks)
 bool ParseMesh(fs::BinaryReader& f, const MdlHeader& header, Mdl::Mesh& mesh, ref<str> path) {
     ResetDefault(mesh.mat_json_files, usize(header.skin_count));
     for (auto& material : mesh.mat_json_files) material = f.ReadStr();
-    mesh.flag_a = f.ReadUint32();
-    if (mesh.flag_a == 2) {
-        mesh.has_flag_a2_one = (f.ReadUint32() == 1);
+    if (header.mdlv >= 4) {
+        mesh.flag_a = f.ReadUint32();
+        if ((mesh.flag_a & 0x2) != 0) mesh.flag_a_payload = Some(f.ReadUint32());
     }
 
     if (header.mdlv >= 17) {
@@ -531,8 +531,6 @@ bool ParseMDLS(fs::BinaryReader& f, Mdl& mdl, ref<str> path) {
                 "mdl bone[{}] forward parent {} in {}; treating as root", i, file_parent, path);
             file_parent = Puppet::NO_PARENT;
         }
-        bone.bind_parent = file_parent;
-        bone.anim_parent = file_parent;
         bone.file_parent = file_parent;
 
         uint32_t size = f.ReadUint32();
@@ -1000,92 +998,6 @@ bool ParseMDLE(fs::BinaryReader& f, Mdl& mdl, int version) {
     return true;
 }
 
-// MDLS v3+ vertex-centroid offsets per bone. MDLV21 puppets need the bind
-// chain flattened and the centroid_offset bracketed around scale/rotation
-// in genFrame (bones are world-anchored, sprite lives at bind.t + vco), while
-// animation still follows the file parent chain via parent skin deltas.
-// MDLV22+ keeps file_parent intact for chain LBS; `vertex_centroid_offset`
-// is still computed but not consumed by the chain path.
-void ApplyMDLS3CentroidPivot(Mdl& mdl) {
-    if (mdl.meshes.is_empty()) return;
-    if ((*mdl.puppet)->world_anchored_bones) {
-        for (auto& b : (*mdl.puppet)->bones) {
-            b.bind_parent = Puppet::NO_PARENT;
-            b.anim_parent = b.file_parent;
-        }
-    }
-    const auto           nbones = (*mdl.puppet)->bones.len();
-    Vec<Eigen::Vector3d> sum_pos;
-    sum_pos.resize(nbones, Eigen::Vector3d::Zero().eval());
-    Vec<double> sum_w;
-    sum_w.resize(nbones, 0.0);
-    auto v_to_e = [](const array<float, 3>& p) {
-        return Eigen::Vector3d { p[usize(0)], p[usize(1)], p[usize(2)] };
-    };
-
-    // Multi-mesh puppets (mesh_count > 1) may distribute skin data across
-    // sub-meshes; accumulate centroid contributions from every mesh that has
-    // bone indices. Meshes that only carry SKIN_BLEND (no SKIN_WEIGHT) follow
-    // the WE 1-bone rigid convention: implicit weight 1.0 on slot 0.
-    auto contribute = [&](const Mdl::Mesh& m) {
-        if (m.blend_indices.is_empty()) return;
-        const bool has_w  = ! m.blend_weights.is_empty();
-        auto       weight = [&](size_t vi, int k) -> float {
-            if (! has_w) return k == 0 ? 1.0f : 0.0f;
-            return m.blend_weights[usize(vi)][usize(static_cast<size_t>(k))];
-        };
-        if (! m.indices.is_empty()) {
-            for (const auto& tri : m.indices) {
-                if (tri[usize(0)] >= m.positions.len().to_primitive() ||
-                    tri[usize(1)] >= m.positions.len().to_primitive() ||
-                    tri[usize(2)] >= m.positions.len().to_primitive())
-                    continue;
-                Eigen::Vector3d p0           = v_to_e(m.positions[usize(tri[usize(0)])]);
-                Eigen::Vector3d p1           = v_to_e(m.positions[usize(tri[usize(1)])]);
-                Eigen::Vector3d p2           = v_to_e(m.positions[usize(tri[usize(2)])]);
-                Eigen::Vector3d centroid_tri = (p0 + p1 + p2) / 3.0;
-                double          area         = 0.5 * (p1 - p0).cross(p2 - p0).norm();
-                if (area <= 0.0) continue;
-                const int slots = has_w ? 4 : 1;
-                for (int corner = 0; corner < 3; ++corner) {
-                    uint32_t vi = tri[usize(static_cast<size_t>(corner))];
-                    for (int slot = 0; slot < slots; ++slot) {
-                        float    w  = weight(vi, slot);
-                        uint32_t bi = m.blend_indices[usize(vi)][usize(static_cast<size_t>(slot))];
-                        if (w > 0.0f && usize(bi) < nbones) {
-                            double tri_w = (area / 3.0) * static_cast<double>(w);
-                            sum_pos[usize(bi)] += centroid_tri * tri_w;
-                            sum_w[usize(bi)] += tri_w;
-                        }
-                    }
-                }
-            }
-        } else {
-            const int slots = has_w ? 4 : 1;
-            for (size_t vi = 0; vi < m.positions.len().to_primitive(); ++vi) {
-                Eigen::Vector3d p = v_to_e(m.positions[usize(vi)]);
-                for (int k = 0; k < slots; ++k) {
-                    float    w  = weight(vi, k);
-                    uint32_t bi = m.blend_indices[usize(vi)][usize(static_cast<size_t>(k))];
-                    if (w > 0.0f && usize(bi) < nbones) {
-                        sum_pos[usize(bi)] += p * (double)w;
-                        sum_w[usize(bi)] += (double)w;
-                    }
-                }
-            }
-        }
-    };
-    for (const auto& m : mdl.meshes) contribute(m);
-
-    for (usize i {}; i < nbones; ++i) {
-        if (sum_w[i] > 0.0) {
-            Eigen::Vector3f centroid = (sum_pos[i] / sum_w[i]).cast<float>();
-            (*mdl.puppet)->bones[usize(i)].vertex_centroid_offset =
-                centroid - (*mdl.puppet)->bones[usize(i)].local_bind.translation();
-        }
-    }
-}
-
 // hexpat Header: VersionTag mdlv + u32 mdl_flag + u32 skin_count + u32 mesh_count.
 bool ReadHeaderFromStream(fs::BinaryReader& f, MdlHeader& h, ref<str> path_for_log) {
     h.mdlv       = ReadMdlVersion(f);
@@ -1195,12 +1107,6 @@ bool MdlParser::Parse(ref<str> path, fs::VFS& vfs, Mdl& mdl) {
             }
         }
     }
-
-    if (mdl.puppet.is_some()) {
-        (*mdl.puppet)->world_anchored_bones = (mdl.header.mdlv == 21);
-    }
-
-    if (mdl.mdls >= 3) ApplyMDLS3CentroidPivot(mdl);
 
     if (mdl.puppet.is_some()) (*mdl.puppet)->prepared();
 

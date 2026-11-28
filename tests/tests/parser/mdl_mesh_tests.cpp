@@ -319,15 +319,15 @@ TEST(Puppet, ArcOwnedLayerExposesBorrowedTransforms) {
 }
 
 TEST(Puppet, ScriptedSpringPoseDrivesSkinningAndSettlesOncePerFrame) {
-    auto  puppet              = Arc<owe::Puppet>::make();
-    auto& spring              = puppet->bones.emplace_back();
-    spring.translation_spring = Some(owe::Puppet::TranslationSpring {
+    auto  puppet                       = Arc<owe::Puppet>::make();
+    auto& spring                       = puppet->bones.emplace_back();
+    spring.translation_spring          = Some(owe::Puppet::TranslationSpring {
         .max_distance = 20.0f,
         .axes         = Eigen::Vector3f::UnitX(),
     });
-    auto& child               = puppet->bones.emplace_back();
-    child.bind_parent = child.anim_parent = 0;
-    child.local_bind.translation().x()    = 5.0f;
+    auto& child                        = puppet->bones.emplace_back();
+    child.file_parent                  = 0;
+    child.local_bind.translation().x() = 5.0f;
     puppet->prepared();
 
     owe::PuppetLayer layer(puppet.clone());
@@ -410,8 +410,6 @@ TEST(Puppet, SharedModelKeepsInstanceTransformsIndependent) {
     auto puppet = Arc<owe::Puppet>::make();
     puppet->bones.emplace_back();
     auto& child                    = puppet->bones.emplace_back();
-    child.bind_parent              = 0;
-    child.anim_parent              = 0;
     child.file_parent              = 0;
     child.local_bind.translation() = Eigen::Vector3f(0.0f, 5.0f, 0.0f);
     auto& animation                = puppet->anims.emplace_back();
@@ -803,7 +801,7 @@ TEST(MdlMesh, RayquazaReplacementPreservesSampledBoneChain) {
                     local.rotate(sample.quaternion.cast<float>());
                     local.scale(sample.scale);
                 }
-                if (! bone.noAnimParent()) local = expected[usize(bone.anim_parent)] * local;
+                if (! bone.isRoot()) local = expected[usize(bone.file_parent)] * local;
                 expected.push(rstd::move(local));
                 const Eigen::Affine3f world = actual[i] * bone.world_bind;
                 EXPECT_TRUE(world.matrix().isApprox(expected[i].matrix(), 0.0001f))
@@ -1290,6 +1288,55 @@ TEST(MdlPuppet, Mdlv23ReadsMultiCurveMorphEvents) {
     ASSERT_EQ(mdl.morph_sections.len(), usize(1));
     EXPECT_FLOAT_EQ(mdl.morph_sections[usize()].event_time, event.time);
     EXPECT_EQ(mdl.morph_sections[usize()].sections.len(), event.curves.len());
+}
+
+TEST(MdlMesh, MeshFlagPayloadUsesBitOne) {
+    auto         temporary = rstd::fs::TempDir::make("owe-mdl-mesh-flag"_str).unwrap();
+    auto         root      = rstd::path::PathBuf::from(temporary.path().as_os_str().to_os_string());
+    owe::fs::VFS vfs;
+    auto         mount = owe::fs::make_physical_fs(temporary.path());
+    ASSERT_TRUE(mount.is_ok());
+    ASSERT_TRUE(vfs.mount("/assets"_str, rstd::move(mount).unwrap()).is_ok());
+    struct MeshHeader {
+        ref<str>              version_tag;
+        Option<std::uint32_t> flag;
+        Option<std::uint32_t> payload;
+    };
+    const MeshHeader headers[] {
+        { "MDLV0003\0"_str, None(), None() },          { "MDLV0004\0"_str, Some(0u), None() },
+        { "MDLV0004\0"_str, Some(2u), Some(1u) },      { "MDLV0004\0"_str, Some(0x1000u), None() },
+        { "MDLV0004\0"_str, Some(0x1002u), Some(7u) },
+    };
+    for (const auto& header : headers) {
+        Vec<u8> bytes;
+        auto    append = [&](ref<str> text) {
+            for (auto byte : text.as_bytes()) bytes.push(rstd::move(byte));
+        };
+        auto append_u32 = [&](std::uint32_t value) {
+            for (unsigned shift = 0; shift < 32; shift += 8) bytes.push(u8((value >> shift) & 255));
+        };
+        append(header.version_tag);
+        append_u32(1);
+        append_u32(1);
+        append_u32(1);
+        append("mesh.json\0"_str);
+        if (header.flag.is_some()) append_u32(*header.flag);
+        if (header.payload.is_some()) append_u32(*header.payload);
+        append_u32(12);
+        append_u32(0x3f800000);
+        append_u32(0);
+        append_u32(0);
+        append_u32(0);
+        ASSERT_TRUE(rstd::fs::write(root.join("test.mdl"_str).as_path(), bytes.as_slice()).is_ok());
+        owe::Mdl mdl;
+        ASSERT_TRUE(owe::MdlParser::Parse("test.mdl"_str, vfs, mdl));
+        ASSERT_EQ(mdl.meshes.len(), usize(1));
+        const auto& mesh = mdl.meshes[usize()];
+        EXPECT_EQ(mesh.flag_a, header.flag.is_some() ? *header.flag : 0u);
+        EXPECT_EQ(mesh.flag_a_payload, header.payload);
+        ASSERT_EQ(mesh.positions.len(), usize(1));
+        EXPECT_FLOAT_EQ(mesh.positions[usize()][usize()], 1.0f);
+    }
 }
 
 TEST(MdlMesh, BlockVersionsUseBoundedDecimalPrefixes) {
