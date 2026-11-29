@@ -206,6 +206,29 @@ int BrowserHost::RunOrExitIfHelper(int argc, char** argv) {
     return result;
 }
 
+#if __is_target_os(linux)
+auto BrowserHost::SessionOzonePlatform() -> OzonePlatform {
+    if (auto backend = rstd::env::var("OWE_WINDOW_BACKEND"_str); backend.is_ok()) {
+        if (backend->as_str() == "x11"_str) return OzonePlatform::X11;
+        if (backend->as_str() == "wayland"_str) return OzonePlatform::Wayland;
+    }
+
+    auto display = rstd::env::var_os("WAYLAND_DISPLAY"_str);
+    if (! display || display->is_empty()) return OzonePlatform::X11;
+    auto socket = PathBuf::from(rstd::move(*display));
+    if (! socket.as_path().is_absolute()) {
+        auto runtime = rstd::env::var_os("XDG_RUNTIME_DIR"_str);
+        if (! runtime || runtime->is_empty()) return OzonePlatform::X11;
+        auto directory = PathBuf::from(rstd::move(*runtime));
+        if (! directory.as_path().is_absolute()) return OzonePlatform::X11;
+        socket = directory.join(socket.as_path());
+    }
+    auto metadata = rstd::fs::metadata(socket.as_path());
+    return metadata.is_ok() && metadata->file_type().is_socket() ? OzonePlatform::Wayland
+                                                                 : OzonePlatform::X11;
+}
+#endif
+
 bool BrowserHost::Init(const InitOptions& opts) {
     if (IsClosing()) return false;
     if (impl_->initialised) {
