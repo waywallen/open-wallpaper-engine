@@ -346,6 +346,7 @@ struct ParticleChildPtr {
     ParticleSubSystem*                             particle_parent { nullptr };
     Option<Arc<ParticlePlaybackState>>             playback;
     Option<Arc<wpscene::ParticleInstanceoverride>> instance_override;
+    bool                                           parent_world_space { false };
 
     // Effective world scale at node_parent. Particle child origins are
     // pre-divided by this so the shader's MVP scale recovers the authored
@@ -373,40 +374,43 @@ void BuildParticleObjectNode(ParticleObjectParseServices& services,
     struct ChildData {
         ChildData() = default;
         ChildData(const wpscene::ParticleChild& o)
-            : type(o.type.as_str()),
+            : spawn_type(ParseSpawnType(o.type.as_str())),
               maxcount(o.maxcount),
               controlpointstartindex(o.controlpointstartindex),
               probability(o.probability) {}
-        ref<str>    type { "static"_str };
+        ParticleSubSystem::SpawnType spawn_type { ParticleSubSystem::SpawnType::STATIC };
         i32         maxcount { 20 };
         Option<i32> controlpointstartindex;
         float       probability { 1.0f };
     };
 
-    wpscene::Particle*     p_particle_obj { nullptr };
     Option<Arc<SceneNode>> spNodeOpt;
     ChildData              child_data;
 
-    bool is_child = child_ptr.child != nullptr;
+    const bool is_child     = child_ptr.child != nullptr;
+    auto&      particle_obj = is_child ? child_ptr.child->obj : wppartobj.particleObj;
+    const bool world_space  = particle_obj.flags[wpscene::Particle::FlagEnum::wordspace];
+    bool       detached_follow_transform { false };
     if (is_child) {
-        p_particle_obj = &(child_ptr.child->obj);
+        child_data = ChildData(*child_ptr.child);
+        detached_follow_transform =
+            child_ptr.parent_world_space &&
+            child_data.spawn_type == ParticleSubSystem::SpawnType::EVENT_FOLLOW && ! world_space;
         // ParticleChild::origin is a WE world-pixel offset from the parent
-        // particle. SceneNode hierarchy composes T(local) * S(parent) so
-        // the local translation gets multiplied by parent scale at render
-        // time; pre-divide so the world translation matches the JSON.
+        // particle. Compensate for the scale only when the child inherits it.
         Vector3f corigin(child_ptr.child->origin.data());
-        for (int i = 0; i < 3; ++i) {
-            float s = child_ptr.world_scale[i];
-            if (f32(s).abs().to_primitive() > 1e-6f) corigin[i] /= s;
+        if (! detached_follow_transform) {
+            for (int i = 0; i < 3; ++i) {
+                float s = child_ptr.world_scale[i];
+                if (f32(s).abs().to_primitive() > 1e-6f) corigin[i] /= s;
+            }
         }
         spNodeOpt  = Some(Arc<SceneNode>::make(corigin,
                                                Vector3f(child_ptr.child->scale.data()),
                                                Vector3f(child_ptr.child->angles.data()),
                                                child_ptr.child->name.as_str()));
-        child_data = ChildData(*child_ptr.child);
 
     } else {
-        p_particle_obj = &wppartobj.particleObj;
         spNodeOpt      = Some(Arc<SceneNode>::make(Vector3f(wppartobj.origin.data()),
                                                    Vector3f(wppartobj.scale.data()),
                                                    Vector3f(wppartobj.angles.data()),
@@ -427,15 +431,15 @@ void BuildParticleObjectNode(ParticleObjectParseServices& services,
     const auto node_owner = services.scene->RegisterNode(*spNode);
     spNode->SetReflected(wppartobj.reflected);
 
-    // Effective world scale at this SceneNode: parent's world scale times
-    // this node's local scale. Propagated to child particle nodes.
-    Eigen::Vector3f node_world_scale = child_ptr.world_scale.cwiseProduct(spNode->Scale());
+    // Child offsets only compensate for scale inherited through their transform parent.
+    Eigen::Vector3f node_world_scale = spNode->Scale();
+    if (! detached_follow_transform)
+        node_world_scale = node_world_scale.cwiseProduct(child_ptr.world_scale);
 
     auto playback_state = is_child && child_ptr.playback.is_some()
                               ? (*child_ptr.playback).clone()
                               : Arc<ParticlePlaybackState>::make();
 
-    auto& particle_obj = *p_particle_obj;
     auto& vfs          = *services.vfs;
     if (is_child && child_ptr.instance_override.is_none()) {
         rstd_error("particle child '{}' has no instance override state", child_ptr.child->name);
@@ -470,7 +474,7 @@ void BuildParticleObjectNode(ParticleObjectParseServices& services,
         svData.SetParallaxContract(wppartobj.parallax, wppartobj.id);
     }
     svData.use_camera_eye_position = particle_obj.flags[wpscene::Particle::FlagEnum::perspective];
-    svData.vertices_in_world_space = particle_obj.flags[wpscene::Particle::FlagEnum::wordspace];
+    svData.vertices_in_world_space = world_space;
 
     ShaderInfo shaderInfo;
     shaderInfo.baseConstSvs = services.global_base_uniforms.clone();
@@ -573,7 +577,7 @@ void BuildParticleObjectNode(ParticleObjectParseServices& services,
         follow_anchor.texture_ratio  = ParticleTextureRatio(material);
     }
 
-    auto spawn_type = ParseSpawnType(child_data.type);
+    auto spawn_type = child_data.spawn_type;
     if (is_child && spawn_type == ParticleSubSystem::SpawnType::STATIC &&
         child_data.controlpointstartindex.is_some()) {
         spawn_type = ParticleSubSystem::SpawnType::STATIC_CONTROLPOINT;
@@ -596,7 +600,7 @@ void BuildParticleObjectNode(ParticleObjectParseServices& services,
         u32(trail_length),
         f64(render_rope_trail ? static_cast<double>(wppartRenderer.length) : 0.0),
         f64(static_cast<double>(particle_obj.starttime)),
-        particle_obj.flags[wpscene::Particle::FlagEnum::wordspace],
+        world_space,
         trail_uniform_state.is_some() ? Some((*trail_uniform_state).clone()) : None());
 
     {
@@ -686,12 +690,13 @@ void BuildParticleObjectNode(ParticleObjectParseServices& services,
                                 output,
                                 wppartobj,
                                 {
-                                    .child             = &child,
-                                    .node_parent       = spNode.as_ptr(),
-                                    .particle_parent   = particleSub.get(),
-                                    .playback          = Some(playback_state.clone()),
-                                    .instance_override = Some(override_state.clone()),
-                                    .world_scale       = node_world_scale,
+                                    .child              = &child,
+                                    .node_parent        = spNode.as_ptr(),
+                                    .particle_parent    = particleSub.get(),
+                                    .playback           = Some(playback_state.clone()),
+                                    .instance_override  = Some(override_state.clone()),
+                                    .parent_world_space = world_space,
+                                    .world_scale        = node_world_scale,
                                 });
     }
 
@@ -719,10 +724,13 @@ void BuildParticleObjectNode(ParticleObjectParseServices& services,
     }
     if (services.wire_scripts)
         WireFieldScripts(services.construction_context, spNode, wppartobj.field_bindings);
-    if (is_child)
+    if (is_child) {
         child_ptr.node_parent->AppendChild(spNode.clone());
-    else
+        // The follow anchor is already a world position, not the parent's basis.
+        if (detached_follow_transform) spNode->SetParentAnchor(nullptr);
+    } else {
         output.root = Some(spNode.clone());
+    }
 }
 
 auto BuildParticleObjectImpl(ParticleObjectParseServices& services,

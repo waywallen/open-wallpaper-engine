@@ -1817,6 +1817,88 @@ TEST(ParticleMaterial, MeshMatchesAvailableGeometryStage) {
     }
 }
 
+TEST(ParticleMaterial, WorldSpaceEventFollowRetainsTheChildTransform) {
+    using namespace rstd::prelude;
+    auto document = owe::wpscene::ParseSceneDocumentJson(R"JSON({
+        "camera": {},
+        "general": {"orthogonalprojection":{"width":1920,"height":1080}},
+        "objects": [
+            {"id":1,"name":"emitter","particle":"particles/emitter.json",
+             "origin":"100 200 0","scale":"7 7 1","angles":"0 0 1.2"}
+        ]
+    })JSON"_str,
+                                                         owe::wpscene::kSceneVersionUnknown);
+    ASSERT_TRUE(document.is_some());
+
+    auto temporary = rstd::fs::TempDir::make("owe-follow-transform"_str).unwrap();
+    auto root      = rstd::path::PathBuf::from(temporary.path().as_os_str().to_os_string());
+    ASSERT_TRUE(rstd::fs::create_dir(root.join("particles"_str).as_path()).is_ok());
+    ASSERT_TRUE(rstd::fs::create_dir(root.join("materials"_str).as_path()).is_ok());
+    ASSERT_TRUE(
+        rstd::fs::write(
+            root.join("materials/glow.json"_str).as_path(),
+            R"({"passes":[{"shader":"genericparticle","textures":["particle/halo"]}]})"_bytes)
+            .is_ok());
+    const auto child =
+        R"({"material":"materials/glow.json","maxcount":1,"emitter":[{"name":"sphererandom","instantaneous":1}]})"_bytes;
+    ASSERT_TRUE(rstd::fs::write(root.join("particles/follow.json"_str).as_path(), child).is_ok());
+    ASSERT_TRUE(rstd::fs::write(root.join("particles/spawn.json"_str).as_path(), child).is_ok());
+    ASSERT_TRUE(rstd::fs::write(root.join("particles/emitter.json"_str).as_path(),
+                                R"({
+        "material":"materials/glow.json",
+        "flags":1,"maxcount":1,
+        "emitter":[{"name":"sphererandom","instantaneous":1}],
+        "children":[
+            {"name":"particles/follow.json","type":"eventfollow",
+             "origin":"8 -4 0","scale":"2 3 1","angles":"0 0 0.3"},
+            {"name":"particles/spawn.json","type":"eventspawn","scale":"2 3 1"}
+        ]
+    })"_bytes)
+                    .is_ok());
+
+    auto assets_path =
+        rstd::path::PathBuf::from(rstd::cppstd::as_str(WAYWALLEN_ASSETS_DIR).unwrap());
+    if (rstd::fs::metadata(assets_path.as_path()).is_err()) {
+        assets_path = rstd::path::PathBuf::from("../assets"_str);
+    }
+    auto vfs    = Box<owe::fs::VFS>::make();
+    auto assets = owe::fs::make_physical_fs(assets_path.as_path());
+    auto local  = owe::fs::make_physical_fs(temporary.path());
+    ASSERT_TRUE(assets.is_ok());
+    ASSERT_TRUE(local.is_ok());
+    ASSERT_TRUE(vfs->mount("/assets"_str, rstd::move(assets).unwrap()).is_ok());
+    ASSERT_TRUE(vfs->mount("/assets"_str, rstd::move(local).unwrap()).is_ok());
+    wavsen::audio::SoundManager sound;
+    owe::SceneParser            parser;
+    auto                        parsed =
+        parser.Parse("follow-transform"_str,
+                     ref<owe::wpscene::SceneDocument>::from_raw_parts(rstd::addressof(*document)),
+                     mut_ref<owe::fs::VFS>::from_raw_parts(vfs.get()),
+                     mut_ref<wavsen::audio::SoundManager>::from_raw_parts(rstd::addressof(sound)));
+    ASSERT_TRUE(parsed.is_ok());
+    auto scene = rstd::move(parsed).unwrap();
+    scene.scene->InstallExtension(rstd::move(vfs));
+    auto* emitter = scene.scene->RootMut()->FindByName("emitter"_str);
+    ASSERT_NE(emitter, nullptr);
+    auto* follow = emitter->FindByName("particles/follow.json"_str);
+    auto* spawn  = emitter->FindByName("particles/spawn.json"_str);
+    ASSERT_NE(follow, nullptr);
+    ASSERT_NE(spawn, nullptr);
+    EXPECT_EQ(follow->NodeState().Owner(), emitter);
+    EXPECT_EQ(follow->Parent(), nullptr);
+    EXPECT_EQ(spawn->Parent(), emitter);
+    follow->UpdateTrans();
+    const Eigen::Matrix4d follow_model = follow->ModelTrans();
+    EXPECT_TRUE(follow_model.isApprox(follow->GetLocalTrans()));
+    EXPECT_FLOAT_EQ(follow_model(0, 3), 8.0);
+    EXPECT_FLOAT_EQ(follow_model(1, 3), -4.0);
+    EXPECT_NEAR((follow_model.block<3, 1>(0, 0).norm()), 2.0, 1e-6);
+    EXPECT_NEAR((follow_model.block<3, 1>(0, 1).norm()), 3.0, 1e-6);
+    emitter->SetScale({ 5.0f, 9.0f, 1.0f });
+    follow->UpdateTrans();
+    EXPECT_TRUE(follow->ModelTrans().isApprox(follow_model));
+}
+
 TEST(ParticleScripts, InstanceBindingsUseParticleContextAndUserProperties) {
     using namespace rstd::prelude;
     auto document = owe::wpscene::ParseSceneDocumentJson(R"JSON({

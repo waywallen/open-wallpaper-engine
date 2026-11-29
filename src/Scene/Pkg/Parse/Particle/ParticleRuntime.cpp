@@ -422,6 +422,9 @@ ParticleSubSystem::ParticleSubSystem(Scene& scene, Arc<SceneMesh> mesh, u32 max_
                                                           "trail_history"_str,
                                                           "we.rope"_str,
                                                           rstd::as_cast<usize>(m_trail_length)));
+        // Sample before moving so the current head is not also the newest history point.
+        m_program.AddUpdate(Box<dyn<particle::ParticleUpdateProgram>>::make(
+            TrailUpdateProgram(m_attributes, *m_trail_key)));
     }
 }
 
@@ -435,10 +438,6 @@ void ParticleSubSystem::Finalize() {
     if (! m_children.is_empty()) {
         m_program.AddEvent(
             Box<dyn<particle::ParticleEventProgram>>::make(ChildEventProgram(*this)));
-    }
-    if (m_trail_key.is_some()) {
-        m_program.AddPostUpdate(Box<dyn<particle::ParticleUpdateProgram>>::make(
-            TrailUpdateProgram(m_attributes, *m_trail_key)));
     }
     m_program.AddExtractor(
         Box<dyn<particle::ParticleExtractProgram>>::make(ParticleRawGenerator(*this)));

@@ -1315,11 +1315,13 @@ TEST(ParticleSubSystem, SamplesRopeHistoryOnceWhenAnUpdateSpansMultipleIntervals
     const particle::ParticleSlot slot {};
     ASSERT_EQ(trail->State(slot).sample_count, usize(1));
     auto first = trail->At(slot, usize(3));
+    const auto before_move = instance.Binding().Read().Positions()[usize()];
 
     subsystem.Tick(f64(7.0 / 128.0), false);
     EXPECT_EQ(trail->State(slot).sample_count, usize(2));
     EXPECT_EQ(trail->At(slot, usize(2)), first);
-    EXPECT_EQ(trail->At(slot, usize(3)), instance.Binding().Read().Positions()[usize()]);
+    EXPECT_EQ(trail->At(slot, usize(3)), before_move);
+    EXPECT_GT(instance.Binding().Read().Positions()[usize()].x(), before_move.x());
     EXPECT_FLOAT_EQ(uniforms->render_var[usize(2)], 0.0f);
 
     subsystem.Tick(f64(1.0 / 64.0), false);
