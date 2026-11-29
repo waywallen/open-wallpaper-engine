@@ -903,6 +903,8 @@ bool VulkanRender::onSwapchainReady(unsigned width, unsigned height) {
     return pImpl->onSwapchainReady(width, height);
 }
 
+VkExtent2D VulkanRender::outputExtent() const { return pImpl->m_extent; }
+
 owe::ExSwapchain* VulkanRender::exSwapchain() const {
     return pImpl->m_ex_swapchain ? &(*pImpl->m_ex_swapchain)->AsSwapchain() : nullptr;
 };

@@ -160,7 +160,8 @@ public:
     void evictUnusedMeshes();
     void UpdateCameraFillMode(Scene&, owe::FillMode);
 
-    bool onSwapchainReady(unsigned width, unsigned height);
+    bool       onSwapchainReady(unsigned width, unsigned height);
+    VkExtent2D outputExtent() const;
 
     ExSwapchain* exSwapchain() const;
     bool         inited() const;

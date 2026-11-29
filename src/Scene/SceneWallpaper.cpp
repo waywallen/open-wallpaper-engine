@@ -540,11 +540,12 @@ void SceneRenderController::onDraw() {
             fi.frametime   = static_cast<float>(m_frame_delta);
             fi.runtime     = static_cast<float>(m_scene->Runtime().Frame().elapsed.to_primitive());
             fi.time_of_day = LocalTimeOfDay();
-            auto ortho     = m_scene->Ortho();
-            fi.canvas_w    = static_cast<float>(ortho[usize()].to_primitive());
-            fi.canvas_h    = static_cast<float>(ortho[usize(1)].to_primitive());
-            fi.screen_w    = fi.canvas_w;
-            fi.screen_h    = fi.canvas_h;
+            const auto ortho  = m_scene->Ortho();
+            const auto extent = m_render->outputExtent();
+            fi.canvas_w       = static_cast<float>(ortho[usize()].to_primitive());
+            fi.canvas_h       = static_cast<float>(ortho[usize(1)].to_primitive());
+            fi.screen_w       = static_cast<float>(extent.width);
+            fi.screen_h       = static_cast<float>(extent.height);
             {
                 auto pos    = m_mouse_pos.load();
                 fi.cursor_x = pos[usize()];
