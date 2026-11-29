@@ -81,16 +81,24 @@ auto AudioResponseScale(slice<float> audio, const ParticleAudioResponse& respons
     return rstd::cmp::max(1.0f + level * response.amount, 0.0f);
 }
 
-auto ResolveEmitterOrigin(slice<ParticleControlpoint> controlpoints, i32 controlpoint,
-                          const rstd::array<float, 3>& authored) -> Eigen::Vector3d {
-    Eigen::Vector3d origin {
-        static_cast<double>(authored[usize()]),
-        static_cast<double>(authored[usize(1)]),
-        static_cast<double>(authored[usize(2)]),
-    };
+struct EmitterOrigin {
+    Eigen::Vector3d local_offset { Eigen::Vector3d::Zero() };
+    Eigen::Vector3d world_origin { Eigen::Vector3d::Zero() };
+};
+
+auto ResolveEmitterOrigin(ref<ParticleFrame> frame, i32 controlpoint,
+                          const array<float, 3>& authored) -> EmitterOrigin {
+    EmitterOrigin         origin;
+    const Eigen::Vector3d offset        = Eigen::Vector3f { authored.data() }.cast<double>();
+    auto                  controlpoints = frame->subsystem->Controlpoints();
     if (controlpoint >= i32() && rstd::as_cast<usize>(controlpoint) < controlpoints.len()) {
-        origin += controlpoints[rstd::as_cast<usize>(controlpoint)].offset;
+        origin.local_offset = controlpoints[rstd::as_cast<usize>(controlpoint)].offset;
     }
+    // In world-space emission, the authored offset is not rotated or scaled with the scatter.
+    if (frame->world_space)
+        origin.world_origin = frame->world_from_spawn_space.block<3, 1>(0, 3) + offset;
+    else
+        origin.local_offset += offset;
     return origin;
 }
 
@@ -196,8 +204,7 @@ void BoxEmitterProgram::Emit(particle::ParticleEmitterContext& context) {
     const bool timed_emission = TimedEmissionEnabled(frame, m_args.controlpoint);
     if (timed_emission) emitter.timer += frame->emitter_delta;
 
-    auto  controlpoints = frame->subsystem->Controlpoints();
-    auto  origin        = ResolveEmitterOrigin(controlpoints, m_args.controlpoint, m_args.origin);
+    auto  origin     = ResolveEmitterOrigin(frame, m_args.controlpoint, m_args.origin);
     float emit_speed = m_args.emit_speed *
                        AudioResponseScale(frame->audio_average.as_slice(), m_args.audio_response);
     auto  timed_emit_count = timed_emission ? ResolveEmitCount(emitter.timer,
@@ -218,8 +225,9 @@ void BoxEmitterProgram::Emit(particle::ParticleEmitterContext& context) {
         }
         position =
             position.cwiseProduct(Eigen::Vector3f { m_args.directions.data() }.cast<double>());
-        columns.positions.Set(request.slot.index,
-                              (position.cast<float>().cast<double>() + origin).cast<float>());
+        columns.positions.Set(
+            request.slot.index,
+            (position.cast<float>().cast<double>() + origin.local_offset).cast<float>());
         double speed = m_args.min_speed == m_args.max_speed
                            ? m_args.min_speed
                            : Random::get(m_args.min_speed, m_args.max_speed);
@@ -229,7 +237,7 @@ void BoxEmitterProgram::Emit(particle::ParticleEmitterContext& context) {
                                     speed * position.normalized())
                                        .cast<float>());
         }
-        m_pipeline->Initialize(columns, request, context.Frame());
+        m_pipeline->Initialize(columns, request, origin.world_origin, context.Frame());
     }
     auto emitted       = rstd::as_cast<u32>(requests.len());
     auto timed_emitted = emitted.saturating_sub(pending_count);
@@ -254,8 +262,7 @@ void SphereEmitterProgram::Emit(particle::ParticleEmitterContext& context) {
     const bool timed_emission = TimedEmissionEnabled(frame, m_args.controlpoint);
     if (timed_emission) emitter.timer += frame->emitter_delta;
 
-    auto controlpoints = frame->subsystem->Controlpoints();
-    auto origin        = ResolveEmitterOrigin(controlpoints, m_args.controlpoint, m_args.origin);
+    auto            origin     = ResolveEmitterOrigin(frame, m_args.controlpoint, m_args.origin);
     Eigen::Vector3d directions = Eigen::Vector3f { m_args.directions.data() }.cast<double>();
     auto            sampling = SphereSampling(directions, m_args.min_distance, m_args.max_distance);
     float emit_speed = m_args.emit_speed *
@@ -274,8 +281,9 @@ void SphereEmitterProgram::Emit(particle::ParticleEmitterContext& context) {
         Eigen::Vector3d position = sampling.Offset().cwiseProduct(scale);
         ApplySign(position, m_args.sign[usize()], m_args.sign[usize(1)], m_args.sign[usize(2)]);
 
-        columns.positions.Set(request.slot.index,
-                              (position.cast<float>().cast<double>() + origin).cast<float>());
+        columns.positions.Set(
+            request.slot.index,
+            (position.cast<float>().cast<double>() + origin.local_offset).cast<float>());
         double speed = m_args.min_speed == m_args.max_speed
                            ? m_args.min_speed
                            : Random::get(m_args.min_speed, m_args.max_speed);
@@ -285,7 +293,7 @@ void SphereEmitterProgram::Emit(particle::ParticleEmitterContext& context) {
                                     speed * position.normalized())
                                        .cast<float>());
         }
-        m_pipeline->Initialize(columns, request, context.Frame());
+        m_pipeline->Initialize(columns, request, origin.world_origin, context.Frame());
     }
     auto emitted       = rstd::as_cast<u32>(requests.len());
     auto timed_emitted = emitted.saturating_sub(pending_count);

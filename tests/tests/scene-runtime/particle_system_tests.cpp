@@ -759,6 +759,53 @@ TEST(ParticleSubSystem, CursorEmitterDurationElapsesOutsideTheOutput) {
     }
 }
 
+TEST(ParticleSubSystem, WorldSpaceEmitterOriginDoesNotInheritOwnerBasis) {
+    for (auto name : { "sphererandom"_str, "boxrandom"_str }) {
+        for (bool world_space : { false, true }) {
+            owe::Scene             scene;
+            owe::ParticleSubSystem subsystem(scene,
+                                             Arc<owe::SceneMesh>::make(),
+                                             u32(1),
+                                             f64(1.0),
+                                             u32(1),
+                                             f64(1.0),
+                                             owe::ParticleSubSystem::SpawnType::STATIC,
+                                             {},
+                                             {},
+                                             u32(),
+                                             f64(),
+                                             f64(),
+                                             world_space);
+            auto owner = Arc<owe::SceneNode>::make(Eigen::Vector3f { 1000.0f, 1000.0f, 0.0f },
+                                                   Eigen::Vector3f { 2.0f, 3.0f, 1.0f },
+                                                   Eigen::Vector3f { 0.0f, 0.0f, 1.5707963f });
+            subsystem.SetOwnerNode(owner.as_ptr());
+            subsystem.ControlpointsMut()[usize(1)].base_offset = { 4.0, -7.0, 0.0 };
+
+            owe::wpscene::Emitter emitter;
+            emitter.name          = String::make(name);
+            emitter.origin        = { 100.0f, 50.0f, 0.0f };
+            emitter.directions    = { 1.0f, 0.0f, 0.0f };
+            emitter.distancemin   = { 5.0f, 0.0f, 0.0f };
+            emitter.distancemax   = emitter.distancemin;
+            emitter.sign          = { i32(1), i32(), i32() };
+            emitter.controlpoint  = i32(1);
+            emitter.instantaneous = u32(1);
+            subsystem.AddEmitter(owe::ParticleParser::GenEmitter(emitter, subsystem, usize()));
+            subsystem.Finalize();
+            subsystem.Tick(f64(), false);
+
+            ASSERT_EQ(LiveParticleCount(subsystem), usize(1));
+            const auto& position =
+                subsystem.System().Instance(usize()).Binding().Read().Positions()[usize()];
+            const Eigen::Vector3f expected = world_space
+                                                 ? Eigen::Vector3f { 1121.0f, 1068.0f, 0.0f }
+                                                 : Eigen::Vector3f { 109.0f, 43.0f, 0.0f };
+            EXPECT_TRUE(position.isApprox(expected));
+        }
+    }
+}
+
 TEST(ParticleSubSystem, ConvertsWorldSpaceFollowAnchorsIntoChildLocalSpace) {
     owe::Scene scene;
     auto       parent_node =
@@ -1314,7 +1361,7 @@ TEST(ParticleSubSystem, SamplesRopeHistoryOnceWhenAnUpdateSpansMultipleIntervals
     auto  trail    = instance.Storage().AttributeRef(subsystem.TrailKey().unwrap());
     const particle::ParticleSlot slot {};
     ASSERT_EQ(trail->State(slot).sample_count, usize(1));
-    auto first = trail->At(slot, usize(3));
+    auto       first       = trail->At(slot, usize(3));
     const auto before_move = instance.Binding().Read().Positions()[usize()];
 
     subsystem.Tick(f64(7.0 / 128.0), false);

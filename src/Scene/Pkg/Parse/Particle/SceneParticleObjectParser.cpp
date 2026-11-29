@@ -379,9 +379,9 @@ void BuildParticleObjectNode(ParticleObjectParseServices& services,
               controlpointstartindex(o.controlpointstartindex),
               probability(o.probability) {}
         ParticleSubSystem::SpawnType spawn_type { ParticleSubSystem::SpawnType::STATIC };
-        i32         maxcount { 20 };
-        Option<i32> controlpointstartindex;
-        float       probability { 1.0f };
+        i32                          maxcount { 20 };
+        Option<i32>                  controlpointstartindex;
+        float                        probability { 1.0f };
     };
 
     Option<Arc<SceneNode>> spNodeOpt;
@@ -405,18 +405,18 @@ void BuildParticleObjectNode(ParticleObjectParseServices& services,
                 if (f32(s).abs().to_primitive() > 1e-6f) corigin[i] /= s;
             }
         }
-        spNodeOpt  = Some(Arc<SceneNode>::make(corigin,
-                                               Vector3f(child_ptr.child->scale.data()),
-                                               Vector3f(child_ptr.child->angles.data()),
-                                               child_ptr.child->name.as_str()));
+        spNodeOpt = Some(Arc<SceneNode>::make(corigin,
+                                              Vector3f(child_ptr.child->scale.data()),
+                                              Vector3f(child_ptr.child->angles.data()),
+                                              child_ptr.child->name.as_str()));
 
     } else {
-        spNodeOpt      = Some(Arc<SceneNode>::make(Vector3f(wppartobj.origin.data()),
-                                                   Vector3f(wppartobj.scale.data()),
-                                                   Vector3f(wppartobj.angles.data()),
-                                                   wppartobj.name.as_str()));
-        auto& spNode   = *spNodeOpt;
-        spNode->ID()   = wppartobj.id;
+        spNodeOpt    = Some(Arc<SceneNode>::make(Vector3f(wppartobj.origin.data()),
+                                                 Vector3f(wppartobj.scale.data()),
+                                                 Vector3f(wppartobj.angles.data()),
+                                                 wppartobj.name.as_str()));
+        auto& spNode = *spNodeOpt;
+        spNode->ID() = wppartobj.id;
         if (! wppartobj.visible) {
             spNode->SetVisible(false);
             if (wppartobj.id >= i32())
@@ -440,7 +440,7 @@ void BuildParticleObjectNode(ParticleObjectParseServices& services,
                               ? (*child_ptr.playback).clone()
                               : Arc<ParticlePlaybackState>::make();
 
-    auto& vfs          = *services.vfs;
+    auto& vfs = *services.vfs;
     if (is_child && child_ptr.instance_override.is_none()) {
         rstd_error("particle child '{}' has no instance override state", child_ptr.child->name);
         return;

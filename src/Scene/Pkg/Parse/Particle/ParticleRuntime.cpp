@@ -360,6 +360,7 @@ auto ParticleSpawnPipeline::Bind(particle::ParticleWriteView view) -> ParticleSp
 
 void ParticleSpawnPipeline::Initialize(ParticleSpawnColumns&          columns,
                                        particle::ParticleSpawnRequest request,
+                                       const Eigen::Vector3d&         world_origin,
                                        ref<dyn<rstd::any::Any>>       frame) {
     const auto index         = request.slot.index;
     columns.randoms[index]   = Random::get(0.0f, 1.0f);
@@ -378,14 +379,10 @@ void ParticleSpawnPipeline::Initialize(ParticleSpawnColumns&          columns,
     Eigen::Vector3f local_position =
         columns.positions[index] +
         wp_frame->subsystem->InstanceState(wp_frame->instance_index).bounded.position;
-    Eigen::Vector4d world_position =
-        wp_frame->world_from_spawn_space *
-        Eigen::Vector4d(local_position.x(), local_position.y(), local_position.z(), 1.0);
-    columns.positions.Set(index, world_position.head<3>().cast<float>());
-    columns.velocities.Set(index,
-                           (wp_frame->world_from_spawn_space.block<3, 3>(0, 0) *
-                            columns.velocities[index].cast<double>())
-                               .cast<float>());
+    const auto basis = wp_frame->world_from_spawn_space.block<3, 3>(0, 0);
+    columns.positions.Set(index,
+                          (basis * local_position.cast<double>() + world_origin).cast<float>());
+    columns.velocities.Set(index, (basis * columns.velocities[index].cast<double>()).cast<float>());
 }
 
 ParticleSubSystem::ParticleSubSystem(Scene& scene, Arc<SceneMesh> mesh, u32 max_count, f64 rate,

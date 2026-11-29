@@ -303,7 +303,7 @@ public:
     }
     auto Bind(particle::ParticleWriteView) -> ParticleSpawnColumns;
     void Initialize(ParticleSpawnColumns&, particle::ParticleSpawnRequest,
-                    ref<dyn<rstd::any::Any>>);
+                    const Eigen::Vector3d& world_origin, ref<dyn<rstd::any::Any>>);
 
 private:
     const ParticleAttributes&                                        m_attributes;
