@@ -127,13 +127,13 @@ struct EngineHostState {
         Option<JsRuntime::PointSizeSetter> set_point_size;
     };
     HashMap<owe::SceneNode*, TextAlignHooks> text_align_hooks;
-    struct NodeOriginHooks {
-        JsRuntime::NodeOriginGetter getter;
-        JsRuntime::NodeOriginSetter setter;
+    struct NodeTransformHooks {
+        JsRuntime::NodeTransformGetter getter;
+        JsRuntime::NodeTransformSetter setter;
     };
-    HashMap<owe::SceneNode*, NodeOriginHooks>  node_origin_hooks;
-    Option<JsRuntime::NodeParallaxDepthGetter> node_parallax_depth_getter;
-    Option<JsRuntime::NodeParallaxDepthSetter> node_parallax_depth_setter;
+    HashMap<owe::SceneNode*, NodeTransformHooks> node_transform_hooks;
+    Option<JsRuntime::NodeParallaxDepthGetter>   node_parallax_depth_getter;
+    Option<JsRuntime::NodeParallaxDepthSetter>   node_parallax_depth_setter;
     struct ImageAlignmentHook {
         String                          alignment;
         JsRuntime::ImageAlignmentSetter setter;
@@ -1322,16 +1322,20 @@ int MaterialSetProperty(JSContext* ctx, JSValueConst obj, JSAtom atom, JSValueCo
 
 // --- property accessors -----------------------------------------------------
 
+auto NodeTransformHooks(JSContext* ctx, owe::SceneNode* node)
+    -> EngineHostState::NodeTransformHooks* {
+    auto* host = static_cast<EngineHostState*>(JS_GetContextOpaque(ctx));
+    if (! host) return nullptr;
+    auto hook = host->node_transform_hooks.get_mut(node);
+    return hook.is_some() ? &**hook : nullptr;
+}
+
 JSValue NodeGetOrigin(JSContext* ctx, JSValueConst this_val) {
     auto* n = GetLayerNode(this_val);
     if (! n) return MakeVec3(ctx, 0, 0, 0);
-    auto* host = static_cast<EngineHostState*>(JS_GetContextOpaque(ctx));
-    if (host != nullptr) {
-        auto hook = host->node_origin_hooks.get_mut(n);
-        if (hook.is_some()) {
-            const auto origin = (*(**hook).getter)();
-            return MakeVec3(ctx, origin.x, origin.y, origin.z);
-        }
+    if (auto* hook = NodeTransformHooks(ctx, n)) {
+        const auto origin = (*hook->getter)(JsRuntime::NodeTransformField::Origin);
+        return MakeVec3(ctx, origin.x, origin.y, origin.z);
     }
     auto v = n->Translate();
     return MakeVec3(ctx, v.x(), v.y(), v.z());
@@ -1341,15 +1345,10 @@ JSValue NodeSetOrigin(JSContext* ctx, JSValueConst this_val, JSValueConst val) {
     if (! n) return JS_UNDEFINED;
     double x = 0, y = 0, z = 0;
     if (! ReadXYZ(ctx, val, x, y, z)) return JS_UNDEFINED;
-    auto* host = static_cast<EngineHostState*>(JS_GetContextOpaque(ctx));
-    if (host != nullptr) {
-        auto hook = host->node_origin_hooks.get_mut(n);
-        if (hook.is_some()) {
-            (*(**hook).setter)(Vec3Value { .x = x, .y = y, .z = z });
-            return JS_UNDEFINED;
-        }
-    }
-    n->SetTranslate({ float(x), float(y), float(z) });
+    if (auto* hook = NodeTransformHooks(ctx, n))
+        (*hook->setter)(JsRuntime::NodeTransformField::Origin, { x, y, z });
+    else
+        n->SetTranslate({ float(x), float(y), float(z) });
     return JS_UNDEFINED;
 }
 JSValue NodeGetScale(JSContext* ctx, JSValueConst this_val) {
@@ -1380,6 +1379,10 @@ constexpr double kDegToRad = f64::consts::PI.to_primitive() / 180.0;
 JSValue          NodeGetAngles(JSContext* ctx, JSValueConst this_val) {
     auto* n = GetLayerNode(this_val);
     if (! n) return MakeVec3(ctx, 0, 0, 0);
+    if (auto* hook = NodeTransformHooks(ctx, n)) {
+        const auto angles = (*hook->getter)(JsRuntime::NodeTransformField::Angles);
+        return MakeVec3(ctx, angles.x, angles.y, angles.z);
+    }
     auto v = n->Rotation();
     return MakeVec3(ctx, v.x() * kRadToDeg, v.y() * kRadToDeg, v.z() * kRadToDeg);
 }
@@ -1388,7 +1391,10 @@ JSValue NodeSetAngles(JSContext* ctx, JSValueConst this_val, JSValueConst val) {
     if (! n) return JS_UNDEFINED;
     double x = 0, y = 0, z = 0;
     if (! ReadXYZ(ctx, val, x, y, z)) return JS_UNDEFINED;
-    n->SetRotation({ float(x * kDegToRad), float(y * kDegToRad), float(z * kDegToRad) });
+    if (auto* hook = NodeTransformHooks(ctx, n))
+        (*hook->setter)(JsRuntime::NodeTransformField::Angles, { x, y, z });
+    else
+        n->SetRotation({ float(x * kDegToRad), float(y * kDegToRad), float(z * kDegToRad) });
     return JS_UNDEFINED;
 }
 
@@ -2104,7 +2110,7 @@ void PruneSceneLayerBindings(JSContext* ctx, EngineHostState& host, owe::SceneNo
     host.text_align_hooks.retain([&](owe::SceneNode* node, auto&) {
         return TreeContains(root, node);
     });
-    host.node_origin_hooks.retain([&](owe::SceneNode* node, auto&) {
+    host.node_transform_hooks.retain([&](owe::SceneNode* node, auto&) {
         return TreeContains(root, node);
     });
     host.image_alignment_hooks.retain([&](owe::SceneNode* node, auto&) {
@@ -3614,7 +3620,7 @@ void JsRuntime::InvalidateLayerPointer(owe::SceneNode* pointer) {
     (void)host.script_layers.remove(pointer);
     (void)host.text_hooks.remove(pointer);
     (void)host.text_align_hooks.remove(pointer);
-    (void)host.node_origin_hooks.remove(pointer);
+    (void)host.node_transform_hooks.remove(pointer);
     (void)host.image_alignment_hooks.remove(pointer);
     (void)host.initial_layer_configs.remove(pointer);
     (void)host.layer_models.remove(pointer);
@@ -3978,13 +3984,13 @@ void JsRuntime::RegisterTextAlignSetters(owe::SceneNode* node, String horizontal
                                                });
 }
 
-void JsRuntime::RegisterNodeOriginAccessors(owe::SceneNode* node, NodeOriginGetter getter,
-                                            NodeOriginSetter setter) {
+void JsRuntime::RegisterNodeTransformAccessors(owe::SceneNode* node, NodeTransformGetter getter,
+                                               NodeTransformSetter setter) {
     if (node == nullptr) return;
-    (void)m_impl->host.node_origin_hooks.insert(
+    (void)m_impl->host.node_transform_hooks.insert(
         node,
-        EngineHostState::NodeOriginHooks { .getter = rstd::move(getter),
-                                           .setter = rstd::move(setter) });
+        EngineHostState::NodeTransformHooks { .getter = rstd::move(getter),
+                                              .setter = rstd::move(setter) });
 }
 
 void JsRuntime::SetNodeParallaxDepthAccessors(NodeParallaxDepthGetter getter,

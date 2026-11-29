@@ -1335,6 +1335,28 @@ void SceneNode::TickFieldAnimations(double runtime, Vec<SceneAnimationEventDispa
     }
 }
 
+auto SceneCameraPath::Origin() const -> Eigen::Vector3f {
+    if (! node) return origin_base;
+    return node->Translate() - path_translate_bias;
+}
+
+auto SceneCameraPath::Rotation() const -> Eigen::Vector3f {
+    if (! node) return rotation_base;
+    return node->Rotation() - path_rotation_bias;
+}
+
+void SceneCameraPath::SetOrigin(Eigen::Vector3f value) {
+    if (! value.allFinite()) return;
+    origin_base = value;
+    if (node) node->SetTranslate(path_translate_bias + value);
+}
+
+void SceneCameraPath::SetRotation(Eigen::Vector3f value) {
+    if (! value.allFinite()) return;
+    rotation_base = value;
+    if (node) node->SetRotation(path_rotation_bias + value);
+}
+
 void SceneCameraPath::CaptureViewport() {
     if (camera.is_none()) return;
     default_width  = (**camera).Width();

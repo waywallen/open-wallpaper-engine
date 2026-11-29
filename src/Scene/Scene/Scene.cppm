@@ -1768,6 +1768,10 @@ public:
     Option<SceneAnimationTrack> fov_track;
     SceneUserVisibilityBinding  visible_user_binding;
 
+    auto Origin() const -> Eigen::Vector3f;
+    auto Rotation() const -> Eigen::Vector3f;
+    void SetOrigin(Eigen::Vector3f);
+    void SetRotation(Eigen::Vector3f);
     void CaptureViewport();
     void SetEnabled(bool value);
     bool Tick(double runtime);

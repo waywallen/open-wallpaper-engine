@@ -288,9 +288,8 @@ void WireFieldScripts(SceneLayerBuildContext&, const Arc<SceneNode>&, const wpsc
 void WireImageEffectVisibilityScript(SceneLayerBuildContext&, SceneNode*,
                                      const wpscene::ImageEffect&, SceneEffectId);
 void WireGeneralFieldScripts(SceneLayerBuildContext&, const wpscene::FieldBindings&);
-void WireCameraFieldScripts(SceneLayerBuildContext&, const Arc<SceneNode>&, const Arc<SceneCamera>&,
-                            const Arc<SceneCameraPath>&, const wpscene::FieldBindings&,
-                            const Eigen::Vector3f&, const Eigen::Vector3f&);
+void WireCameraFieldScripts(SceneLayerBuildContext&, const Arc<SceneNode>&,
+                            const Arc<SceneCameraPath>&, const wpscene::FieldBindings&);
 void WireMaterialShaderValueScripts(SceneLayerBuildContext&, const Arc<SceneNode>&,
                                     const Arc<SceneMaterial>&, const wpscene::Material&,
                                     const ShaderInfo&);

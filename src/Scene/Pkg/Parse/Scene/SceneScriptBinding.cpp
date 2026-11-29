@@ -835,12 +835,31 @@ void WireGeneralFieldScripts(SceneLayerBuildContext& context, const wpscene::Fie
 }
 
 void WireCameraFieldScripts(SceneLayerBuildContext& context, const Arc<SceneNode>& node_sp,
-                            const Arc<SceneCamera>& camera, const Arc<SceneCameraPath>& camera_path,
-                            const wpscene::FieldBindings& fb, const Vector3f& translate_bias,
-                            const Vector3f& rotation_bias) {
-    SceneNode* node = node_sp.as_ptr();
-    auto&      ss   = EnsureScriptScene(context);
-    auto&      rt   = ss.runtime();
+                            const Arc<SceneCameraPath>&   camera_path,
+                            const wpscene::FieldBindings& fb) {
+    SceneNode* node                  = node_sp.as_ptr();
+    auto&      ss                    = EnsureScriptScene(context);
+    auto&      rt                    = ss.runtime();
+    using Field                      = script::JsRuntime::NodeTransformField;
+    static constexpr float kRadToDeg = 180.0f / f32::consts::PI.to_primitive();
+    static constexpr float kDegToRad = f32::consts::PI.to_primitive() / 180.0f;
+
+    // Direct layer writes must update the same base that camera tracks evaluate.
+    rt.RegisterNodeTransformAccessors(
+        node,
+        script::JsRuntime::NodeTransformGetter::make([path = camera_path.clone()](Field field) {
+            Vector3f value = field == Field::Angles ? path->Rotation() : path->Origin();
+            if (field == Field::Angles) value *= kRadToDeg;
+            return script::Vec3Value { value.x(), value.y(), value.z() };
+        }),
+        script::JsRuntime::NodeTransformSetter::make(
+            [path = camera_path.clone()](Field field, script::Vec3Value value) {
+                Vector3f vector { float(value.x), float(value.y), float(value.z) };
+                if (field == Field::Angles)
+                    path->SetRotation(vector * kDegToRad);
+                else
+                    path->SetOrigin(vector);
+            }));
 
     for (const auto& binding : fb.Entries()) {
         if (binding.script.is_none()) continue;
@@ -877,38 +896,16 @@ void WireCameraFieldScripts(SceneLayerBuildContext& context, const Arc<SceneNode
                                 path->SetEnabled(visible);
                             } });
         } else if (field == "origin"_str) {
-            auto path         = camera_path.clone();
-            auto camera_owner = camera.clone();
-            ss.AddActuator(
-                { fs,
-                  [node, camera_owner = camera_owner.clone(), path = path.clone(), translate_bias](
-                      const script::ScriptValue& value) {
-                      Vector3f current = path->origin_base;
-                      auto     next    = ScriptValueAsVec3(value, current);
-                      if (next) {
-                          path->origin_base = *next;
-                          node->SetTranslate(translate_bias + *next);
-                          camera_owner->Update();
-                      }
-                  } });
+            ss.AddActuator({ fs, [path = camera_path.clone()](const script::ScriptValue& value) {
+                                auto next = ScriptValueAsVec3(value, path->origin_base);
+                                if (next) path->SetOrigin(*next);
+                            } });
         } else if (field == "angles"_str) {
-            auto path         = camera_path.clone();
-            auto camera_owner = camera.clone();
-            ss.AddActuator(
-                { fs,
-                  [node, camera_owner = camera_owner.clone(), path = path.clone(), rotation_bias](
-                      const script::ScriptValue& value) {
-                      constexpr float kRadToDeg = 180.0f / f32::consts::PI.to_primitive();
-                      constexpr float kDegToRad = f32::consts::PI.to_primitive() / 180.0f;
-                      Vector3f        current   = path->rotation_base;
-                      current *= kRadToDeg;
-                      auto next = ScriptValueAsVec3(value, current);
-                      if (next) {
-                          path->rotation_base = *next * kDegToRad;
-                          node->SetRotation(rotation_bias + *next * kDegToRad);
-                          camera_owner->Update();
-                      }
-                  } });
+            ss.AddActuator({ fs, [path = camera_path.clone()](const script::ScriptValue& value) {
+                                auto next =
+                                    ScriptValueAsVec3(value, path->rotation_base * kRadToDeg);
+                                if (next) path->SetRotation(*next * kDegToRad);
+                            } });
         }
     }
 }

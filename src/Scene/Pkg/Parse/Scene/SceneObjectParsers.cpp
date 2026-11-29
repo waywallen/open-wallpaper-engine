@@ -199,13 +199,7 @@ void ParseCameraObj(SceneParseContext& context, wpscene::CameraObject& cam) {
         scene.RegisterCameraPathUserBinding(cam.visible_user_key.clone(), path.clone());
     }
 
-    WireCameraFieldScripts(context,
-                           node,
-                           camera_owner,
-                           path,
-                           cam.field_bindings,
-                           path_translate_bias,
-                           path_rotation_bias);
+    WireCameraFieldScripts(context, node, path, cam.field_bindings);
     RegisterNodeRef(context, cam.id, SceneLayerNodeDraft { cam.parent, Some(node.clone()) });
 }
 

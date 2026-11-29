@@ -285,10 +285,15 @@ public:
                                   TextAlignSetter         set_vertical,
                                   Option<PointSizeGetter> get_point_size = {},
                                   Option<PointSizeSetter> set_point_size = {});
-    using NodeOriginGetter = Arc<dyn<FnMut<Vec3Value()>>>;
-    using NodeOriginSetter = Arc<dyn<FnMut<void(Vec3Value)>>>;
-    void RegisterNodeOriginAccessors(owe::SceneNode* node, NodeOriginGetter getter,
-                                     NodeOriginSetter setter);
+    enum class NodeTransformField
+    {
+        Origin,
+        Angles
+    };
+    using NodeTransformGetter = Arc<dyn<FnMut<Vec3Value(NodeTransformField)>>>;
+    using NodeTransformSetter = Arc<dyn<FnMut<void(NodeTransformField, Vec3Value)>>>;
+    void RegisterNodeTransformAccessors(owe::SceneNode* node, NodeTransformGetter getter,
+                                        NodeTransformSetter setter);
     using NodeParallaxDepthGetter = Arc<dyn<FnMut<Option<Vec2Value>(owe::SceneNode*)>>>;
     using NodeParallaxDepthSetter = Arc<dyn<FnMut<void(owe::SceneNode*, Vec2Value)>>>;
     void SetNodeParallaxDepthAccessors(NodeParallaxDepthGetter getter,

@@ -4057,6 +4057,52 @@ TEST(SceneCameraParsing, OrthographicPathSharesViewPlaneMotionWithPerspectiveLay
     check_views();
 }
 
+TEST(SceneCameraScript, LayerWritesSurviveCameraTickAndFollowThePointer) {
+    using namespace rstd::prelude;
+    auto document = owe::wpscene::ParseSceneDocumentJson(R"JSON({
+        "camera": {"eye":"0 0 5","center":"0 0 0","up":"0 1 0"},
+        "general": {"orthogonalprojection":null,"fov":50,"nearz":0.01,"farz":1000},
+        "objects": [{"id":1,"camera":"default","origin":"0 0 5","visible":{
+            "value":true,
+            "script":"export function update() { const x = input.cursorScreenPosition.x / engine.screenResolution.x; thisLayer.origin = thisLayer.origin.add(new Vec3(x, 0, 0)); thisLayer.angles = thisLayer.angles.add(new Vec3(0, x * 20, 0)); }"
+        }}]
+    })JSON"_str,
+                                                         24);
+    ASSERT_TRUE(document);
+    auto assets = owe::fs::make_physical_fs(
+        owe::fs::Path(rstd::cppstd::as_str(WAYWALLEN_ASSETS_DIR).unwrap()));
+    ASSERT_TRUE(assets);
+    owe::fs::VFS vfs;
+    ASSERT_TRUE(vfs.mount("/assets"_str, rstd::move(assets).unwrap()));
+    wavsen::audio::SoundManager sound;
+    owe::SceneParser            parser;
+    auto parsed = parser.Parse("scripted-camera-transform"_str,
+                               ref<owe::wpscene::SceneDocument>::from_raw_parts(&*document),
+                               mut_ref<owe::fs::VFS>::from_raw_parts(&vfs),
+                               mut_ref<wavsen::audio::SoundManager>::from_raw_parts(&sound));
+    ASSERT_TRUE(parsed);
+    auto& scene  = *parsed->scene;
+    auto  camera = scene.ActiveCameraHandle().unwrap();
+    scene.TickCameraPaths();
+    auto node = camera->GetAttachedNode().unwrap();
+
+    owe::script::FrameInputs input;
+    input.frametime        = 1.0f / 60.0f;
+    input.cursor_in_window = true;
+    auto tick              = [&](float cursor) {
+        input.cursor_x = cursor;
+        input.runtime += input.frametime;
+        owe::script::TickSceneScripts(scene, input);
+        scene.TickCameraPaths();
+    };
+    tick(0.25f);
+    EXPECT_NEAR(camera->GetPosition().x(), 0.25, 1e-5);
+    EXPECT_NEAR(node->Rotation().y(), 5.0 * f64::consts::PI.to_primitive() / 180.0, 1e-5);
+    tick(0.75f);
+    EXPECT_NEAR(camera->GetPosition().x(), 1.0, 1e-5);
+    EXPECT_NEAR(node->Rotation().y(), 20.0 * f64::consts::PI.to_primitive() / 180.0, 1e-5);
+}
+
 TEST(SceneCameraScript, SkeletonMouseControlIsContinuousAndSettles) {
     using namespace rstd::prelude;
     auto file = rstd::format("{}/3292370168/scene.pkg",
