@@ -816,6 +816,64 @@ TEST(SceneRenderGraph, TransparentSortingDrawsOpaqueBackgroundBeforeFramebufferE
     EXPECT_EQ(names[usize(3)], "opaque-framebuffer-reader"_str);
 }
 
+TEST(SceneRenderGraph, TransparentSortingWaitsForOpaqueDrawsWithOffscreenInputs) {
+    owe::Scene scene;
+    scene.RegisterRenderTarget(
+        "_rt_default"_Str,
+        owe::SceneRenderTarget { .width = i32(1280), .height = i32(720), .withDepth = true });
+    scene.RegisterRenderTarget("_rt_offscreen"_Str,
+                               owe::SceneRenderTarget { .width = i32(1280), .height = i32(720) });
+    scene.RegisterCamera("perspective"_Str,
+                         Arc<owe::SceneCamera>::make(
+                             owe::SceneCamera::MakePerspective(16.0 / 9.0, 0.1, 1000.0, 50.0)));
+    ASSERT_TRUE(scene.SetActiveCamera("perspective"_str));
+    scene.SetTransparentSorting(true);
+
+    auto add = [&](ref<str> name,
+                   bool     depth_test,
+                   bool     depth_write,
+                   ref<str>
+                            input_texture,
+                   ref<str> output = ""_str) {
+        auto node     = Arc<owe::SceneNode>::make();
+        auto mesh     = Arc<owe::SceneMesh>::make();
+        auto material = GraphMaterial(input_texture.is_empty() ? usize() : usize(1));
+        material.name = String::make(name);
+        if (! input_texture.is_empty()) material.textures.push(String::make(input_texture));
+        material.SetDepthTest(depth_test);
+        material.SetDepthWrite(depth_write);
+        material.SetBlendMode(depth_write || ! output.is_empty() ? owe::BlendMode::Disable
+                                                                 : owe::BlendMode::Translucent);
+        mesh->AddMaterial(rstd::move(material));
+        owe::SceneMesh::Submesh submesh;
+        submesh.output_override = String::make(output);
+        mesh->Submeshes().push(rstd::move(submesh));
+        node->AddMesh(rstd::move(mesh));
+        scene.RootMut()->AppendChild(rstd::move(node));
+    };
+    add("translucent"_str, true, false, ""_str);
+    add("offscreen"_str, false, false, ""_str, "_rt_offscreen"_str);
+    add("opaque"_str, true, true, "_rt_offscreen"_str);
+    add("overlay"_str, false, false, "_rt_default"_str);
+
+    auto built = owe::BuildSceneRenderState(scene);
+    ASSERT_TRUE(built.is_ok());
+    auto graph = rstd::move(built).unwrap();
+    ASSERT_TRUE(graph.graph.compile().is_ok());
+    Vec<String> names;
+    for (auto id : graph.graph.inspect().order) {
+        const auto& name = graph.graph.passes()[usize(id)].name;
+        if (name == "translucent"_str || name == "offscreen"_str || name == "opaque"_str ||
+            name == "overlay"_str)
+            names.push(name.clone());
+    }
+    ASSERT_EQ(names.len(), usize(4));
+    EXPECT_EQ(names[usize(0)], "offscreen"_str);
+    EXPECT_EQ(names[usize(1)], "opaque"_str);
+    EXPECT_EQ(names[usize(2)], "translucent"_str);
+    EXPECT_EQ(names[usize(3)], "overlay"_str);
+}
+
 TEST(SceneRenderGraph, OrdersShadowAtlasWriterBeforeReceiver) {
     owe::Scene scene;
     scene.RegisterRenderTarget(String::make("_rt_default"_str),

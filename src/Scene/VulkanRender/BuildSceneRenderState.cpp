@@ -42,6 +42,7 @@ struct ExtraInfo {
     };
     Vec<DepthDraw>                   pending_depth_draws;
     Vec<vulkan::SceneDepthDrawOrder> depth_orders;
+    bool                             sort_transparent_depth { false };
     ExtraInfo(Scene& value, const RenderSceneSnapshot& snapshot)
         : graph(NextSceneRenderScope()),
           textures(u64(graph.data().scope)),
@@ -189,9 +190,12 @@ static ref<str> ResolveEffectTarget(const SceneNodeLayer& layer, const SceneEffe
     return layer.CompositeTarget();
 }
 
+static bool BlendsSceneColor(BlendMode mode) {
+    return mode == BlendMode::Translucent || mode == BlendMode::Additive;
+}
+
 static bool LoadsPreviousAttachment(BlendMode mode) {
-    return mode == BlendMode::Translucent || mode == BlendMode::Additive ||
-           mode == BlendMode::AlphaToCoverage;
+    return BlendsSceneColor(mode) || mode == BlendMode::AlphaToCoverage;
 }
 
 static void AddTextureCopy(ExtraInfo& extra, vulkan::SceneRenderTextureSpec in,
@@ -411,6 +415,7 @@ static bool SamplesRenderTarget(const SceneMaterial& material, ref<str> target) 
     return false;
 }
 
+static void            FlushDepthDraws(ExtraInfo& extra);
 static SceneNodeLayer* ToGraphPass(SceneNode* node, ref<str> output, ExtraInfo& extra,
                                    bool                defer_effect = false,
                                    SceneRenderViewKind render_view  = SceneRenderViewKind::Primary);
@@ -425,6 +430,9 @@ static void LoadGraphEffects(SceneNodeLayer* effs, ExtraInfo& extra) {
                 const auto& command = eff->commands[command_index++];
                 auto        source  = ResolveEffectTarget(*effs, command.src);
                 auto        target  = ResolveEffectTarget(*effs, command.dst);
+                if (extra.sort_transparent_depth &&
+                    (source == SpecTex_Default || target == SpecTex_Default))
+                    FlushDepthDraws(extra);
                 AddTextureCopy(
                     extra, MakeTextureDesc(extra, source), MakeTextureDesc(extra, target));
             }
@@ -492,6 +500,16 @@ static SceneNodeLayer* ToGraphPass(SceneNode* node, ref<str> output, ExtraInfo& 
         // shared RT that the main puppet pass samples via g_Texture8).
         ref<str> pass_output =
             submesh.output_override.is_empty() ? output : submesh.output_override.as_str();
+
+        // Offscreen producers and opaque depth writers need not drain the blended queue.
+        if (extra.sort_transparent_depth && ! extra.pending_depth_draws.is_empty()) {
+            const auto& pipeline      = material->Pipeline();
+            const bool  scene_overlay = pass_output == SpecTex_Default &&
+                                        (! pipeline.depth_test || ! pipeline.depth_write ||
+                                         BlendsSceneColor(pipeline.blend_mode));
+            if (scene_overlay || SamplesRenderTarget(*material, SpecTex_Default))
+                FlushDepthDraws(extra);
+        }
 
         EmitDraw(
             extra,
@@ -745,8 +763,7 @@ static Option<bool> DepthDrawKind(SceneNode& node, Scene& scene, bool primary_op
             return None();
         const bool writes = material.Pipeline().depth_write;
         const auto blend  = material.Pipeline().blend_mode;
-        if ((writes && (blend == BlendMode::Translucent || blend == BlendMode::Additive)) ||
-            (! writes && ! LoadsPreviousAttachment(blend)))
+        if ((writes && BlendsSceneColor(blend)) || (! writes && ! LoadsPreviousAttachment(blend)))
             return None();
         if (writes_depth.is_some() && *writes_depth != writes) return None();
         writes_depth = Some<bool>(writes);
@@ -756,8 +773,7 @@ static Option<bool> DepthDrawKind(SceneNode& node, Scene& scene, bool primary_op
         if (layer.PublishesOutput() || ! layer.PrefillNodes().is_empty() ||
             ! layer.FinalCamera().is_empty() || layer.FinalTarget() != SpecTex_Default ||
             ! layer.FinalDepthTest() || layer.FinalDepthWrite() != *writes_depth ||
-            (layer.FinalDepthWrite() && (layer.FinalBlend() == BlendMode::Translucent ||
-                                         layer.FinalBlend() == BlendMode::Additive)) ||
+            (layer.FinalDepthWrite() && BlendsSceneColor(layer.FinalBlend())) ||
             (! layer.FinalDepthWrite() && ! LoadsPreviousAttachment(layer.FinalBlend())))
             return None();
         layer.ResolveEffect(*scene.DefaultEffectMesh(), "effect"_str);
@@ -780,8 +796,8 @@ static Option<bool> DepthDrawKind(SceneNode& node, Scene& scene, bool primary_op
 }
 
 static void FlushDepthDraws(ExtraInfo& extra) {
-    auto& draws = extra.pending_depth_draws;
-    if (draws.is_empty()) return;
+    if (extra.pending_depth_draws.is_empty()) return;
+    auto draws = rstd::move(extra.pending_depth_draws);
     for (const auto& draw : draws) {
         if (draw.writes_depth) ToGraphPass(draw.node, SpecTex_Default, extra);
     }
@@ -818,7 +834,6 @@ static void FlushDepthDraws(ExtraInfo& extra) {
         begin = i + usize(1);
     }
     emit_blended(begin, draws.len());
-    draws.clear();
 }
 
 static void ConfigureNestedOutput(SceneNode* node, ref<str> output, ref<str> inherited_camera) {
@@ -887,7 +902,7 @@ static void EmitSceneNode(SceneNode* node, ref<str> inherited_output, ref<str> i
         wallpaper.is_some() ? scene.RenderGroupCamera(*wallpaper) : None<ref<str>>();
     if (emit && group_camera) {
         if (selection == SceneDrawSelection::PrimaryOpaque) return;
-        FlushDepthDraws(extra);
+        if (! extra.sort_transparent_depth) FlushDepthDraws(extra);
         ConfigureNestedOutput(node, node_output, inherited_camera);
         auto* effect_layer = ToGraphPass(node, node_output, extra, true);
         if (effect_layer == nullptr) {
@@ -906,7 +921,7 @@ static void EmitSceneNode(SceneNode* node, ref<str> inherited_output, ref<str> i
                           child_hidden);
         }
         if (effect_layer != nullptr && effect_layer->HasRenderEffects()) {
-            FlushDepthDraws(extra);
+            if (! extra.sort_transparent_depth) FlushDepthDraws(extra);
             LoadGraphEffects(effect_layer, extra);
         }
         return;
@@ -925,10 +940,10 @@ static void EmitSceneNode(SceneNode* node, ref<str> inherited_output, ref<str> i
             ConfigureNestedOutput(node, node_output, inherited_camera);
             if (node->Mesh() != nullptr) {
                 auto kind = primary_depth ? DepthDrawKind(*node, scene) : None<bool>();
-                if (kind.is_some()) {
+                if (kind.is_some() && (! extra.sort_transparent_depth || ! *kind)) {
                     extra.pending_depth_draws.push({ node, *kind });
                 } else {
-                    FlushDepthDraws(extra);
+                    if (! extra.sort_transparent_depth) FlushDepthDraws(extra);
                     ToGraphPass(node, node_output, extra);
                 }
             }
@@ -1117,6 +1132,7 @@ auto owe::BuildSceneRenderState(Scene& scene, const RenderSceneSnapshot& render_
     auto       camera = scene.ActiveCamera();
     const bool sort_transparent =
         scene.TransparentSorting() && camera && (*camera)->IsPerspective();
+    extra.sort_transparent_depth = sort_transparent;
     if (sort_transparent) {
         // Framebuffer effects in the blended scene need the opaque scene as their background.
         EmitSceneNode(root,
