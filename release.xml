@@ -1,3 +1,28 @@
+<release version="0.4.2" date="2026-12-01">
+  <description>
+    <p>Added:</p>
+    <ul>
+      <li>MPRIS v2 media events for scene wallpapers.</li>
+      <li>Puppet animation ended callbacks.</li>
+    </ul>
+    <p>Fixes:</p>
+    <ul>
+      <li>Fall back to CPU painting for web wallpapers on GPUs without Vulkan DRM format modifiers. #206 by @HarleyGaniere</li>
+      <li>Disable AMD DCC for CEF to restore web wallpaper frames on affected AMD GPUs. #203 by @wehrwolfmann</li>
+      <li>Correct SceneScript screenResolution and scripted camera path transforms.</li>
+      <li>Fix transparent depth ordering, puppet clipping batches and effect-pass alpha uniforms.</li>
+      <li>Fix puppet model parent chains, mesh flags and animation bindings.</li>
+      <li>Fix sampled texture bindings for multipage sprites.</li>
+      <li>Correct world-space particle origins, follow transforms and rope trail sampling.</li>
+    </ul>
+    <p>Improved:</p>
+    <ul>
+      <li>Keep the web renderer loop aligned with the target frame rate. #204 by @wehrwolfmann</li>
+      <li>Optimize particle emission and lifecycle updates with SIMD processing.</li>
+    </ul>
+  </description>
+</release>
+
 <release version="0.4.1" date="2026-11-26">
   <description>
     <p>Added:</p>
