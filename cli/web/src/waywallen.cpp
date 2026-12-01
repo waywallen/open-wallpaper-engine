@@ -760,6 +760,14 @@ int run(int argc, char** argv) {
         die(rstd::format("acquire CEF profile: {}", acquired_profile.unwrap_err()).as_str());
     }
     profile = Some(acquired_profile.unwrap());
+    if (opts.shared_texture_enabled && ! producer.HasDrmModifierExt()) {
+        // CEF pads its linear DMA-BUFs (e.g. 1920 -> 2048 pixels), and without explicit modifier
+        // support Vulkan cannot import a pitch that differs from the packed one. Paint on the CPU
+        // instead of rejecting every frame.
+        rstd_info("waywallen-weweb-renderer: GPU lacks VK_EXT_image_drm_format_modifier, "
+                  "using CPU paint instead of shared textures");
+        opts.shared_texture_enabled = false;
+    }
     weweb::BrowserHost::InitOptions ho;
     ho.resources_dir = exe_dir.clone();
     ho.locales_dir   = exe_dir.join("locales"_str);

@@ -46,6 +46,10 @@ public:
     const uint8_t* DeviceUuid() const { return device_uuid_; }
     const uint8_t* DriverUuid() const { return driver_uuid_; }
 
+    // True when the device exposes VK_EXT_image_drm_format_modifier. Without it, CEF DMA-BUFs
+    // can only be imported when their row pitch happens to equal the tightly packed one.
+    bool HasDrmModifierExt() const { return have_modifier_ext_; }
+
     Option<::weweb::DmaBufImage> Import(const ::weweb::DmaBufFrame& frame);
 
     // Record vkCmdBlitImage `imp.image → slot_image` (scaled to
