@@ -213,7 +213,7 @@ private:
     auto NextRandomGap() const -> u64 {
         const auto lo      = double(m_config.mintime.to_primitive());
         const auto hi      = double(m_config.maxtime.to_primitive());
-        const auto seconds = lo == hi ? lo : Random::get<double>(lo, hi);
+        const auto seconds = Random::get(lo, hi);
         const auto frames  = f64(seconds * m_desc.sample_rate.to_primitive()).ceil().to_primitive();
         if (frames >= double(u64::MAX.to_primitive())) return u64::MAX;
         return u64(static_cast<rstd::uint64_t>(frames));
@@ -293,11 +293,8 @@ private:
     }
     u32 SelectStartIndex(u32 n) {
         if (n == u32()) return u32();
-        if (m_config.mode == PlaybackMode::Random) {
-            return u32(Random::get<uint32_t>(0, (n - u32(1)).to_primitive()));
-        }
-        if (m_config.mode == PlaybackMode::Single) {
-            return u32(Random::get<uint32_t>(0, (n - u32(1)).to_primitive()));
+        if (m_config.mode == PlaybackMode::Random || m_config.mode == PlaybackMode::Single) {
+            return Random::get(u32(), n - u32(1));
         }
         u32 idx    = m_curIndex;
         m_curIndex = (m_curIndex + u32(1)) % n;

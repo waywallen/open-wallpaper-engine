@@ -1389,8 +1389,7 @@ void SceneCameraPath::CaptureQueueBase() {
 void SceneCameraPath::SelectQueueClip(bool initial) {
     if (queue.is_empty()) return;
     if (queue_mode == SceneCameraPathQueueMode::Random) {
-        queue_index =
-            usize(Random::get<unsigned>(0, rstd::as_cast<unsigned>(queue.len() - usize(1))));
+        queue_index = Random::get(usize(), queue.len() - usize(1));
     } else if (initial) {
         queue_index = usize();
     } else {

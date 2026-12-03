@@ -637,8 +637,7 @@ void SceneRenderController::on(RenderMsg::SetScene_payload&& m) {
     auto load_bench = loadBenchView();
     auto load_span  = SceneLoadSpan(load_bench, &SceneLoadProbeIds::render_load);
     if (m.random_seed.is_some()) {
-        using Seed = decltype(Random::max());
-        Random::seed(static_cast<Seed>(m.random_seed->to_primitive()));
+        Random::seed(*m.random_seed);
     }
     detachSceneAudioResponseDemandCallback();
     m_pipeline = None();
@@ -1280,8 +1279,7 @@ void SceneRuntimeController::loadScene() {
     };
 
     if (m_config.random_seed.is_some()) {
-        using Seed = decltype(Random::max());
-        Random::seed(static_cast<Seed>(m_config.random_seed->to_primitive()));
+        Random::seed(*m_config.random_seed);
     }
 
     rstd_info("loading scene: {}", m_config.source_pkg_path.as_path().to_string_lossy());

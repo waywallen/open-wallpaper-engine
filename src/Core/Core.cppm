@@ -1,7 +1,3 @@
-module;
-
-#include "effolkronium/random.hpp"
-
 export module wescene.core;
 import rstd;
 
@@ -92,7 +88,14 @@ struct EqualVisitor {
 
 } // namespace visitor
 
-// Random
-using Random = effolkronium::random_thread_local;
+struct Random {
+    Random() = delete;
+
+    static void seed(u64 value);
+    static auto get(float first, float last) -> float;
+    static auto get(double first, double last) -> double;
+    static auto get(u32 first, u32 last) -> u32;
+    static auto get(usize first, usize last) -> usize;
+};
 
 } // namespace owe
