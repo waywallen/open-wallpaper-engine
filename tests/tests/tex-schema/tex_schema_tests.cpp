@@ -488,7 +488,7 @@ TEST(TexSchema, ProductionParseHeaderAgreesWithMip0Reader) {
 // ParseHeader never reaches:
 //
 //   * texb >= 2 LZ4 decompression
-//   * texb >= 3 stbi_load_from_memory image-container decode
+//   * texb >= 3 image-container decode through wavsen
 //   * texb >= 3 raw memcpy (image_type == UNKNOWN, not a container)
 //   * The DetectEmbeddedImageType magic-bytes fallback that was added
 //     for PKGV0022+ assets shipping containerised PNG/JPEG with

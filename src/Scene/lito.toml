@@ -8,7 +8,6 @@ name = "owe-scene"
 module = "wescene"
 archive = "owe-scene"
 sources = [
-  "third_party/stb_image.cppm",
   "src/Scene/Audio/SceneAudioResponse.cppm",
   "src/Scene/Audio/SceneAudioResponse.cpp",
   "src/Scene/Audio/SpatialSoundMixer.cppm",

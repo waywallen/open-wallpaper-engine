@@ -469,7 +469,7 @@ dependencies = [
 [[packages]]
 name = "wavsen"
 version = "0.1.0"
-source = "git+https://github.com/hypengw/wavsen.git#2a810450ab10ff44945e0d8643643950517fcfd4"
+source = "git+https://github.com/hypengw/wavsen.git#f93eb1685645be9f7299486a369af012791f6aa5"
 dependencies = [
   "rstd-core",
   "rstd-dlopn",

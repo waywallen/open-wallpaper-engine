@@ -11,8 +11,8 @@ import rstd.log;
 import wescene.utils;
 import wescene.scene;
 import wescene.pkg_asset_version;
-import wescene.stb_image;
 import wescene.json;
+import wavsen.image;
 import wavsen.video;
 
 using rstd::mem::memcmp;
@@ -90,31 +90,30 @@ auto CloneImageResult(const Result<Arc<Image>, ImageParseError>& result)
     return Err(ImageParseError { .kind = error.kind, .message = error.message.clone() });
 }
 
-// Magic-bytes sniffer used as a fallback when the .tex header's
-// `image_type` slot says UNKNOWN but the body is actually an embedded
-// image container. Some PKGV0022+ assets ship this way (the texture's
-// declared image_type is -1 even though the LZ4-decompressed payload
-// is a self-contained PNG/JPEG). Without this fallback the body bytes
-// are memcpy'd into a "raw RGBA8" slot, which decodes to garbage and
-// the wallpaper renders as a flat clear-color screen.
-ImageType DetectEmbeddedImageType(const unsigned char* data, rstd::size_t size) {
-    if (size >= 8 && memcmp(data, "\x89PNG\r\n\x1a\n", rstd::usize(8)) == 0) return ImageType::PNG;
-    if (size >= 3 && data[0] == 0xff && data[1] == 0xd8 && data[2] == 0xff) return ImageType::JPEG;
-    if (size >= 6 && (memcmp(data, "GIF87a", rstd::usize(6)) == 0 ||
-                      memcmp(data, "GIF89a", rstd::usize(6)) == 0))
-        return ImageType::GIF;
-    if (size >= 2 && data[0] == 'B' && data[1] == 'M') return ImageType::BMP;
-    if (size >= 4 && ((data[0] == 'I' && data[1] == 'I' && data[2] == 0x2a && data[3] == 0x00) ||
-                      (data[0] == 'M' && data[1] == 'M' && data[2] == 0x00 && data[3] == 0x2a)))
-        return ImageType::TIFF;
-    // ISO BMFF / MP4 / MOV / 3GP — "....ftyp...." at offset 4. WE's scene
-    // wallpapers can inline an H.264/AAC mp4 here; the renderer side
-    // hands the bytes to wavsen::video::VideoDecoder.
+ImageType DetectEmbeddedVideo(const unsigned char* data, rstd::size_t size) {
     if (size >= 12 && memcmp(data + 4, "ftyp", rstd::usize(4)) == 0) return ImageType::VIDEO;
     // Matroska / WebM EBML header.
     if (size >= 4 && data[0] == 0x1A && data[1] == 0x45 && data[2] == 0xDF && data[3] == 0xA3)
         return ImageType::VIDEO;
     return ImageType::UNKNOWN;
+}
+
+auto ImageTypeForFormat(wavsen::image::ImageFormat format) -> Option<ImageType> {
+    using Format = wavsen::image::ImageFormat;
+    switch (format) {
+    case Format::Jpeg: return Some(ImageType::JPEG);
+    case Format::Png: return Some(ImageType::PNG);
+    case Format::Bmp: return Some(ImageType::BMP);
+    case Format::Gif: return Some(ImageType::GIF);
+    case Format::Targa: return Some(ImageType::TARGA);
+    case Format::Pgm: return Some(ImageType::PGM);
+    case Format::Ppm: return Some(ImageType::PPM);
+    case Format::Psd: return Some(ImageType::PSD);
+    case Format::Hdr: return Some(ImageType::HDR);
+    case Format::Tiff: return Some(ImageType::TIFF);
+    case Format::SoftimagePic: return None();
+    }
+    return None();
 }
 
 TextureFormat ToTexFormate(int type) {
@@ -158,10 +157,54 @@ auto ImageAllocationError(ref<str> name) -> ImageParseError {
              .message = rstd::format("texture {} allocation failed", name) };
 }
 
-auto DecoderError(ref<str> name, stb::Error error) -> ImageParseError {
-    if (error == stb::Error::OutOfMemory) return ImageAllocationError(name);
+auto ImageDecoderError(ref<str> name, wavsen::image::Error error) -> ImageParseError {
+    if (error == wavsen::image::Error::ResourceLimit) return ImageAllocationError(name);
+    ref<str> reason = "decode failed"_str;
+    switch (error) {
+    case wavsen::image::Error::InvalidInput: reason = "invalid image data"_str; break;
+    case wavsen::image::Error::Unsupported: reason = "unsupported image format"_str; break;
+    case wavsen::image::Error::Cancelled: reason = "image loading cancelled"_str; break;
+    case wavsen::image::Error::Io: reason = "image read failed"_str; break;
+    default: break;
+    }
     return { .kind    = ImageParseErrorKind::DecodeFailed,
-             .message = rstd::format("decode image {} failed", name) };
+             .message = rstd::format("image {}: {}", name, reason) };
+}
+
+auto ImageLimits() -> wavsen::image::Limits {
+    wavsen::image::Limits limits;
+    limits.encoded_bytes = u64(i32::MAX.to_primitive());
+    limits.source_pixels = u64(i32::MAX.to_primitive() / 4);
+    limits.output_bytes  = u64(i32::MAX.to_primitive());
+    return limits;
+}
+
+auto DecodePixels(const wavsen::image::PreparedImage& input, ref<str> name,
+                  const TextureMemoryOptions& memory)
+    -> Result<wavsen::image::DecodedImage, ImageParseError> {
+    auto budget = wavsen::image::Budget::try_make(usize::MAX, memory.bytes.clone());
+    if (budget.is_err()) return Err(ImageAllocationError(name));
+    auto cancel = wavsen::image::Cancellation::make();
+    if (cancel.is_err()) return Err(ImageDecoderError(name, cancel.unwrap_err()));
+    auto result = input.decode(rstd::move(budget).unwrap(), *cancel);
+    if (result.is_err()) return Err(ImageDecoderError(name, result.unwrap_err()));
+    return Ok(rstd::move(result).unwrap());
+}
+
+void AssignPixels(ImageData& mip, wavsen::image::DecodedImage pixels,
+                  Option<Arc<DecodedImageLease>>&          lease,
+                  const Arc<Mutex<ImageDecodeStatistics>>& statistics) {
+    const auto size = u64(pixels.width.to_primitive()) * u64(pixels.height.to_primitive()) * u64(4);
+    auto*      data = pixels.pixels.data_mut();
+    mip.data        = OwnDecodedPixels(
+        data,
+        size,
+        [hold = Some(rstd::move(pixels.pixels))](rstd::uint8_t*) mutable {
+            (void)hold.take();
+        },
+        lease,
+        statistics);
+    mip.size = isize(size.to_primitive());
 }
 
 auto ReadTextureBytes(fs::BinaryReader& reader, ref<str> name, const TextureMemoryOptions& memory)
@@ -176,11 +219,9 @@ auto ReadTextureBytes(fs::BinaryReader& reader, ref<str> name, const TextureMemo
     return Ok(rstd::move(input).unwrap());
 }
 
-auto ReadMipBytes(rstd::io::ReadRange source, bool compressed, int decoded_size, ref<str> name,
-                  const TextureMemoryOptions& memory) -> Result<TextureBytes, ImageParseError> {
-    fs::BinaryReader reader(rstd::move(source));
-    auto             input = rstd_try(ReadTextureBytes(reader, name, memory));
-    if (! compressed) return Ok(rstd::move(input));
+auto DecompressMipBytes(TextureBytes input, int decoded_size, ref<str> name,
+                        const TextureMemoryOptions& memory)
+    -> Result<TextureBytes, ImageParseError> {
     if (decoded_size < 0 || input.len() > usize(i32::MAX.to_primitive()))
         return Err(InvalidTextureData(name, "LZ4 size"_str));
     auto output = TextureBytes::new_in(memory.bytes.clone());
@@ -196,72 +237,77 @@ auto ReadMipBytes(rstd::io::ReadRange source, bool compressed, int decoded_size,
     return Ok(rstd::move(output));
 }
 
-constexpr stb::Callbacks ImageCallbacks {
-    [](void* user, char* data, int size) -> int {
-        return static_cast<int>(static_cast<fs::BinaryReader*>(user)->Read(data, size));
-    },
-    [](void* user, int count) {
-        (void)static_cast<fs::BinaryReader*>(user)->SeekCur(count);
-    },
-    [](void* user) -> int {
-        return static_cast<fs::BinaryReader*>(user)->remaining() == u64();
-    },
+auto ReadMipBytes(rstd::io::ReadRange source, bool compressed, int decoded_size, ref<str> name,
+                  const TextureMemoryOptions& memory) -> Result<TextureBytes, ImageParseError> {
+    fs::BinaryReader reader(rstd::move(source));
+    auto             input = rstd_try(ReadTextureBytes(reader, name, memory));
+    if (! compressed) return Ok(rstd::move(input));
+    return DecompressMipBytes(rstd::move(input), decoded_size, name, memory);
+}
+
+struct MipDescription {
+    ImageType                            type;
+    Option<wavsen::image::PreparedImage> image;
 };
 
 auto DescribeMip(rstd::io::ReadRange source, bool compressed, int decoded_size, ImageType declared,
                  int width, int height, ref<str> name, const TextureMemoryOptions& memory)
-    -> Result<ImageType, ImageParseError> {
+    -> Result<MipDescription, ImageParseError> {
     fs::BinaryReader reader(source.clone());
     auto             stored = TextureBytes::new_in(memory.bytes.clone());
     auto             prefix = TextureBytes::new_in(memory.bytes.clone());
-    stb::Decoder     decoder(memory.bytes.clone());
     if (compressed) {
         stored = rstd_try(ReadTextureBytes(reader, name, memory));
         if (stored.len() > usize(i32::MAX.to_primitive()) || decoded_size < 0)
             return Err(InvalidTextureData(name, "LZ4 size"_str));
     }
-    int limit = compressed ? rstd::min(decoded_size, 128) : 16;
-    for (;;) {
-        if (prefix.try_reserve_exact(usize(limit) - prefix.len()).is_err())
-            return Err(ImageAllocationError(name));
-        prefix.resize(usize(limit), u8());
-        int size;
-        if (compressed) {
-            size = LZ4_decompress_safe_partial(reinterpret_cast<const char*>(stored.data()),
-                                               reinterpret_cast<char*>(prefix.data()),
-                                               static_cast<int>(stored.len().to_primitive()),
-                                               limit,
-                                               limit);
-            if (size < 0) return Err(InvalidTextureData(name, "LZ4 header"_str));
-        } else {
-            size = static_cast<int>(reader.Read(prefix.data(), limit));
-            reader.Rewind();
-        }
-        auto type = declared == ImageType::UNKNOWN
-                        ? DetectEmbeddedImageType(
-                              reinterpret_cast<const unsigned char*>(prefix.data()), size)
-                        : declared;
-        if (type == ImageType::UNKNOWN) return Ok(type);
-        if (type == ImageType::VIDEO) {
-            if (compressed) return Err(InvalidTextureData(name, "compressed video"_str));
-            return Ok(type);
-        }
-        auto metadata =
-            compressed
-                ? decoder.InfoMemory(reinterpret_cast<const unsigned char*>(prefix.data()), size)
-                : decoder.InfoCallbacks(ImageCallbacks, &reader);
-        if (metadata.is_err() && metadata.as_ref().unwrap_err() == stb::Error::OutOfMemory)
-            return Err(ImageAllocationError(name));
-        if (metadata.is_ok()) {
-            auto w = metadata->width, h = metadata->height;
-            if (w != width || h != height || i64(w) * i64(h) > i64(i32::MAX.to_primitive() / 4))
-                return Err(InvalidTextureData(name, "container extent"_str));
-            return Ok(type);
-        }
-        if (! compressed || limit == decoded_size || size < limit)
-            return Err(InvalidTextureData(name, "container header"_str));
-        limit = limit > decoded_size / 2 ? decoded_size : limit * 2;
+    int limit = compressed ? rstd::min(decoded_size, 16) : 16;
+    if (prefix.try_reserve_exact(usize(limit) - prefix.len()).is_err())
+        return Err(ImageAllocationError(name));
+    prefix.resize(usize(limit), u8());
+    int size;
+    if (compressed) {
+        size = LZ4_decompress_safe_partial(reinterpret_cast<const char*>(stored.data()),
+                                           reinterpret_cast<char*>(prefix.data()),
+                                           static_cast<int>(stored.len().to_primitive()),
+                                           limit,
+                                           limit);
+        if (size < 0) return Err(InvalidTextureData(name, "LZ4 header"_str));
+    } else {
+        size = static_cast<int>(reader.Read(prefix.data(), limit));
+        reader.Rewind();
     }
+    auto type = declared;
+    if (type == ImageType::UNKNOWN) {
+        type = DetectEmbeddedVideo(reinterpret_cast<const unsigned char*>(prefix.data()), size);
+        if (type == ImageType::UNKNOWN && ! wavsen::image::PreparedImage::identify(
+                                              prefix.as_slice().subslice(usize(), usize(size))))
+            return Ok(MipDescription { type });
+    }
+    if (type == ImageType::VIDEO) {
+        if (compressed) return Err(InvalidTextureData(name, "compressed video"_str));
+        return Ok(MipDescription { type });
+    }
+    auto input = wavsen::image::Source::reader(source.clone());
+    if (compressed) {
+        auto bytes = rstd_try(DecompressMipBytes(rstd::move(stored), decoded_size, name, memory));
+        auto owned = wavsen::image::Source::memory(rstd::bytes::Bytes::from_vec(rstd::move(bytes)));
+        if (owned.is_err()) return Err(ImageDecoderError(name, owned.unwrap_err()));
+        input = rstd::move(owned).unwrap();
+    }
+    auto cancel = wavsen::image::Cancellation::make();
+    if (cancel.is_err()) return Err(ImageDecoderError(name, cancel.unwrap_err()));
+    auto image = wavsen::image::PreparedImage::open(rstd::move(input), *cancel, ImageLimits());
+    if (image.is_err()) return Err(ImageDecoderError(name, image.unwrap_err()));
+    if (type == ImageType::UNKNOWN) {
+        auto mapped = ImageTypeForFormat(image->format());
+        if (! mapped) return Err(ImageDecoderError(name, wavsen::image::Error::Unsupported));
+        type = *mapped;
+    }
+    const auto info = image->info();
+    if (info.width != u32(width) || info.height != u32(height))
+        return Err(InvalidTextureData(name, "container extent"_str));
+    return Ok(MipDescription { type, Some(rstd::move(image).unwrap()) });
 }
 
 bool SkipTextureBytes(fs::BinaryReader& file, rstd::uint32_t size) {
@@ -310,7 +356,7 @@ auto SelectConditionalVideo(fs::BinaryReader& file, const rstd::io::ReadRange& i
             fs::BinaryReader reader(source.clone());
             unsigned char    prefix[16] {};
             const auto       n = reader.Read(prefix, sizeof(prefix));
-            if (DetectEmbeddedImageType(prefix, static_cast<int>(n)) == ImageType::VIDEO)
+            if (DetectEmbeddedVideo(prefix, static_cast<int>(n)) == ImageType::VIDEO)
                 selected = Some(rstd::move(source));
             else
                 unsupported = true;
@@ -464,7 +510,7 @@ Option<CString> ExternalImagePath(ref<str> name) {
     }
     auto decoded = PercentDecode(path);
     auto bytes   = decoded.is_some() ? rstd::move(*decoded) : Vec<u8>::from(path.as_bytes());
-    // Filesystem and stb previously consumed the path through a terminating NUL.
+    // Preserve the existing terminating-NUL path behavior.
     for (usize i {}; i < bytes.len(); ++i) {
         if (bytes[i] == u8()) {
             bytes.truncate(i);
@@ -474,22 +520,14 @@ Option<CString> ExternalImagePath(ref<str> name) {
     return Some(CString::make(rstd::move(bytes)).unwrap());
 }
 
-Option<CString> ResolveExternalImagePath(ref<str> name) {
-    auto path = ExternalImagePath(name);
-    if (! path) return None();
-    auto metadata = rstd::fs::metadata(fs::Path(OsStrExt::from_bytes(path->as_ref().to_bytes())));
-    if (metadata.is_err() || ! metadata->is_file()) return None();
-    return path;
-}
-
-ImageHeader MakeExternalImageHeader(int width, int height) {
+ImageHeader MakeExternalImageHeader(int width, int height, ImageType type) {
     ImageHeader header;
     header.width     = width;
     header.height    = height;
     header.mapWidth  = width;
     header.mapHeight = height;
     header.format    = TextureFormat::RGBA8;
-    header.type      = ImageType::PNG;
+    header.type      = type;
     header.count     = 1;
     header.sample    = TextureSample { TextureWrap::CLAMP_TO_EDGE,
                                        TextureWrap::CLAMP_TO_EDGE,
@@ -498,110 +536,80 @@ ImageHeader MakeExternalImageHeader(int width, int height) {
     SetHeaderPow2(header, width, height);
     return header;
 }
-
-bool IsExternalVideo(const CString& path) {
-    auto reader = fs::OpenPhysicalBinary(fs::Path(OsStrExt::from_bytes(path.as_ref().to_bytes())));
-    if (reader.is_err()) return false;
-    unsigned char prefix[12] {};
-    // GIFs go the same way: the still-image decoder would only show their first frame.
-    auto type = DetectEmbeddedImageType(prefix, reader->Read(prefix, sizeof(prefix)));
-    return type == ImageType::VIDEO || type == ImageType::GIF;
-}
-
-// Presets can bind a scenetexture property to a video file. It has no .tex header, so the
-// extent comes from the media itself.
-auto ExternalVideoHeader(ref<str> key, const CString& path)
-    -> Result<ImageHeader, ImageParseError> {
-    auto failed = [&] {
-        return ImageParseError {
-            .kind    = ImageParseErrorKind::DecodeFailed,
-            .message = rstd::format("read external video header {} failed", key),
-        };
-    };
-    auto text = path.as_ref().to_str();
-    if (text.is_err()) return Err(failed());
-    auto probe = wavsen::video::VideoDecoder::probe_native(*text);
-    if (probe.is_err()) return Err(failed());
-    auto width = probe->width.to_primitive(), height = probe->height.to_primitive();
-    if (width == 0 || height == 0 || width > 16384 || height > 16384) return Err(failed());
-    auto header = MakeExternalImageHeader(static_cast<int>(width), static_cast<int>(height));
-    header.type = ImageType::VIDEO;
-    return Ok(rstd::move(header));
-}
-
-auto ParseExternalVideo(ref<str> key, const CString& path) -> Result<Arc<Image>, ImageParseError> {
-    auto header = rstd_try(ExternalVideoHeader(key, path));
-    auto failed = [&] {
-        return ImageParseError {
-            .kind    = ImageParseErrorKind::DecodeFailed,
-            .message = rstd::format("open external video {} failed", key),
-        };
-    };
-    auto file = rstd::fs::File::open(fs::Path(OsStrExt::from_bytes(path.as_ref().to_bytes())));
-    if (file.is_err()) return Err(failed());
-    auto metadata = file->metadata();
-    if (metadata.is_err()) return Err(failed());
-    auto source = rstd::io::SharedReadAt::make(rstd::move(file).unwrap());
-    auto range  = rstd::io::ReadRange::make(rstd::move(source), u64(), metadata->len());
-    if (range.is_err()) return Err(failed());
-
-    auto image          = Arc<Image>::make();
-    image->content->key = String::make(key);
-    image->header       = rstd::move(header);
-    vrento::Image::Slot slot;
-    slot.width  = image->header.width;
-    slot.height = image->header.height;
-    ImageData mip { .width = slot.width, .height = slot.height };
-    mip.video_source = Some(rstd::move(range).unwrap());
-    slot.mipmaps.push(rstd::move(mip));
-    image->content->slots.push(rstd::move(slot));
-    image->FinalizeContent();
-    return Ok(rstd::move(image));
-}
-
-auto ParseExternalImage(ref<str> key, const CString& path,
-                        const Arc<Mutex<ImageDecodeStatistics>>& statistics,
-                        const TextureMemoryOptions& memory) -> Result<Arc<Image>, ImageParseError> {
-    if (IsExternalVideo(path)) return ParseExternalVideo(key, path);
-    stb::Decoder decoder(memory.bytes.clone());
-    auto         result = decoder.LoadFile(path.as_ref().as_ptr());
-    if (result.is_err()) return Err(DecoderError(key, result.unwrap_err()));
-    auto pixels = rstd::move(result).unwrap();
-    auto width = pixels.info.width, height = pixels.info.height;
-    if (width <= 0 || height <= 0 || i64(width) * i64(height) > i64(i32::MAX.to_primitive() / 4)) {
-        return Err(ImageParseError {
-            .kind    = ImageParseErrorKind::DecodeFailed,
-            .message = rstd::format("decode external image {} failed", key),
-        });
-    }
-
-    auto img_ptr          = Arc<Image>::make();
-    img_ptr->content->key = String::make(key);
-    img_ptr->header       = MakeExternalImageHeader(width, height);
-    img_ptr->content->slots.push(vrento::Image::Slot {});
-    auto& slot  = img_ptr->content->slots[usize(0)];
-    slot.width  = width;
-    slot.height = height;
-    slot.mipmaps.push(ImageData {});
-    auto& mipmap  = slot.mipmaps[usize(0)];
-    mipmap.width  = width;
-    mipmap.height = height;
-    mipmap.size   = isize(static_cast<rstd::ptrdiff_t>(width * height * 4));
-    Option<Arc<DecodedImageLease>> lease;
-    auto*                          pixel_data = pixels.data();
-    mipmap.data                               = OwnDecodedPixels(
-        pixel_data,
-        u64(rstd::uint64_t(width) * height * 4),
-        [pixels = rstd::move(pixels)](rstd::uint8_t*) mutable {
-            pixels.reset();
-        },
-        lease,
-        statistics);
-    img_ptr->FinalizeContent();
-    return Ok(rstd::move(img_ptr));
-}
-
 } // namespace
+
+auto TexImageParser::PrepareExternal(ref<str> name, const CString& path, bool consume) const
+    -> Result<Arc<PreparedImage>, ImageParseError> {
+    auto cache    = m_external->lock().unwrap_unchecked();
+    auto previous = cache->remove(name);
+    auto file     = rstd::fs::File::open(fs::Path(OsStrExt::from_bytes(path.as_ref().to_bytes())));
+    if (file.is_err()) return Err(ImageDecoderError(name, wavsen::image::Error::Io));
+    auto metadata = file->metadata();
+    if (metadata.is_err() || ! metadata->is_file())
+        return Err(ImageDecoderError(name, wavsen::image::Error::Io));
+    auto                     modified = metadata->modified();
+    Option<ExternalRevision> revision;
+    if (modified.is_ok()) {
+        revision =
+            Some(ExternalRevision { metadata->dev(), metadata->ino(), metadata->len(), *modified });
+        if (previous && previous->revision == *revision) {
+            auto image = previous->image.clone();
+            if (! consume) (void)cache->insert(String::make(name), previous.take().unwrap());
+            return Ok(rstd::move(image));
+        }
+    }
+    auto owner = rstd::io::SharedReadAt::try_make(rstd::move(file).unwrap());
+    if (owner.is_err()) return Err(ImageAllocationError(name));
+    auto range = rstd::io::ReadRange::make(rstd::move(owner).unwrap(), u64(), metadata->len());
+    if (range.is_err()) return Err(ImageDecoderError(name, wavsen::image::Error::InvalidInput));
+    PreparedMip      mip { .source = rstd::move(range).unwrap() };
+    fs::BinaryReader reader(mip.source.clone());
+    unsigned char    prefix[12] {};
+    const auto       size = reader.Read(prefix, sizeof(prefix));
+    mip.type              = DetectEmbeddedVideo(prefix, size);
+    if (mip.type == ImageType::VIDEO) {
+        auto text = path.as_ref().to_str();
+        if (text.is_err()) return Err(InvalidTextureData(name, "video path"_str));
+        auto probe = wavsen::video::VideoDecoder::probe_native(*text);
+        if (probe.is_err())
+            return Err(ImageParseError {
+                .kind    = ImageParseErrorKind::DecodeFailed,
+                .message = rstd::format("read external video header {} failed", name),
+            });
+        mip.width  = probe->width.to_primitive();
+        mip.height = probe->height.to_primitive();
+    } else {
+        auto cancel = wavsen::image::Cancellation::make();
+        if (cancel.is_err()) return Err(ImageDecoderError(name, cancel.unwrap_err()));
+        auto image = wavsen::image::PreparedImage::open(
+            wavsen::image::Source::reader(mip.source.clone()), *cancel, ImageLimits());
+        if (image.is_err()) return Err(ImageDecoderError(name, image.unwrap_err()));
+        const auto info = image->info();
+        mip.width       = info.width.to_primitive();
+        mip.height      = info.height.to_primitive();
+        if (image->format() == wavsen::image::ImageFormat::Gif) {
+            // External GIFs need playback instead of a single decoded frame.
+            mip.type = ImageType::VIDEO;
+        } else {
+            mip.type  = ImageType::PNG;
+            mip.image = Some(rstd::move(image).unwrap());
+        }
+    }
+    if (mip.type == ImageType::VIDEO &&
+        (mip.width <= 0 || mip.height <= 0 || mip.width > 16384 || mip.height > 16384))
+        return Err(InvalidTextureData(name, "video extent"_str));
+
+    auto prepared                = Arc<PreparedImage>::make();
+    prepared->description.header = MakeExternalImageHeader(mip.width, mip.height, mip.type);
+    prepared->description.slots.push({ mip.width, mip.height, usize(1) });
+    Vec<PreparedMip> mips;
+    mips.push(rstd::move(mip));
+    prepared->slots.push(rstd::move(mips));
+    if (revision && ! consume)
+        (void)cache->insert(String::make(name),
+                            PreparedExternalImage { *revision, prepared.clone() });
+    return Ok(rstd::move(prepared));
+}
 
 auto TexImageParser::Retention(ref<str> name) const -> ImageRetention {
     return ExternalImagePath(name) ? ImageRetention::Source : ImageRetention::Parser;
@@ -620,7 +628,7 @@ auto TexImageParser::Parse(ref<str> name) const -> Result<Arc<Image>, ImageParse
         }
         return result;
     };
-    if (ResolveExternalImagePath(name)) return decode();
+    if (ExternalImagePath(name)) return decode();
     // Package content is immutable for the lifetime of this parser snapshot.
     auto cell = [&] {
         auto cache = m_images->lock().unwrap_unchecked();
@@ -695,9 +703,7 @@ auto TexImageParser::Parse(ref<str> name) const -> Result<Arc<Image>, ImageParse
 }
 
 auto TexImageParser::Decode(ref<str> name) const -> Result<Arc<Image>, ImageParseError> {
-    if (auto path = ResolveExternalImagePath(name))
-        return ParseExternalImage(name, *path, m_statistics, m_memory);
-    auto                           prepared = rstd_try(Prepare(name));
+    auto                           prepared = rstd_try(Prepare(name, true));
     auto                           image    = Arc<Image>::make();
     Option<Arc<DecodedImageLease>> lease;
     image->content->key = String::make(name);
@@ -712,44 +718,25 @@ auto TexImageParser::Decode(ref<str> name) const -> Result<Arc<Image>, ImagePars
             ImageData mip { .width = source.width, .height = source.height };
             if (source.type == ImageType::VIDEO) {
                 mip.video_source = Some(source.source.clone());
+            } else if (source.image) {
+                auto pixels = rstd_try(DecodePixels(*source.image, name, m_memory));
+                if (pixels.width != u32(source.width) || pixels.height != u32(source.height))
+                    return Err(InvalidTextureData(name, "decoded extent"_str));
+                AssignPixels(mip, rstd::move(pixels), lease, m_statistics);
             } else {
-                auto bytes = rstd_try(ReadMipBytes(
+                auto  bytes   = rstd_try(ReadMipBytes(
                     source.source.clone(), source.compressed, source.decoded_size, name, m_memory));
-                if (source.type != ImageType::UNKNOWN) {
-                    if (bytes.len() > usize(i32::MAX.to_primitive()))
-                        return Err(InvalidTextureData(name, "container size"_str));
-                    stb::Decoder decoder(m_memory.bytes.clone());
-                    auto         result =
-                        decoder.LoadMemory(reinterpret_cast<const unsigned char*>(bytes.data()),
-                                           static_cast<int>(bytes.len().to_primitive()));
-                    if (result.is_err()) return Err(DecoderError(name, result.unwrap_err()));
-                    auto  pixels = rstd::move(result).unwrap();
-                    auto  width = pixels.info.width, height = pixels.info.height;
-                    auto* pixel_data = pixels.data();
-                    mip.data         = OwnDecodedPixels(
-                        pixel_data,
-                        u64(rstd::uint64_t(width) * height * 4),
-                        [pixels = rstd::move(pixels)](rstd::uint8_t*) mutable {
-                            pixels.reset();
-                        },
-                        lease,
-                        m_statistics);
-                    if (width != source.width || height != source.height)
-                        return Err(InvalidTextureData(name, "decoded extent"_str));
-                    mip.size = isize(rstd::ptrdiff_t(width) * height * 4);
-                } else {
-                    auto  size    = bytes.len().to_primitive();
-                    auto* pointer = reinterpret_cast<rstd::uint8_t*>(bytes.data());
-                    mip.data      = OwnDecodedPixels(
-                        pointer,
-                        u64(size),
-                        [bytes = rstd::move(bytes)](rstd::uint8_t*) mutable {
-                            bytes = TextureBytes::new_in(bytes.allocator().clone());
-                        },
-                        lease,
-                        m_statistics);
-                    mip.size = isize(size);
-                }
+                auto  size    = bytes.len().to_primitive();
+                auto* pointer = reinterpret_cast<rstd::uint8_t*>(bytes.data());
+                mip.data      = OwnDecodedPixels(
+                    pointer,
+                    u64(size),
+                    [bytes = rstd::move(bytes)](rstd::uint8_t*) mutable {
+                        bytes = TextureBytes::new_in(bytes.allocator().clone());
+                    },
+                    lease,
+                    m_statistics);
+                mip.size = isize(size);
             }
             slot.mipmaps.push(rstd::move(mip));
         }
@@ -814,35 +801,19 @@ auto TexImageParser::ParseMany(slice<String> names) const
 }
 
 auto TexImageParser::ParseHeader(ref<str> name) const -> Result<ImageHeader, ImageParseError> {
-    if (auto path = ResolveExternalImagePath(name)) {
-        if (IsExternalVideo(*path)) return ExternalVideoHeader(name, *path);
-        stb::Decoder decoder(m_memory.bytes.clone());
-        auto         metadata = decoder.InfoFile(path->as_ref().as_ptr());
-        if (metadata.is_err()) return Err(DecoderError(name, metadata.unwrap_err()));
-        if (metadata->width > 0 && metadata->height > 0)
-            return Ok(MakeExternalImageHeader(metadata->width, metadata->height));
-        return Err(ImageParseError {
-            .kind    = ImageParseErrorKind::DecodeFailed,
-            .message = rstd::format("read external image header {} failed", name),
-        });
-    }
-    if (name.contains("_alias_"_str)) return Ok(ImageHeader {});
+    if (name.contains("_alias_"_str) && ! ExternalImagePath(name)) return Ok(ImageHeader {});
     auto prepared = rstd_try(Prepare(name));
     return Ok(prepared->description.header.clone());
 }
 
 auto TexImageParser::Describe(ref<str> name) const -> Result<ImageDescription, ImageParseError> {
-    if (ResolveExternalImagePath(name)) {
-        auto             header = rstd_try(ParseHeader(name));
-        ImageDescription result { .header = rstd::move(header) };
-        result.slots.push({ result.header.width, result.header.height, usize(1) });
-        return Ok(rstd::move(result));
-    }
     auto prepared = rstd_try(Prepare(name));
     return Ok(prepared->description.clone());
 }
 
-auto TexImageParser::Prepare(ref<str> name) const -> Result<Arc<PreparedImage>, ImageParseError> {
+auto TexImageParser::Prepare(ref<str> name, bool consume_external) const
+    -> Result<Arc<PreparedImage>, ImageParseError> {
+    if (auto path = ExternalImagePath(name)) return PrepareExternal(name, *path, consume_external);
     auto cache = m_headers->lock().unwrap_unchecked();
     if (auto cached = cache->get(name)) return Ok((*cached)->clone());
     auto path   = rstd::format("/assets/materials/{}.tex", name);
@@ -903,14 +874,16 @@ auto TexImageParser::Prepare(ref<str> name) const -> Result<Arc<PreparedImage>, 
                 mip.decoded_size = 0;
                 mip.type         = ImageType::VIDEO;
             } else if (ver.body_has_image_type()) {
-                mip.type = rstd_try(DescribeMip(mip.source.clone(),
-                                                mip.compressed,
-                                                mip.decoded_size,
-                                                declared,
-                                                mip.width,
-                                                mip.height,
-                                                name,
-                                                m_memory));
+                auto description = rstd_try(DescribeMip(mip.source.clone(),
+                                                        mip.compressed,
+                                                        mip.decoded_size,
+                                                        declared,
+                                                        mip.width,
+                                                        mip.height,
+                                                        name,
+                                                        m_memory));
+                mip.type         = description.type;
+                mip.image        = rstd::move(description.image);
             }
             if (mip.type != ImageType::UNKNOWN) {
                 header.type   = mip.type;

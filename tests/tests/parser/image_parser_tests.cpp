@@ -13,8 +13,10 @@ import wescene.pkg.parse;
 import wescene.pkg_asset_version;
 import wescene.scene;
 import wescene.types;
-import wescene.stb_image;
+import wavsen.image;
 import wescene.texture_memory;
+
+#include "jpeg_orientation.hpp"
 
 using namespace rstd::prelude;
 using namespace rstd::literals;
@@ -290,17 +292,32 @@ constexpr unsigned char RedPng[] {
     0x3d, 0x1d, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
 };
 
+auto PreparePng() -> wavsen::image::PreparedImage {
+    auto source = wavsen::image::Source::memory(
+                      rstd::bytes::Bytes::copy_from_slice(slice<u8>::from_raw_parts(
+                          reinterpret_cast<const byte*>(RedPng), usize(sizeof(RedPng)))))
+                      .unwrap();
+    auto cancel = wavsen::image::Cancellation::make().unwrap();
+    return wavsen::image::PreparedImage::open(rstd::move(source), cancel).unwrap();
+}
+
+auto DecodePrepared(const wavsen::image::PreparedImage& image,
+                    const owe::TextureMemoryOptions&    memory)
+    -> Result<wavsen::image::DecodedImage, wavsen::image::Error> {
+    auto budget = wavsen::image::Budget::try_make(usize::MAX, memory.bytes.clone()).unwrap();
+    return image.decode(rstd::move(budget), wavsen::image::Cancellation::make().unwrap());
+}
+
 TEST(TextureMemory, DecoderPixelsOutliveDecoderAndKeepTheirAllocator) {
     auto memory = owe::TextureMemorySession::VirtualMemory();
     auto pixels = [&] {
-        owe::stb::Decoder decoder(memory.options().bytes);
-        return decoder.LoadMemory(RedPng, sizeof(RedPng)).unwrap();
+        return DecodePrepared(PreparePng(), memory.options()).unwrap();
     }();
-    EXPECT_EQ(pixels.info.width, 1);
-    EXPECT_EQ(pixels.data()[0], 255);
+    EXPECT_EQ(pixels.width, u32(1));
+    EXPECT_EQ(pixels.pixels.data()[0], 255);
     EXPECT_GT(memory.statistics().logical.live_bytes, u64());
     auto released = rstd::thread::spawn([pixels = rstd::move(pixels)]() mutable {
-                        pixels.reset();
+                        (void)pixels;
                     }).unwrap();
     EXPECT_TRUE(rstd::move(released).join().is_ok());
     EXPECT_EQ(memory.statistics().logical.live_bytes, u64());
@@ -312,8 +329,7 @@ TEST(TextureMemory, ConcurrentDecodersDoNotShareAllocatorDomains) {
     auto b     = owe::TextureMemorySession::VirtualMemory();
     auto start = [](owe::TextureMemoryOptions options) {
         return rstd::thread::spawn([options = rstd::move(options)] {
-                   owe::stb::Decoder decoder(options.bytes.clone());
-                   return decoder.LoadMemory(RedPng, sizeof(RedPng)).unwrap();
+                   return Some(DecodePrepared(PreparePng(), options).unwrap());
                })
             .unwrap();
     };
@@ -323,10 +339,10 @@ TEST(TextureMemory, ConcurrentDecodersDoNotShareAllocatorDomains) {
     auto q      = rstd::move(second).join().unwrap();
     EXPECT_GT(a.statistics().logical.live_bytes, u64());
     EXPECT_GT(b.statistics().logical.live_bytes, u64());
-    p.reset();
+    (void)p.take();
     EXPECT_EQ(a.statistics().logical.live_bytes, u64());
     EXPECT_GT(b.statistics().logical.live_bytes, u64());
-    q.reset();
+    (void)q.take();
     EXPECT_EQ(b.statistics().virtual_memory->mapped_bytes, usize());
 }
 
@@ -336,41 +352,43 @@ TEST(TextureMemory, DecoderAllocationFailuresReleaseAllTemporaryStorage) {
         auto budget  = rstd::alloc::BudgetAllocator<>::try_make(limit).unwrap();
         auto tracker = rstd::alloc::SharedTrackingAllocator<rstd::alloc::BudgetAllocator<>>::make(
             rstd::move(budget));
-        owe::stb::Decoder decoder(rstd::alloc::SharedAllocator::make(tracker.clone()));
-        auto              result = decoder.LoadMemory(RedPng, sizeof(RedPng));
-        if (result.is_ok())
-            result->reset();
-        else
-            EXPECT_EQ(result.unwrap_err(), owe::stb::Error::OutOfMemory);
+        auto image = PreparePng();
+        {
+            auto pixels = DecodePrepared(
+                image,
+                owe::TextureMemoryOptions(rstd::alloc::SharedAllocator::make(tracker.clone())));
+            if (pixels.is_err())
+                EXPECT_EQ(pixels.unwrap_err(), wavsen::image::Error::ResourceLimit);
+        }
         EXPECT_EQ(tracker.snapshot().live_bytes, u64());
     }
 }
 
-TEST(TextureMemory, EmptyDecoderInputDoesNotAllocate) {
-    auto              memory = owe::TextureMemorySession::VirtualMemory();
-    owe::stb::Decoder decoder(memory.options().bytes);
-    EXPECT_EQ(decoder.LoadMemory(nullptr, 0).unwrap_err(), owe::stb::Error::InvalidData);
-    EXPECT_EQ(decoder.InfoMemory(nullptr, 1).unwrap_err(), owe::stb::Error::InvalidData);
-    EXPECT_EQ(decoder.InfoMemory(RedPng, -1).unwrap_err(), owe::stb::Error::InvalidData);
-    EXPECT_EQ(memory.statistics().logical.allocations, u64());
+TEST(ImageParser, EmptyPreparedImageIsRejected) {
+    auto source = wavsen::image::Source::memory(rstd::bytes::Bytes::make()).unwrap();
+    auto cancel = wavsen::image::Cancellation::make().unwrap();
+    EXPECT_TRUE(wavsen::image::PreparedImage::open(rstd::move(source), cancel).is_err());
 }
 
 TEST(TextureMemory, DecoderFileFormatsPreservePixelsAndReleaseTheirMappings) {
-    auto              memory = owe::TextureMemorySession::VirtualMemory();
-    owe::stb::Decoder decoder(memory.options().bytes);
+    auto memory = owe::TextureMemorySession::VirtualMemory();
     for (auto file : array<ref<str>, 5> {
              "red.jpg"_str, "red.bmp"_str, "red.tga"_str, "red.gif"_str, "red16.png"_str }) {
-        auto name = rstd::format("{}/image-memory/{}", WAYWALLEN_FIXTURE_DIR, file);
-        auto path = rstd::ffi::CString::make(rstd::move(name).into_bytes()).unwrap();
-        auto info = decoder.InfoFile(path.as_ref().as_ptr()).unwrap();
-        EXPECT_EQ(info.width, 16);
-        EXPECT_EQ(info.height, 16);
-        auto pixels = decoder.LoadFile(path.as_ref().as_ptr()).unwrap();
-        EXPECT_GT(pixels.data()[0], 240);
-        EXPECT_LT(pixels.data()[1], 8);
-        EXPECT_LT(pixels.data()[2], 8);
-        EXPECT_EQ(pixels.data()[3], 255);
-        pixels.reset();
+        auto name   = rstd::format("{}/image-memory/{}", WAYWALLEN_FIXTURE_DIR, file);
+        auto path   = rstd::path::PathBuf::from(name.as_str());
+        auto source = wavsen::image::Source::file(path.as_path()).unwrap();
+        auto cancel = wavsen::image::Cancellation::make().unwrap();
+        auto image  = wavsen::image::PreparedImage::open(rstd::move(source), cancel).unwrap();
+        auto info   = image.info();
+        EXPECT_EQ(info.width, u32(16));
+        EXPECT_EQ(info.height, u32(16));
+        {
+            auto pixels = DecodePrepared(image, memory.options()).unwrap();
+            EXPECT_GT(pixels.pixels.data()[0], 240);
+            EXPECT_LT(pixels.pixels.data()[1], 8);
+            EXPECT_LT(pixels.pixels.data()[2], 8);
+            EXPECT_EQ(pixels.pixels.data()[3], 255);
+        }
         EXPECT_EQ(memory.statistics().virtual_memory->mapped_bytes, usize());
     }
 }
@@ -628,16 +646,188 @@ TEST_F(ConditionalTextureTest, EmbeddedPngTracksScratchAndReleasesPixels) {
         1,
         1,
         0);
-    auto                memory = owe::TextureMemorySession::VirtualMemory();
-    owe::TexImageParser parser(&vfs, None(), memory.options());
+    auto memory = owe::TextureMemorySession::VirtualMemory();
     {
-        auto image = parser.Parse("payload"_str).unwrap();
-        EXPECT_EQ(image->content->slots[usize()].mipmaps[usize()].data.get()[0], 255);
-        EXPECT_GT(memory.statistics().logical.peak_live_bytes,
-                  memory.statistics().logical.live_bytes);
+        owe::TexImageParser parser(&vfs, None(), memory.options());
+        EXPECT_TRUE(parser.Describe("payload"_str).is_ok());
+        EXPECT_EQ(parser.Statistics().current_bytes, u64());
+        const auto retained = memory.statistics().logical.live_bytes;
+        EXPECT_GE(retained, u64(sizeof(RedPng)));
+        {
+            auto image = parser.Parse("payload"_str).unwrap();
+            EXPECT_EQ(image->content->slots[usize()].mipmaps[usize()].data.get()[0], 255);
+            EXPECT_EQ(parser.Statistics().current_bytes, u64(4));
+            EXPECT_GT(memory.statistics().logical.live_bytes, retained);
+            EXPECT_GT(memory.statistics().logical.peak_live_bytes,
+                      memory.statistics().logical.live_bytes);
+        }
+        EXPECT_EQ(parser.Statistics().current_bytes, u64());
+        EXPECT_EQ(memory.statistics().logical.live_bytes, retained);
     }
     EXPECT_EQ(memory.statistics().logical.live_bytes, u64());
     EXPECT_EQ(memory.statistics().virtual_memory->mapped_bytes, usize());
+}
+
+TEST_F(ConditionalTextureTest, CompressedPngPreparationReusesEncodedBytesWithoutPublishingPixels) {
+    auto bytes =
+        slice<u8>::from_raw_parts(reinterpret_cast<const byte*>(RedPng), usize(sizeof(RedPng)));
+    WritePayload(owe::ImageType::UNKNOWN, true, bytes, 1, 1, 0);
+    auto gate   = MountControlledTexture(vfs, root / "materials" / "payload.tex");
+    auto memory = owe::TextureMemorySession::VirtualMemory();
+    {
+        owe::TexImageParser parser(&vfs, None(), memory.options());
+        EXPECT_TRUE(parser.Describe("payload"_str).is_ok());
+        EXPECT_EQ(parser.Statistics().decode_total, u64());
+        EXPECT_EQ(parser.Statistics().current_bytes, u64());
+        const auto retained = memory.statistics().logical.live_bytes;
+        EXPECT_GE(retained, u64(sizeof(RedPng)));
+        const auto allocations = memory.statistics().logical.allocations;
+        gate->Arm();
+        gate->Release(true);
+        EXPECT_TRUE(parser.Describe("payload"_str).is_ok());
+        EXPECT_EQ(memory.statistics().logical.allocations, allocations);
+        {
+            auto image = parser.Parse("payload"_str).unwrap();
+            EXPECT_EQ(image->content->slots[usize()].mipmaps[usize()].data.get()[0], 255);
+            EXPECT_EQ(parser.Statistics().current_bytes, u64(4));
+            EXPECT_GT(memory.statistics().logical.live_bytes, retained);
+        }
+        EXPECT_EQ(gate->fields.lock().unwrap()->reads, usize());
+        EXPECT_EQ(parser.Statistics().current_bytes, u64());
+        EXPECT_EQ(memory.statistics().logical.live_bytes, retained);
+    }
+    EXPECT_EQ(memory.statistics().logical.live_bytes, u64());
+}
+
+TEST_F(ConditionalTextureTest, UnsupportedImageFormatReportsItsReason) {
+    constexpr unsigned char header[] { 0x53, 0x80, 0xf6, 0x34 };
+    auto                    bytes =
+        slice<u8>::from_raw_parts(reinterpret_cast<const byte*>(header), usize(sizeof(header)));
+    WritePayload(owe::ImageType::UNKNOWN, false, bytes, 1, 1, 0);
+    auto error = owe::TexImageParser(&vfs).Describe("payload"_str).unwrap_err();
+    EXPECT_EQ(error.kind, owe::ImageParseErrorKind::DecodeFailed);
+    EXPECT_TRUE(error.message.as_str().contains("unsupported image format"_str));
+}
+
+auto RotatedJpeg() -> Vec<u8> {
+    constexpr unsigned char exif[] { 0xff, 0xd8, 0xff, 0xe1, 0, 34, 'E', 'x', 'i', 'f',  0, 0, 'I',
+                                     'I',  42,   0,    8,    0, 0,  0,   1,   0,   0x12, 1, 3, 0,
+                                     1,    0,    0,    0,    8, 0,  0,   0,   0,   0,    0, 0 };
+    auto                    bytes = Vec<u8>::from(
+        slice<u8>::from_raw_parts(reinterpret_cast<const byte*>(exif), usize(sizeof(exif))));
+    bytes.extend_from_slice(slice<u8>::from_raw_parts(
+        reinterpret_cast<const byte*>(OrientationJpeg + 2), usize(sizeof(OrientationJpeg) - 2)));
+    return bytes;
+}
+
+TEST_F(ConditionalTextureTest, JpegDescriptionReusesOrientationAndCompressedSource) {
+    for (bool compressed : array<bool, 2> { false, true }) {
+        for (auto type :
+             array<owe::ImageType, 2> { owe::ImageType::JPEG, owe::ImageType::UNKNOWN }) {
+            auto bytes = RotatedJpeg();
+            WritePayload(type, compressed, bytes.as_slice(), 8, 24, 0);
+            auto gate   = MountControlledTexture(vfs, root / "materials" / "payload.tex");
+            auto memory = owe::TextureMemorySession::VirtualMemory();
+            {
+                owe::TexImageParser parser(&vfs, None(), memory.options());
+                auto                description = parser.Describe("payload"_str).unwrap();
+                EXPECT_EQ(description.slots[usize()].width, 8);
+                EXPECT_EQ(description.slots[usize()].height, 24);
+                EXPECT_EQ(parser.Statistics().decode_total, u64());
+                EXPECT_EQ(parser.Statistics().current_bytes, u64());
+                const auto retained = memory.statistics().logical.live_bytes;
+                EXPECT_EQ(retained > u64(), compressed);
+                gate->Arm();
+                gate->Release(compressed);
+                EXPECT_TRUE(parser.Describe("payload"_str).is_ok());
+                {
+                    auto        image = parser.Parse("payload"_str).unwrap();
+                    const auto& mip   = image->content->slots[usize()].mipmaps[usize()];
+                    EXPECT_EQ(mip.width, 8);
+                    EXPECT_EQ(mip.height, 24);
+                    EXPECT_EQ(mip.size, isize(8 * 24 * 4));
+                    EXPECT_EQ(parser.Statistics().current_bytes, u64(8 * 24 * 4));
+                    EXPECT_GT(memory.statistics().logical.live_bytes, retained);
+                    for (int i = 0; i < 8 * 24; ++i) EXPECT_EQ(mip.data.get()[i * 4 + 3], 255);
+                }
+                EXPECT_EQ(memory.statistics().logical.live_bytes, retained);
+                EXPECT_EQ(parser.Statistics().current_bytes, u64());
+                if (compressed) EXPECT_EQ(gate->fields.lock().unwrap()->reads, usize());
+            }
+            EXPECT_EQ(memory.statistics().logical.live_bytes, u64());
+            EXPECT_EQ(memory.statistics().virtual_memory->mapped_bytes, usize());
+        }
+    }
+}
+
+TEST_F(ConditionalTextureTest, JpegRotationDoesNotRelaxTextureExtentValidation) {
+    auto rotated = RotatedJpeg();
+    WritePayload(owe::ImageType::JPEG, false, rotated.as_slice(), 24, 8, 0);
+    EXPECT_TRUE(owe::TexImageParser(&vfs).Describe("payload"_str).is_err());
+    auto raw = slice<u8>::from_raw_parts(reinterpret_cast<const byte*>(OrientationJpeg),
+                                         usize(sizeof(OrientationJpeg)));
+    WritePayload(owe::ImageType::JPEG, false, raw, 8, 24, 0);
+    EXPECT_TRUE(owe::TexImageParser(&vfs).Describe("payload"_str).is_err());
+}
+
+TEST_F(ConditionalTextureTest, JpegMipsNormalizeTheirOwnOrientation) {
+    {
+        std::ofstream output(root / "materials" / "jpeg-mips.tex", std::ios::binary);
+        output.write("TEXV0005", 9);
+        output.write("TEXI0001", 9);
+        for (auto value : array<unsigned, 7> { 0u, 0u, 8u, 24u, 8u, 24u, 0u })
+            WriteU32(output, value);
+        output.write("TEXB0004", 9);
+        for (auto value : array<unsigned, 4> { 1u, unsigned(owe::ImageType::JPEG), 0u, 2u })
+            WriteU32(output, value);
+        auto rotated = RotatedJpeg();
+        for (int index = 0; index < 2; ++index) {
+            auto bytes = index == 0
+                             ? rotated.as_slice()
+                             : slice<u8>::from_raw_parts(reinterpret_cast<const byte*>(SmallJpeg),
+                                                         usize(sizeof(SmallJpeg)));
+            for (auto value : array<unsigned, 5> { index == 0 ? 8u : 4u,
+                                                   index == 0 ? 24u : 12u,
+                                                   0u,
+                                                   unsigned(bytes.len().to_primitive()),
+                                                   unsigned(bytes.len().to_primitive()) })
+                WriteU32(output, value);
+            output.write(reinterpret_cast<const char*>(bytes.as_raw_ptr()),
+                         bytes.len().to_primitive());
+        }
+    }
+    owe::TexImageParser parser(&vfs);
+    auto                description = parser.Describe("jpeg-mips"_str).unwrap();
+    EXPECT_EQ(description.slots[usize()].mip_count, usize(2));
+    auto        image = parser.Parse("jpeg-mips"_str).unwrap();
+    const auto& mips  = image->content->slots[usize()].mipmaps;
+    EXPECT_EQ(mips[usize()].width, 8);
+    EXPECT_EQ(mips[usize()].height, 24);
+    EXPECT_EQ(mips[usize(1)].width, 4);
+    EXPECT_EQ(mips[usize(1)].height, 12);
+}
+
+TEST_F(ConditionalTextureTest, JpegDecodeAllocationFailureReleasesTextureMemory) {
+    auto bytes = RotatedJpeg();
+    WritePayload(owe::ImageType::JPEG, false, bytes.as_slice(), 8, 24, 0);
+    for (usize limit : array<usize, 3> { usize(128), usize(4096), usize(1024 * 1024) }) {
+        auto budget  = rstd::alloc::BudgetAllocator<>::try_make(limit).unwrap();
+        auto tracker = rstd::alloc::SharedTrackingAllocator<rstd::alloc::BudgetAllocator<>>::make(
+            rstd::move(budget));
+        {
+            owe::TexImageParser parser(
+                &vfs,
+                None(),
+                owe::TextureMemoryOptions(rstd::alloc::SharedAllocator::make(tracker.clone())));
+            EXPECT_TRUE(parser.Describe("payload"_str).is_ok());
+            auto image = parser.Parse("payload"_str);
+            if (image.is_err())
+                EXPECT_EQ(image.unwrap_err().kind, owe::ImageParseErrorKind::OutOfMemory);
+            else
+                EXPECT_EQ((*image)->content->slots[usize()].mipmaps[usize()].width, 8);
+        }
+        EXPECT_EQ(tracker.snapshot().live_bytes, u64());
+    }
 }
 
 TEST_F(ConditionalTextureTest, FailedFlightDeliversSameErrorAndNextReadRetries) {
@@ -1307,6 +1497,128 @@ TEST_F(ConditionalTextureTest, ExternalVideoDescribesItsExtentAndKeepsTheFileAsS
     ASSERT_TRUE(mip.video_source.is_some());
     EXPECT_EQ(mip.video_source->len(), u64(sizeof(clip)));
 }
+
+TEST_F(ConditionalTextureTest, ExternalGifUsesVideoSourceUntilReplacedByStillImage) {
+    const auto path = root / "picture";
+    std::filesystem::copy_file(WAYWALLEN_FIXTURE_DIR "/image-memory/red.gif", path);
+    auto                key = String::make(rstd::cppstd::as_str(path.string()).unwrap());
+    owe::TexImageParser parser(&vfs);
+    EXPECT_EQ(parser.ParseHeader(key.as_str()).unwrap().type, owe::ImageType::VIDEO);
+    auto  gif = parser.Parse(key.as_str()).unwrap();
+    auto& mip = gif->content->slots[usize()].mipmaps[usize()];
+    ASSERT_TRUE(mip.video_source.is_some());
+    EXPECT_FALSE(bool(mip.data));
+    EXPECT_EQ(mip.width, 16);
+    EXPECT_EQ(mip.height, 16);
+
+    EXPECT_EQ(parser.Describe(key.as_str()).unwrap().header.type, owe::ImageType::VIDEO);
+    std::filesystem::rename(path, root / "old.gif");
+    std::filesystem::copy_file(WAYWALLEN_FIXTURE_DIR "/image-memory/red16.png", path);
+    auto still = parser.Parse(key.as_str()).unwrap();
+    EXPECT_EQ(still->header.type, owe::ImageType::PNG);
+    auto& pixels = still->content->slots[usize()].mipmaps[usize()];
+    EXPECT_TRUE(pixels.video_source.is_none());
+    ASSERT_TRUE(bool(pixels.data));
+    EXPECT_GT(pixels.data.get()[0], 240);
+}
+
+TEST_F(ConditionalTextureTest, ExternalPreparationRefreshesAfterSameMetadataReplacement) {
+    auto path  = root / "revision.ppm";
+    auto write = [&](unsigned char value) {
+        std::ofstream output(path, std::ios::binary);
+        output << "P6\n1 1\n255\n";
+        const unsigned char pixel[] { value, 34, 51 };
+        output.write(reinterpret_cast<const char*>(pixel), sizeof(pixel));
+    };
+    write(17);
+    auto                modified = std::filesystem::last_write_time(path);
+    auto                key      = String::make(rstd::cppstd::as_str(path.string()).unwrap());
+    auto                memory   = owe::TextureMemorySession::VirtualMemory();
+    owe::TexImageParser parser(&vfs, None(), memory.options());
+    EXPECT_EQ(parser.ParseHeader(key.as_str()).unwrap().width, 1);
+    EXPECT_TRUE(parser.Describe(key.as_str()).is_ok());
+    EXPECT_EQ(memory.statistics().logical.allocations, u64());
+    std::filesystem::rename(path, root / "old-revision.ppm");
+    write(99);
+    std::filesystem::last_write_time(path, modified);
+    {
+        auto image = parser.Parse(key.as_str()).unwrap();
+        EXPECT_EQ(image->content->slots[usize()].mipmaps[usize()].data.get()[0], 99);
+    }
+    EXPECT_EQ(memory.statistics().logical.live_bytes, u64());
+    EXPECT_EQ(memory.statistics().virtual_memory->mapped_bytes, usize());
+}
+
+TEST_F(ConditionalTextureTest, ExternalPreparationDoesNotCacheFailuresOrPixelStorage) {
+    auto path  = root / "retry.ppm";
+    auto key   = String::make(rstd::cppstd::as_str(path.string()).unwrap());
+    auto write = [&](int width) {
+        std::ofstream output(path, std::ios::binary);
+        output << "P6\n" << width << " 1\n255\n";
+        for (int x = 0; x < width; ++x) {
+            const unsigned char pixel[] { 17, 34, 51 };
+            output.write(reinterpret_cast<const char*>(pixel), sizeof(pixel));
+        }
+    };
+    std::ofstream(path, std::ios::binary) << "not an image";
+    auto                memory = owe::TextureMemorySession::VirtualMemory();
+    owe::TexImageParser parser(&vfs, None(), memory.options());
+    EXPECT_TRUE(parser.ParseHeader(key.as_str()).is_err());
+    write(1);
+    EXPECT_EQ(parser.ParseHeader(key.as_str()).unwrap().width, 1);
+    EXPECT_EQ(parser.Statistics().current_bytes, u64());
+    EXPECT_EQ(memory.statistics().logical.allocations, u64());
+    write(2);
+    EXPECT_EQ(parser.ParseHeader(key.as_str()).unwrap().width, 2);
+    {
+        auto image = parser.Parse(key.as_str()).unwrap();
+        EXPECT_EQ(image->content->slots[usize()].mipmaps[usize()].width, 2);
+    }
+    EXPECT_EQ(memory.statistics().logical.live_bytes, u64());
+}
+
+#if defined(__linux__)
+TEST_F(ConditionalTextureTest, ExternalPreparationReleasesItsFileAfterDecode) {
+    auto path  = root / "descriptor.ppm";
+    auto write = [&] {
+        std::ofstream output(path, std::ios::binary);
+        output << "P6\n1 1\n255\n";
+        const unsigned char pixel[] { 17, 34, 51 };
+        output.write(reinterpret_cast<const char*>(pixel), sizeof(pixel));
+    };
+    write();
+    const auto canonical   = std::filesystem::canonical(path);
+    const auto deleted     = std::filesystem::path(canonical.string() + " (deleted)");
+    auto       descriptors = [&] {
+        usize count;
+        for (const auto& entry : std::filesystem::directory_iterator("/proc/self/fd")) {
+            std::error_code error;
+            auto            target = std::filesystem::read_symlink(entry.path(), error);
+            if (! error && (target == canonical || target == deleted)) ++count;
+        }
+        return count;
+    };
+    const auto          baseline = descriptors();
+    auto                key      = String::make(rstd::cppstd::as_str(path.string()).unwrap());
+    owe::TexImageParser parser(&vfs);
+    for (bool prepare : array<bool, 2> { false, true }) {
+        if (prepare) {
+            EXPECT_TRUE(parser.Describe(key.as_str()).is_ok());
+            EXPECT_EQ(descriptors(), baseline + usize(1));
+            EXPECT_TRUE(parser.ParseHeader(key.as_str()).is_ok());
+            EXPECT_EQ(descriptors(), baseline + usize(1));
+        }
+        auto image = parser.Parse(key.as_str()).unwrap();
+        EXPECT_EQ(image->content->slots[usize()].mipmaps[usize()].data.get()[0], 17);
+        EXPECT_EQ(descriptors(), baseline);
+    }
+    EXPECT_TRUE(parser.Describe(key.as_str()).is_ok());
+    EXPECT_EQ(descriptors(), baseline + usize(1));
+    std::filesystem::remove(path);
+    EXPECT_TRUE(parser.Parse(key.as_str()).is_err());
+    EXPECT_EQ(descriptors(), baseline);
+}
+#endif
 
 } // namespace
 
