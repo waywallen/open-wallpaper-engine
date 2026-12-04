@@ -53,6 +53,12 @@ public:
     int  RunOrExitIfHelper(int argc, char** argv);
     bool Init(const InitOptions& opts);
 
+#if __is_target_os(linux)
+    /// Ozone platform of this session: OWE_WINDOW_BACKEND if it names one,
+    /// otherwise Wayland when $WAYLAND_DISPLAY is a socket, else X11.
+    static auto SessionOzonePlatform() -> OzonePlatform;
+#endif
+
     void SetAcceleratedPaintCallback(Option<AcceleratedPaintCallback> cb);
     void SetCpuPaintCallback(Option<CpuPaintCallback> cb);
     void SetAudioResponseDemandCallback(Option<AudioDemandCallback> cb);
