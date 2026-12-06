@@ -226,6 +226,24 @@ void AppHandler::OnContextCreated(CefRefPtr<CefBrowser> /*browser*/, CefRefPtr<C
                              "weweb://internal/disable_selection.js",
                              0);
 
+    // WE runs web wallpapers on D3D, where `mediump`/`lowp` are 32-bit. GL ES
+    // drivers (NVIDIA) honour them as 16-bit, so shaders written against WE can
+    // overflow to Inf/NaN. Promote them before any page script compiles one.
+    static const char kShaderPrecision[] =
+        "(function(){"
+        "  [window.WebGLRenderingContext, window.WebGL2RenderingContext].forEach(function(c){"
+        "    if (!c || c.prototype.__weweb_highp) return;"
+        "    var original = c.prototype.shaderSource;"
+        "    c.prototype.shaderSource = function(shader, source){"
+        "      if (arguments.length > 1)"
+        "        arguments[1] = String(source).replace(/\\b(?:mediump|lowp)\\b/g, 'highp');"
+        "      return original.apply(this, arguments);"
+        "    };"
+        "    c.prototype.__weweb_highp = true;"
+        "  });"
+        "})();";
+    frame->ExecuteJavaScript(kShaderPrecision, "weweb://internal/shader_precision.js", 0);
+
     if (! frame->IsMain()) return;
 
     const int generation = m_next_audio_context_generation++;
