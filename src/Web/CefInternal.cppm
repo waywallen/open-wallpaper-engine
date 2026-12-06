@@ -38,6 +38,9 @@ public:
                           CefRefPtr<CefV8Context> context) override;
     void OnContextReleased(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
                            CefRefPtr<CefV8Context> context) override;
+    void OnBrowserCreated(CefRefPtr<CefBrowser>         browser,
+                          CefRefPtr<CefDictionaryValue> extra_info) override;
+    void OnBrowserDestroyed(CefRefPtr<CefBrowser> browser) override;
 
     void AddRef() const override { ref_count_.AddRef(); }
     bool Release() const override {
@@ -57,6 +60,7 @@ private:
     BrowserHost::OzonePlatform    m_ozone_platform { BrowserHost::OzonePlatform::Wayland };
     int                           m_next_audio_context_generation { 1 };
     HashMap<rstd::uintptr_t, int> m_audio_context_generations;
+    HashMap<int, String>          m_user_props_json; // render process: browser id -> properties
     CefRefCount                   ref_count_;
 };
 
@@ -190,6 +194,10 @@ private:
     CefRefCount                 ref_count_;
 };
 
+// CreateBrowser extra_info key carrying the initial user properties (JSON) to the render process.
+inline constexpr const char* kUserPropsKey = "weweb.user-props";
+
+String BuildPropertyHookSnippet(ref<str> props_json);
 String BuildPropertyListenerSnippet(const owe::Json& props);
 String BuildPropertyPatchSnippet(ref<str> key, const owe::Json& value);
 String BuildAudioResponseSnippet(slice<float> data);

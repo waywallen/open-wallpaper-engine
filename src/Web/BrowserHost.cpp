@@ -336,8 +336,16 @@ bool BrowserHost::OpenWallpaper(const WebManifest& manifest, ref<Path> workshop_
     CefBrowserSettings browser_settings;
     browser_settings.windowless_frame_rate = opts.frame_rate > 0 ? opts.frame_rate : 60;
 
+    // The render process applies these on assignment of the page's property listener.
+    auto extra_info = CefDictionaryValue::Create();
+    {
+        auto json =
+            manifest.user_props.is_object() ? owe::DumpString(manifest.user_props) : "{}"_Str;
+        extra_info->SetString(kUserPropsKey, rstd::cppstd::to_string(json.as_str()));
+    }
+
     const bool created = CefBrowserHost::CreateBrowser(
-        info, impl_->client.get(), url, browser_settings, nullptr, nullptr);
+        info, impl_->client.get(), url, browser_settings, extra_info, nullptr);
     if (! created) {
         eprintln("weweb: CefBrowserHost::CreateBrowser failed for {}",
                  rstd::cppstd::as_str(url).unwrap());

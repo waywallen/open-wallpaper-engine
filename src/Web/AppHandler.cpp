@@ -216,7 +216,7 @@ void AppHandler::OnContextInitialized() {
     // Browser is created from BrowserHost::OpenWallpaper; nothing to do here.
 }
 
-void AppHandler::OnContextCreated(CefRefPtr<CefBrowser> /*browser*/, CefRefPtr<CefFrame> frame,
+void AppHandler::OnContextCreated(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
                                   CefRefPtr<CefV8Context> context) {
     if (! frame || ! context) return;
 
@@ -227,6 +227,15 @@ void AppHandler::OnContextCreated(CefRefPtr<CefBrowser> /*browser*/, CefRefPtr<C
                              0);
 
     if (! frame->IsMain()) return;
+
+    if (browser) {
+        if (auto props = m_user_props_json.get(browser->GetIdentifier()); props.is_some()) {
+            frame->ExecuteJavaScript(
+                to_string(BuildPropertyHookSnippet((*props)->as_str()).as_str()),
+                "weweb://internal/property_listener_hook.js",
+                0);
+        }
+    }
 
     const int generation = m_next_audio_context_generation++;
     (void)m_audio_context_generations.insert(reinterpret_cast<rstd::uintptr_t>(context.get()),
@@ -359,6 +368,17 @@ void AppHandler::OnContextCreated(CefRefPtr<CefBrowser> /*browser*/, CefRefPtr<C
         "  };"
         "})();";
     frame->ExecuteJavaScript(kMediaApi, "weweb://internal/media_api.js", 0);
+}
+
+void AppHandler::OnBrowserCreated(CefRefPtr<CefBrowser>         browser,
+                                  CefRefPtr<CefDictionaryValue> extra_info) {
+    if (! browser || ! extra_info || ! extra_info->HasKey(kUserPropsKey)) return;
+    auto json = extra_info->GetString(kUserPropsKey).ToString();
+    (void)m_user_props_json.insert(browser->GetIdentifier(), String::make(as_str(json).unwrap()));
+}
+
+void AppHandler::OnBrowserDestroyed(CefRefPtr<CefBrowser> browser) {
+    if (browser) (void)m_user_props_json.remove(browser->GetIdentifier());
 }
 
 void AppHandler::OnContextReleased(CefRefPtr<CefBrowser> /*browser*/, CefRefPtr<CefFrame> frame,
