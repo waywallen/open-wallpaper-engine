@@ -46,6 +46,37 @@ String PageImageSrc(ref<str> path) {
 namespace weweb
 {
 
+String BuildPropertyHookSnippet(ref<str> props_json) {
+    // Some pages assign `window.wallpaperPropertyListener` from their `load`
+    // handler and draw right away, relying on the properties being applied
+    // as soon as the listener exists. OnLoadEnd comes too late for them (their
+    // first draw throws and the animation loop never restarts), so apply the
+    // properties on assignment when the document has already finished loading.
+    // Earlier assignments are left to OnLoadEnd, which keeps their timing.
+    String snippet = "(function(){"
+                     "  var props = "_Str;
+    snippet.push_str(props_json);
+    snippet.push_str(";"
+                     "  var current;"
+                     "  Object.defineProperty(window, 'wallpaperPropertyListener', {"
+                     "    configurable: true, enumerable: true,"
+                     "    get: function(){ return current; },"
+                     "    set: function(value){"
+                     "      current = value;"
+                     "      if (document.readyState !== 'complete') return;"
+                     "      if (!value || typeof value.applyUserProperties !== 'function') return;"
+                     "      try {"
+                     "        value.applyUserProperties(props);"
+                     "        window.__weweb_props_applied = value;"
+                     "      } catch (e) {"
+                     "        console.error('weweb: applyUserProperties threw:', e);"
+                     "      }"
+                     "    }"
+                     "  });"
+                     "})();"_str);
+    return snippet;
+}
+
 String BuildPropertyListenerSnippet(const owe::Json& props) {
     // The page side typically registers a listener like:
     //
@@ -60,6 +91,7 @@ String BuildPropertyListenerSnippet(const owe::Json& props) {
         "(function(){"
         "  if (typeof window.wallpaperPropertyListener !== 'object') return;"
         "  if (typeof window.wallpaperPropertyListener.applyUserProperties !== 'function') return;"
+        "  if (window.__weweb_props_applied === window.wallpaperPropertyListener) return;"
         "  try {"
         "    window.wallpaperPropertyListener.applyUserProperties("_Str;
     auto json = props.is_object() ? owe::DumpString(props) : "{}"_Str;

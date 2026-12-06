@@ -183,6 +183,12 @@ TEST(WebState, PropertySnippetEscapesKey) {
     EXPECT_TRUE(empty.as_str().contains("applyUserProperties({}"_str));
 }
 
+TEST(WebState, PropertyHookAppliesOnListenerAssignment) {
+    auto hook = BuildPropertyHookSnippet("{\"k\":{\"value\":1}}"_str);
+    EXPECT_TRUE(hook.as_str().contains("wallpaperPropertyListener"_str));
+    EXPECT_TRUE(hook.as_str().contains("{\"k\":{\"value\":1}}"_str));
+}
+
 TEST(WebManifest, LoadsOwnedStringsAndDefaults) {
     auto temporary = rstd::fs::TempDir::make("owe-web-manifest"_str).unwrap();
     auto root      = rstd::path::PathBuf::from(temporary.path());
