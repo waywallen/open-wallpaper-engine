@@ -292,6 +292,7 @@ struct VulkanRender::Impl {
     // MSAA sample count for the screen RT only. 1bit = disabled.
     // Resolved against device's framebufferColorSampleCounts in init().
     VkSampleCountFlagBits m_msaa_samples { VK_SAMPLE_COUNT_1_BIT };
+    bool                  m_share_refraction_copies { false };
 
     Option<ExSwapchainOwner> m_ex_swapchain;
     RenderingResources       m_rendering_resources;
@@ -1058,7 +1059,8 @@ bool VulkanRender::Impl::init(RenderInitInfo info, SceneLoadBenchRecorderView lo
                 break;
             }
         }
-        m_msaa_samples = chosen;
+        m_msaa_samples            = chosen;
+        m_share_refraction_copies = info.share_refraction_copies;
         rstd_info(
             "msaa requested={} actual={}", requested, static_cast<rstd::uint32_t>(m_msaa_samples));
     }
@@ -1343,6 +1345,7 @@ void VulkanRender::Impl::configureRenderTargets(Scene& scene) {
         rstd::cmp::min(limits.maxFramebufferHeight, limits.maxImageDimension2D),
     };
     FinalizeRenderTargetSizes(scene, m_extent, max_framebuffer_extent, m_msaa_samples);
+    scene.SetSharesRefractionCopies(m_share_refraction_copies);
 }
 
 auto VulkanRender::Impl::prepareSceneRenderState(Scene&                         scene,

@@ -1134,6 +1134,47 @@ TEST(SceneRenderGraph, EmitsAllEffectCopiesBetweenAndAfterDraws) {
     EXPECT_TRUE(built->graph.version_access({ preview, 1 }).read);
 }
 
+TEST(SceneRenderGraph, SharesBackgroundCopyBetweenConsecutiveRefractingParticles) {
+    owe::Scene scene;
+    scene.RegisterRenderTarget("_rt_default"_Str,
+                               owe::SceneRenderTarget { .width = i32(32), .height = i32(32) });
+    auto draw = [&](ref<str> name, bool refracts) {
+        auto node     = Arc<owe::SceneNode>::make();
+        auto mesh     = Arc<owe::SceneMesh>::make();
+        auto material = GraphMaterial(refracts ? usize(1) : usize());
+        material.name = String::make(name);
+        material.SetBlendMode(owe::BlendMode::Translucent);
+        if (refracts) material.textures.push("_rt_default"_Str);
+        mesh->AddMaterial(rstd::move(material));
+        mesh->Submeshes().push(owe::SceneMesh::Submesh {});
+        node->AddMesh(rstd::move(mesh));
+        scene.RootMut()->AppendChild(rstd::move(node));
+    };
+    auto copies = [&] {
+        auto built = owe::BuildSceneRenderState(scene);
+        if (built.is_err() || built->graph.compile().is_err()) return usize::MAX;
+        usize count {};
+        for (const auto& desc : built->descriptions)
+            if (desc.execution().kind == vrento::vulkan::texture_copy_kind) ++count;
+        return count;
+    };
+    draw("genericimage"_str, false);
+    draw("genericparticle"_str, true);
+    draw("genericparticle"_str, true);
+    draw("genericropeparticle"_str, true);
+    EXPECT_EQ(copies(), usize(3));
+    scene.SetSharesRefractionCopies(true);
+    EXPECT_EQ(copies(), usize(1));
+    // Any other draw in between changes the background.
+    draw("genericparticle"_str, false);
+    draw("genericparticle"_str, true);
+    EXPECT_EQ(copies(), usize(2));
+    // Other materials always read everything drawn so far.
+    draw("genericimage"_str, true);
+    draw("genericimage"_str, true);
+    EXPECT_EQ(copies(), usize(4));
+}
+
 TEST(SceneRenderGraph, SharesOneLinkTargetForMultipleConsumers) {
     owe::Scene scene;
     scene.SetOrtho({ rstd::i32(1920), rstd::i32(1080) });

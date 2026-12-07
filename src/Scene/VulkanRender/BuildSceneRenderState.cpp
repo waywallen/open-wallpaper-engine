@@ -35,6 +35,12 @@ struct ExtraInfo {
     const RenderSceneSnapshot*  render_scene;
     HashSet<String>             depth_initialized_outputs;
     Option<ContentRef>          mip_framebuffer_history;
+    // Background copy shared by consecutive refracting particle draws.
+    struct RefractionSnapshot {
+        String     target;
+        ContentRef copy;
+    };
+    Option<RefractionSnapshot> refraction_snapshot;
     struct DepthDraw {
         SceneNode* node;
         bool       writes_depth;
@@ -200,8 +206,9 @@ static bool LoadsPreviousAttachment(BlendMode mode) {
 
 static void AddTextureCopy(ExtraInfo& extra, vulkan::SceneRenderTextureSpec in,
                            vulkan::SceneRenderTextureSpec out) {
-    auto source = SelectTexture(extra, in);
-    auto target = SelectTexture(extra, out);
+    extra.refraction_snapshot = None();
+    auto source               = SelectTexture(extra, in);
+    auto target               = SelectTexture(extra, out);
     (void)AddTextureCopy(extra, source, target);
 }
 
@@ -254,10 +261,33 @@ static void StoreMipFramebufferHistory(ExtraInfo& extra) {
     AddTextureCopy(extra, MakeTextureDesc(extra, SpecTex_Default), rstd::move(history_desc));
 }
 
+static bool SamplesRenderTarget(const SceneMaterial& material, ref<str> target) {
+    if (! material.customShader.shader) return false;
+    const auto& shader = **material.customShader.shader;
+    for (usize index {}; index < material.texture_sources.len(); ++index) {
+        if (shader.SamplerMember(index.to_primitive()).is_empty()) continue;
+        const auto& source = material.texture_sources[index];
+        if (source.kind == SceneMaterialTextureSourceKind::SceneSurface && source.key == target)
+            return true;
+    }
+    return false;
+}
+
+static bool DrawsParticles(const SceneMaterial& material) {
+    auto name = material.name.as_str();
+    return name.starts_with("genericparticle"_str) || name.starts_with("genericropeparticle"_str);
+}
+
 static void AddMaterialTextureReads(SceneMaterial& material, ref<str> pass_output, ExtraInfo& extra,
                                     fg::PassId pass, vulkan::SceneDraw::Desc& pdesc,
                                     bool reuses_previous_output) {
-    auto snapshots = HashMap<String, ContentRef>::make();
+    auto       snapshots   = HashMap<String, ContentRef>::make();
+    const bool shares_copy = extra.scene->SharesRefractionCopies() && DrawsParticles(material);
+    // Copying the whole target for every particle system dominates scenes with many
+    // of them, so a run of refracting systems can share the background beneath the run.
+    if (extra.refraction_snapshot && extra.refraction_snapshot->target == pass_output &&
+        ! (shares_copy && reuses_previous_output && SamplesRenderTarget(material, pass_output)))
+        extra.refraction_snapshot = None();
     for (rstd::size_t index = 0; index < material.textures.len().to_primitive(); ++index) {
         if (index >= material.texture_sources.len().to_primitive()) {
             extra.error = Some(fg::Error { fg::ErrorKind::MissingResource, pass });
@@ -375,10 +405,15 @@ static void AddMaterialTextureReads(SceneMaterial& material, ref<str> pass_outpu
             auto snapshot = snapshots.get(key);
             if (snapshot.is_some()) {
                 input = Some<ContentRef>(ContentRef(**snapshot));
+            } else if (extra.refraction_snapshot && extra.refraction_snapshot->target == key) {
+                input = Some(extra.refraction_snapshot->copy.clone());
             } else {
                 ImportHistory(extra, *input);
                 input = Some(AddTextureCopy(extra, *input));
                 (void)snapshots.insert(String::make(key), input->clone());
+                if (shares_copy)
+                    extra.refraction_snapshot = Some(ExtraInfo::RefractionSnapshot {
+                        .target = String::make(key), .copy = input->clone() });
             }
         }
 
@@ -401,18 +436,6 @@ static void AddMaterialTextureReads(SceneMaterial& material, ref<str> pass_outpu
                            : None<vulkan::TextureRequest>(),
         });
     }
-}
-
-static bool SamplesRenderTarget(const SceneMaterial& material, ref<str> target) {
-    if (! material.customShader.shader) return false;
-    const auto& shader = **material.customShader.shader;
-    for (usize index {}; index < material.texture_sources.len(); ++index) {
-        if (shader.SamplerMember(index.to_primitive()).is_empty()) continue;
-        const auto& source = material.texture_sources[index];
-        if (source.kind == SceneMaterialTextureSourceKind::SceneSurface && source.key == target)
-            return true;
-    }
-    return false;
 }
 
 static void            FlushDepthDraws(ExtraInfo& extra);

@@ -39,6 +39,7 @@ fps    = { type = "u32", default = 30,  min = 1, max = 240, step = 1, identity =
 hwdec = { type = "string", default = "auto", choices = ["auto", "vaapi", "vulkan", "none"], identity = true, label = { msgid = "Hardware decoding" }, group = "decode", group_label = { msgid = "Decoding" }, order = 20 }
 render_node = { type = "string", default = "", identity = true, label = { msgid = "Render node" }, group = "render", group_label = { msgid = "Rendering" }, order = 30 }
 msaa   = { type = "u32", default = 1, min = 1, max = 16, step = 1, identity = true, label = { msgid = "MSAA" }, group = "render", group_label = { msgid = "Rendering" }, order = 25 }
+fast_refraction = { type = "bool", default = false, identity = true, label = { msgid = "Fast particle refraction" }, group = "render", group_label = { msgid = "Rendering" }, order = 26 }
 # -2 = auto, -1 = custom, 0 = authored canvas, 1–4 = 720/1080/1440/2160p.
 resolution = { type = "i32", default = -2, choices = ["-2", "-1", "0", "1", "2", "3", "4"], identity = true, label = { msgid = "Resolution" }, group = "render", group_label = { msgid = "Rendering" }, order = 22 }
 custom_extent = { type = "u32", default = 1080, min = 1, max = 8192, step = 1, identity = true, label = { msgid = "Custom resolution" }, group = "render", group_label = { msgid = "Rendering" }, order = 23 }

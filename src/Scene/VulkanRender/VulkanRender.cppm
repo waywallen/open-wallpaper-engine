@@ -64,7 +64,9 @@ struct RenderInitInfo {
     // MSAA samples for the screen RT only. 1 disables. Clamped down to
     // device's framebufferColorSampleCounts at init.
     rstd::uint32_t msaa_samples { 1 };
-    ReDrawCB       redraw_callback;
+    // Cheaper, but overlapping refracting particle systems stop refracting each other.
+    bool     share_refraction_copies { false };
+    ReDrawCB redraw_callback;
 
     /* When set AND `offscreen == true`, VulkanRender invokes this factory
      * after picking the GPU and creating the VkDevice, and adopts the
