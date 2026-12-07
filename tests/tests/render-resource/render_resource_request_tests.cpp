@@ -1640,10 +1640,10 @@ TEST(TextureLoader, DeclarationUsesMetadataWithoutLoadingContent) {
     SnapshotImportedTextureProvider provider(snapshot, scene.CaptureImageSource());
     auto declared = provider.Declare(MakeImportedTextureRequest("metadata"_str));
     ASSERT_TRUE(declared.is_ok());
-    EXPECT_EQ(declared->extent.width, 64u);
-    EXPECT_EQ(declared->extent.height, 32u);
-    EXPECT_EQ(declared->mip_levels, 3u);
-    EXPECT_EQ(declared->format, owe::TextureFormat::BC3);
+    EXPECT_EQ(declared->shape.extent.width, 64u);
+    EXPECT_EQ(declared->shape.extent.height, 32u);
+    EXPECT_EQ(declared->shape.mip_levels, 3u);
+    EXPECT_EQ(declared->shape.format, owe::TextureFormat::BC3);
     EXPECT_EQ(parses->load(), u32());
     auto loader = provider.OpenTextureLoader().unwrap();
     EXPECT_TRUE(loader->LoadTexture("metadata"_str).is_err());
@@ -1688,8 +1688,8 @@ TEST(TextureLoader, DeclarationAcceptsAtlasSlotsWithDifferentMipCounts) {
         SnapshotImportedTextureProvider provider(snapshot, scene.CaptureImageSource());
         auto declared = provider.Declare(MakeImportedTextureRequest("atlas"_str));
         ASSERT_TRUE(declared.is_ok());
-        EXPECT_EQ(declared->mip_levels, 4u);
-        EXPECT_EQ(declared->layers, 1u);
+        EXPECT_EQ(declared->shape.mip_levels, 4u);
+        EXPECT_EQ(declared->shape.layers, 1u);
     };
     check(usize(4), usize(5));
     check(usize(5), usize(4));
@@ -1702,7 +1702,7 @@ TEST(TextureLoader, DeclarationAndMissingPlaceholderHaveMatchingDescriptions) {
     auto declared     = provider.Declare(MakeImportedTextureRequest("missing"_str)).unwrap();
     auto loaded       = provider.OpenTextureLoader().unwrap()->LoadTexture("missing"_str).unwrap();
     auto descriptions = vrento::texture::describe_image(*loaded).unwrap();
-    EXPECT_EQ(declared, descriptions[usize()]);
+    EXPECT_EQ(declared.shape, descriptions[usize()]);
 }
 
 TEST(TextureLoader, RetainsCapturedRuntimeContentAfterSceneReplacement) {
@@ -1719,7 +1719,7 @@ TEST(TextureLoader, RetainsCapturedRuntimeContentAfterSceneReplacement) {
         scene.RegisterRuntimeImage(String::make("runtime"_str), original.clone());
         auto snapshot = owe::ExtractRenderSceneSnapshot(scene);
         owe::vulkan::SnapshotImportedTextureProvider provider(snapshot, scene.CaptureImageSource());
-        auto shape = provider.Declare(MakeImportedTextureRequest("runtime"_str)).unwrap();
+        auto shape = provider.Declare(MakeImportedTextureRequest("runtime"_str)).unwrap().shape;
         EXPECT_EQ(shape.extent.width, 32u);
         EXPECT_EQ(shape.extent.height, 16u);
         auto opened = provider.OpenTextureLoader();
