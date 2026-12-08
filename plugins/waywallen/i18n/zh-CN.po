@@ -117,6 +117,10 @@ msgstr "所有人"
 msgid "Fantasy"
 msgstr "奇幻"
 
+#: plugin.toml
+msgid "Fast particle refraction"
+msgstr "快速粒子折射"
+
 #: wallpaper_engine/map.lua:55
 msgid "Favorites"
 msgstr ""

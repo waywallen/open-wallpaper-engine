@@ -75,6 +75,7 @@ struct Options {
     bool            enable_valid_layer { false };
     // 1 disables MSAA. Clamped against device caps in VulkanRender::init.
     uint32_t                                 msaa_samples { 1 };
+    bool                                     share_refraction_copies { false };
     rstd::json::Map                          initial_user_properties;
     Option<Arc<owe::wpscene::SceneDocument>> initial_scene_document;
 };
@@ -667,14 +668,15 @@ auto scene_config(Options& opts, const Option<owe::SceneLoadBenchHandle>& load_b
 
 auto render_init_info(const Options& opts) -> owe::RenderInitInfo {
     owe::RenderInitInfo info;
-    info.offscreen          = true;
-    info.offscreen_tiling   = owe::TexTiling::OPTIMAL;
-    info.width              = static_cast<uint16_t>(opts.width);
-    info.height             = static_cast<uint16_t>(opts.height);
-    info.video_hwdec        = opts.video_hwdec.is_empty() ? "auto"_Str : opts.video_hwdec.clone();
-    info.video_render_node  = opts.render_node.clone();
-    info.msaa_samples       = opts.msaa_samples;
-    info.enable_valid_layer = opts.enable_valid_layer;
+    info.offscreen         = true;
+    info.offscreen_tiling  = owe::TexTiling::OPTIMAL;
+    info.width             = static_cast<uint16_t>(opts.width);
+    info.height            = static_cast<uint16_t>(opts.height);
+    info.video_hwdec       = opts.video_hwdec.is_empty() ? "auto"_Str : opts.video_hwdec.clone();
+    info.video_render_node = opts.render_node.clone();
+    info.msaa_samples      = opts.msaa_samples;
+    info.share_refraction_copies = opts.share_refraction_copies;
+    info.enable_valid_layer      = opts.enable_valid_layer;
     if (! opts.render_node.is_empty()) {
         rstd::array<uint8_t, VK_UUID_SIZE> uuid {};
         String                             error;
@@ -1203,6 +1205,7 @@ int run(int argc, char** argv) {
         if (const char* v = kv_get(init.settings, "msaa"); v && *v) {
             if (auto n = parse_u32_value(v)) opts.msaa_samples = n->to_primitive();
         }
+        opts.share_refraction_copies = parse_bool(kv_get(init.settings, "fast_refraction"), false);
         // Per-item user-property overrides arrive as a raw JSON object
         // (the DB column verbatim) — decoupled from the schema-validated
         // plugin settings above so no name collision is possible.

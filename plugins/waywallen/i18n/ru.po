@@ -117,6 +117,10 @@ msgstr "Для всех"
 msgid "Fantasy"
 msgstr "Фэнтези"
 
+#: plugin.toml
+msgid "Fast particle refraction"
+msgstr "Быстрое преломление частиц"
+
 #: wallpaper_engine/map.lua:55
 msgid "Favorites"
 msgstr "В избранном"

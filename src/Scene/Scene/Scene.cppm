@@ -3551,6 +3551,9 @@ public:
     bool PointerInWindow() const { return m_pointer_in_window; }
     void SetClearColor(array<float, 3> color) { m_clear_color = rstd::move(color); }
     auto ClearColor() const -> array<float, 3> { return m_clear_color.clone(); }
+    // Lets consecutive refracting particle systems sample one background copy.
+    void SetSharesRefractionCopies(bool value) { m_shares_refraction_copies = value; }
+    bool SharesRefractionCopies() const { return m_shares_refraction_copies; }
     void SetClearColorUserKey(String key) { m_clear_color_user_key = rstd::move(key); }
     auto ClearColorUserKey() const -> ref<str> { return m_clear_color_user_key.as_str(); }
 
@@ -3711,6 +3714,7 @@ private:
     bool                                         m_render_graph_dirty { false };
     bool                                         m_planar_reflection_enabled { false };
     bool                                         m_transparent_sorting { false };
+    bool                                         m_shares_refraction_copies { false };
     HashMap<i32, String>                         m_render_group_cameras;
     HashMap<String, Vec<LinkedCamera>>           m_linked_cameras;
     HashMap<i32, SceneNodeId>                    m_layer_link_source_ids;
