@@ -2007,7 +2007,10 @@ public:
         m_visible_user_binding = SceneUserVisibilityBinding { .key = rstd::move(key) };
     }
     const SceneUserVisibilityBinding& VisibleUserBinding() const { return m_visible_user_binding; }
-    void                              SetVisibleUserBinding(SceneUserVisibilityBinding binding) {
+    // Set once a script has assigned `visible`.
+    void MarkVisibilityScripted() { m_visibility_scripted = true; }
+    bool VisibilityScripted() const { return m_visibility_scripted; }
+    void SetVisibleUserBinding(SceneUserVisibilityBinding binding) {
         m_visible_user_binding = rstd::move(binding);
     }
 
@@ -2199,6 +2202,7 @@ private:
 
     bool                                   m_visibility_affects_alpha { true };
     SceneUserVisibilityBinding             m_visible_user_binding {};
+    bool                                   m_visibility_scripted { false };
     bool                                   m_visible_overridden { false };
     float                                  m_user_alpha { 1.0f };
     bool                                   m_alpha_overridden { false };
@@ -3387,7 +3391,8 @@ public:
     }
     bool TransparentSorting() const { return m_transparent_sorting; }
     bool ConsumeRenderGraphDirty();
-    bool ApplyUserNodeVisibilityBindings(ref<str> key, const Json& property);
+    bool ApplyUserNodeVisibilityBindings(ref<str> key, const Json& property,
+                                         bool keep_scripted = false);
     bool ApplyUserImageEffectVisibilityBindings(ref<str> key, const Json& property);
     bool ApplyUserLightVisibilityBindings(ref<str> key, const Json& property);
     bool ApplyUserCameraPathVisibilityBindings(ref<str> key, const Json& property);

@@ -437,7 +437,8 @@ void ApplySoundVolume(Scene& scene, ref<str> key, const Json& property) {
     for (usize index {}; index < controls.len(); ++index) controls[index]->SetVolume(volume);
 }
 
-SceneUserPropertyMutation ApplyNativeBindings(Scene& scene, ref<str> key, const Json& property) {
+SceneUserPropertyMutation ApplyNativeBindings(Scene& scene, ref<str> key, const Json& property,
+                                              bool initial = false) {
     SceneUserPropertyMutation mutation;
     mutation.diagnostics_changed = ! scene.ShaderComboUserBindings(key).is_empty();
     scene.ApplyUserLightVisibilityBindings(key, property);
@@ -453,7 +454,7 @@ SceneUserPropertyMutation ApplyNativeBindings(Scene& scene, ref<str> key, const 
     scene.ApplyUserPropertyBindings(key, property);
     scene.ApplyUserCameraPathVisibilityBindings(key, property);
     mutation.graph_changed =
-        scene.ApplyUserNodeVisibilityBindings(key, property) || mutation.graph_changed;
+        scene.ApplyUserNodeVisibilityBindings(key, property, initial) || mutation.graph_changed;
     mutation.graph_changed =
         scene.ApplyUserImageEffectVisibilityBindings(key, property) || mutation.graph_changed;
     return mutation;
@@ -493,8 +494,11 @@ SceneUserPropertyMutation SceneUserPropertyApplier::Apply(Scene& scene, ref<str>
     auto key     = CanonicalSceneUserPropertyKey(raw_key);
     auto payload = property.clone();
     EnsureSceneUserPropertyState(scene).Set(key, payload);
+    // Scripts run after the bindings: a field bound to a property may also have an
+    // applyUserProperties handler that decides the final value (e.g. inverting a bool).
+    auto mutation = ApplyNativeBindings(scene, key, payload);
     script::SetSceneUserProperty(scene, key, payload);
-    return ApplyNativeBindings(scene, key, payload);
+    return mutation;
 }
 
 SceneUserPropertyMutation
@@ -502,8 +506,9 @@ SceneUserPropertyApplier::ApplyInitialBindings(Scene& scene, const rstd::json::M
     SceneUserPropertyMutation result;
     properties.iter().for_each([&](auto entry) {
         auto [key, property] = entry;
-        auto mutation =
-            ApplyNativeBindings(scene, CanonicalSceneUserPropertyKey(key->as_str()), *property);
+        // Scripts already ran while parsing; keep what they decided.
+        auto mutation = ApplyNativeBindings(
+            scene, CanonicalSceneUserPropertyKey(key->as_str()), *property, true);
         result.graph_changed |= mutation.graph_changed;
         result.diagnostics_changed |= mutation.diagnostics_changed;
         if (mutation.clear_color.is_some()) result.clear_color = mutation.clear_color;

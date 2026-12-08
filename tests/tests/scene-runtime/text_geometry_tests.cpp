@@ -217,6 +217,30 @@ TEST(TextLayouter, TabIsIgnoredWithoutAControlQuad) {
     EXPECT_EQ(mesh->GetIndexArray(rstd::usize()).RenderDataCount(), rstd::usize(72));
 }
 
+TEST(TextLayouter, SetColorRewritesGlyphVertices) {
+    const rstd::initializer_list<owe::SceneVertexArray::SceneVertexAttribute> attributes {
+        { .name = "a_Position"_Str, .type = owe::VertexType::FLOAT3 },
+        { .name = "a_TexCoord"_Str, .type = owe::VertexType::FLOAT2 },
+        { .name = "a_Color"_Str, .type = owe::VertexType::FLOAT4 },
+    };
+    auto mesh = Arc<owe::SceneMesh>::make();
+    mesh->AddVertexArray(owe::SceneVertexArray(attributes, rstd::usize(4)));
+    mesh->AddIndexArray(owe::SceneIndexArray(rstd::usize(6)));
+    owe::text::TextLayouter layouter(TextResources(), TextFont(), mesh.clone(), {}, 1);
+    layouter.SetText("0"_str);
+
+    auto has = [&](float value) {
+        const auto& vertices = mesh->GetVertexArray(rstd::usize());
+        const auto  count    = vertices.OneSize().to_primitive() * 4;
+        for (rstd::size_t index = 0; index < count; ++index)
+            if (vertices.Data()[index] == value) return true;
+        return false;
+    };
+    EXPECT_FALSE(has(0.2109375f));
+    ASSERT_TRUE(layouter.SetColor({ 0.2109375f, 0.5f, 0.75f }).is_ok());
+    EXPECT_TRUE(has(0.2109375f));
+}
+
 TEST(TextLayouter, LayoutOriginPreservesFontBaselineAcrossTextChanges) {
     auto resources = TextResources();
     const rstd::initializer_list<owe::SceneVertexArray::SceneVertexAttribute> attributes {

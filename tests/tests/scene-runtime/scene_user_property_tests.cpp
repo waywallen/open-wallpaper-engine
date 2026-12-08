@@ -573,3 +573,52 @@ TEST(SceneUserProperty, UsesStrictFloatTokensAndPreservesListWhitespace) {
         rstd::json::from_str(R"({"type":"color","value":"1e999 0.4 0.6"})"_str).unwrap();
     EXPECT_TRUE(owe::ResolveSceneUserPropertyColor(overflow).is_none());
 }
+
+TEST(SceneUserProperty, ScriptHandlerOverridesTheBoundVisibility) {
+    auto directory = rstd::fs::TempDir::make("owe-inverted-visibility"_str).unwrap();
+    auto project   = rstd::path::PathBuf::from(directory.path());
+    ASSERT_TRUE(
+        rstd::fs::write(project.join("project.json"_str).as_path(),
+                        R"({"general":{"properties":{"hide":{"type":"bool","value":true}}}})"_bytes)
+            .is_ok());
+    ASSERT_TRUE(rstd::fs::write(project.join("scene.json"_str).as_path(), R"JSON({
+        "camera":{},"general":{},
+        "objects":[{"id":1,"name":"window","visible":{"user":"hide","value":false,
+            "script":"export function applyUserProperties(p) { if (p.hide === true) thisLayer.visible = false; if (p.hide === false) thisLayer.visible = true; }"
+        }}]
+    })JSON"_bytes)
+                    .is_ok());
+    wavsen::audio::SoundManager sound;
+    auto                        result = owe::LoadScene(
+        {
+            .source_pkg_path = project.join("scene.pkg"_str),
+            .assets_dir      = project.clone(),
+        },
+        mut_ref<wavsen::audio::SoundManager>::from_raw_parts(&sound));
+    ASSERT_TRUE(result.is_ok());
+    auto  loaded = rstd::move(result).unwrap();
+    auto& scene  = *loaded.parsed.scene;
+    auto* window = scene.RootMut()->FindByName("window"_str);
+    ASSERT_NE(window, nullptr);
+    EXPECT_FALSE(window->Visible());
+
+    owe::SceneUserPropertyApplier::Apply(
+        scene, "hide"_str, owe::ParseJson(R"({"value":false})"_str).unwrap());
+    EXPECT_TRUE(window->Visible());
+}
+
+TEST(SceneUserProperty, CaptionPropertiesDoNotWriteTextLayers) {
+    owe::Scene scene;
+    String     shown;
+    scene.RegisterUserTextBinding("label"_Str,
+                                  Box<dyn<FnMut<void(ref<str>)>>>::make([&](ref<str> value) {
+                                      shown = String::make(value);
+                                  }));
+
+    scene.ApplyUserTextBindings("label"_str,
+                                owe::ParseJson(R"({"type":"text","value":false})"_str).unwrap());
+    EXPECT_TRUE(shown.is_empty());
+    scene.ApplyUserTextBindings(
+        "label"_str, owe::ParseJson(R"({"type":"textinput","value":"TYO"})"_str).unwrap());
+    EXPECT_EQ(shown.as_str(), "TYO"_str);
+}
