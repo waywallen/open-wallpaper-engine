@@ -776,6 +776,14 @@ int run(int argc, char** argv) {
         ho.enable_remote_debugging = true;
         ho.remote_debugging_port   = opts.remote_debugging_port.to_primitive();
     }
+#if __is_target_os(linux)
+    // Pick the session's platform like the helper processes do; the default
+    // Wayland fails on X11 sessions. Shared-texture frames are unusable on
+    // Ozone X11 (garbled on AMD, none on NVIDIA), so read frames back there.
+    ho.ozone_platform = weweb::BrowserHost::SessionOzonePlatform();
+    if (ho.ozone_platform == weweb::BrowserHost::OzonePlatform::X11)
+        opts.shared_texture_enabled = false;
+#endif
     ho.enable_audio           = opts.enable_audio;
     ho.shared_texture_enabled = opts.shared_texture_enabled;
     if (! opts.render_node.is_empty()) {

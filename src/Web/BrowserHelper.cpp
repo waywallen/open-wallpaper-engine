@@ -26,6 +26,7 @@ import rstd;
 import rstd.cppstd;
 import rstd.json;
 import :browser_helper;
+import :browser_host;
 import :cef;
 
 using namespace rstd::prelude;
@@ -265,22 +266,11 @@ struct RenderDocument {
 
 #if __is_target_os(linux)
 auto ozone_platform() -> ref<str> {
-    if (auto backend = rstd::env::var("OWE_WINDOW_BACKEND"_str); backend.is_ok())
-        for (auto name : { "x11"_str, "wayland"_str, "headless"_str })
-            if (backend->as_str() == name) return name;
-
-    auto display = rstd::env::var_os("WAYLAND_DISPLAY"_str);
-    if (! display || display->is_empty()) return "x11"_str;
-    auto socket = rstd::path::PathBuf::from(rstd::move(*display));
-    if (! socket.as_path().is_absolute()) {
-        auto runtime = rstd::env::var_os("XDG_RUNTIME_DIR"_str);
-        if (! runtime || runtime->is_empty()) return "x11"_str;
-        auto directory = rstd::path::PathBuf::from(rstd::move(*runtime));
-        if (! directory.as_path().is_absolute()) return "x11"_str;
-        socket = directory.join(socket.as_path());
-    }
-    auto metadata = rstd::fs::metadata(socket.as_path());
-    return metadata.is_ok() && metadata->file_type().is_socket() ? "wayland"_str : "x11"_str;
+    if (auto backend = rstd::env::var("OWE_WINDOW_BACKEND"_str);
+        backend.is_ok() && backend->as_str() == "headless"_str)
+        return "headless"_str;
+    return BrowserHost::SessionOzonePlatform() == BrowserHost::OzonePlatform::X11 ? "x11"_str
+                                                                                  : "wayland"_str;
 }
 #endif
 
