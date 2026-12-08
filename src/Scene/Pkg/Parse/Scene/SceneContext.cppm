@@ -103,7 +103,8 @@ void LoadEffectConstvalue(SceneLayerBuildContext&, SceneMaterial&, const wpscene
 
 using DirectDrawQuad = array<array<float, 2>, 4>;
 void GenCardMesh(SceneMesh&, array<float, 2>, array<float, 2> = { 1.0f, 1.0f },
-                 const Eigen::Vector3f& = Eigen::Vector3f::Zero());
+                 const Eigen::Vector3f&    = Eigen::Vector3f::Zero(),
+                 array<float, 2> uv_origin = { 0.0f, 0.0f });
 auto ReadDirectDrawQuad(const wpscene::Material&) -> Option<DirectDrawQuad>;
 void GenDirectDrawQuadMesh(SceneMesh&, float, const DirectDrawQuad&);
 void SetParticleMesh(SceneMesh&, u32, bool, bool geometry_shader);

@@ -34,6 +34,17 @@ using rstd::sync::atomic::Ordering;
 export namespace owe
 {
 
+// Share of a texture's width and height that stays visible when it covers a layer.
+inline auto CoverUvExtent(rstd::array<float, 2> layer, rstd::array<float, 2> texture)
+    -> rstd::array<float, 2> {
+    const float lw = layer[usize()], lh = layer[usize(1)];
+    const float tw = texture[usize()], th = texture[usize(1)];
+    if (lw <= 0.0f || lh <= 0.0f || tw <= 0.0f || th <= 0.0f) return { 1.0f, 1.0f };
+    const float ratio = (lw * th) / (lh * tw);
+    if (ratio < 1.0f) return { ratio, 1.0f };
+    return { 1.0f, 1.0f / ratio };
+}
+
 // ============================================================================
 // SceneShader.h
 // ============================================================================

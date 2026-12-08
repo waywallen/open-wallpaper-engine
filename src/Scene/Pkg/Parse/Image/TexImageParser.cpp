@@ -13,6 +13,7 @@ import wescene.scene;
 import wescene.pkg_asset_version;
 import wescene.stb_image;
 import wescene.json;
+import wavsen.video;
 
 using rstd::mem::memcmp;
 
@@ -498,9 +499,70 @@ ImageHeader MakeExternalImageHeader(int width, int height) {
     return header;
 }
 
+bool IsExternalVideo(const CString& path) {
+    auto reader = fs::OpenPhysicalBinary(fs::Path(OsStrExt::from_bytes(path.as_ref().to_bytes())));
+    if (reader.is_err()) return false;
+    unsigned char prefix[12] {};
+    // GIFs go the same way: the still-image decoder would only show their first frame.
+    auto type = DetectEmbeddedImageType(prefix, reader->Read(prefix, sizeof(prefix)));
+    return type == ImageType::VIDEO || type == ImageType::GIF;
+}
+
+// Presets can bind a scenetexture property to a video file. It has no .tex header, so the
+// extent comes from the media itself.
+auto ExternalVideoHeader(ref<str> key, const CString& path)
+    -> Result<ImageHeader, ImageParseError> {
+    auto failed = [&] {
+        return ImageParseError {
+            .kind    = ImageParseErrorKind::DecodeFailed,
+            .message = rstd::format("read external video header {} failed", key),
+        };
+    };
+    auto text = path.as_ref().to_str();
+    if (text.is_err()) return Err(failed());
+    auto probe = wavsen::video::VideoDecoder::probe_native(*text);
+    if (probe.is_err()) return Err(failed());
+    auto width = probe->width.to_primitive(), height = probe->height.to_primitive();
+    if (width == 0 || height == 0 || width > 16384 || height > 16384) return Err(failed());
+    auto header = MakeExternalImageHeader(static_cast<int>(width), static_cast<int>(height));
+    header.type = ImageType::VIDEO;
+    return Ok(rstd::move(header));
+}
+
+auto ParseExternalVideo(ref<str> key, const CString& path) -> Result<Arc<Image>, ImageParseError> {
+    auto header = rstd_try(ExternalVideoHeader(key, path));
+    auto failed = [&] {
+        return ImageParseError {
+            .kind    = ImageParseErrorKind::DecodeFailed,
+            .message = rstd::format("open external video {} failed", key),
+        };
+    };
+    auto file = rstd::fs::File::open(fs::Path(OsStrExt::from_bytes(path.as_ref().to_bytes())));
+    if (file.is_err()) return Err(failed());
+    auto metadata = file->metadata();
+    if (metadata.is_err()) return Err(failed());
+    auto source = rstd::io::SharedReadAt::make(rstd::move(file).unwrap());
+    auto range  = rstd::io::ReadRange::make(rstd::move(source), u64(), metadata->len());
+    if (range.is_err()) return Err(failed());
+
+    auto image          = Arc<Image>::make();
+    image->content->key = String::make(key);
+    image->header       = rstd::move(header);
+    vrento::Image::Slot slot;
+    slot.width  = image->header.width;
+    slot.height = image->header.height;
+    ImageData mip { .width = slot.width, .height = slot.height };
+    mip.video_source = Some(rstd::move(range).unwrap());
+    slot.mipmaps.push(rstd::move(mip));
+    image->content->slots.push(rstd::move(slot));
+    image->FinalizeContent();
+    return Ok(rstd::move(image));
+}
+
 auto ParseExternalImage(ref<str> key, const CString& path,
                         const Arc<Mutex<ImageDecodeStatistics>>& statistics,
                         const TextureMemoryOptions& memory) -> Result<Arc<Image>, ImageParseError> {
+    if (IsExternalVideo(path)) return ParseExternalVideo(key, path);
     stb::Decoder decoder(memory.bytes.clone());
     auto         result = decoder.LoadFile(path.as_ref().as_ptr());
     if (result.is_err()) return Err(DecoderError(key, result.unwrap_err()));
@@ -753,6 +815,7 @@ auto TexImageParser::ParseMany(slice<String> names) const
 
 auto TexImageParser::ParseHeader(ref<str> name) const -> Result<ImageHeader, ImageParseError> {
     if (auto path = ResolveExternalImagePath(name)) {
+        if (IsExternalVideo(*path)) return ExternalVideoHeader(name, *path);
         stb::Decoder decoder(m_memory.bytes.clone());
         auto         metadata = decoder.InfoFile(path->as_ref().as_ptr());
         if (metadata.is_err()) return Err(DecoderError(name, metadata.unwrap_err()));
