@@ -769,6 +769,14 @@ auto TextLayouter::SetPixelSize(double size) -> Result<empty, vectext::TextError
     return m_impl->Update(
         m_impl->text.as_str(), size, m_impl->style.halign.as_str(), m_impl->style.padding);
 }
+auto TextLayouter::SetColor(array<float, 3> color) -> Result<empty, vectext::TextError> {
+    if (m_impl->layout.is_some() && color == m_impl->style.color) return Ok(empty {});
+    m_impl->style.color = color;
+    return m_impl->Update(m_impl->text.as_str(),
+                          m_impl->font.size,
+                          m_impl->style.halign.as_str(),
+                          m_impl->style.padding);
+}
 auto TextLayouter::SetHorizontalAlign(ref<str> alignment) -> Result<empty, vectext::TextError> {
     if (m_impl->layout.is_some() && alignment == m_impl->style.halign.as_str()) return Ok(empty {});
     return m_impl->Update(

@@ -15,6 +15,7 @@ import wescene.utils;
 import wescene.scene;
 import wescene.text;
 import wescene.script;
+import wescene.scene_user_property;
 
 using namespace rstd::prelude;
 using namespace rstd::literals;
@@ -189,7 +190,8 @@ void ParseTextObjImpl(SceneLayerBuildContext& context, wpscene::TextObject& obj)
     }
     const bool has_text_user = ! obj.text_user.empty();
     bool wants_dynamic_text = has_text_script || has_indirect_text_script || has_pointsize_script ||
-                              has_padding_script || has_text_user || context.runtime_created ||
+                              has_padding_script || has_text_user || ! obj.color_user.empty() ||
+                              context.runtime_created ||
                               context.layer_resources->scene_layer_text_writes;
     bool has_text_effect    = ! obj.effects.is_empty();
     const bool linked_source        = context.IsLinkedSource(obj.id);
@@ -221,8 +223,12 @@ void ParseTextObjImpl(SceneLayerBuildContext& context, wpscene::TextObject& obj)
         }
     }
     if (has_text_user) {
-        auto value = UserPropertyValue(context.user_properties, obj.text_user.name.as_str());
-        if (value.is_some()) {
+        auto value   = UserPropertyValue(context.user_properties, obj.text_user.name.as_str());
+        auto caption = context.user_properties.is_some() && [&] {
+            auto property = (*context.user_properties)->get(obj.text_user.name.as_str());
+            return property.is_some() && SceneUserPropertyIsCaption(**property);
+        }();
+        if (value.is_some() && ! caption) {
             auto text = SceneJsonScalarString(**value);
             if (text.is_some()) s_text = String::make(text->as_str());
         }
@@ -1035,6 +1041,18 @@ void ParseTextObjImpl(SceneLayerBuildContext& context, wpscene::TextObject& obj)
     if (! obj.visible_user.empty())
         layer_node->SetVisibleUserBinding(ToSceneUserVisibilityBinding(obj.visible_user));
 
+    if (! obj.color_user.empty()) {
+        // Colour is baked into the glyph vertices, so a change needs a new layout.
+        context.scene->RegisterUserPropertyBinding(
+            obj.color_user.name.clone(),
+            Box<dyn<FnMut<void(ref<Json>)>>>::make(
+                [layouter = layouter.clone()](ref<Json> property) mutable {
+                    auto color = ResolveSceneUserPropertyColor(*property);
+                    if (color.is_none()) return;
+                    if (layouter->SetColor(*color).is_err()) rstd_warn("text color update failed");
+                }),
+            text_node_id);
+    }
     if (has_text_user) {
         context.scene->RegisterUserTextBinding(
             obj.text_user.name.clone(),

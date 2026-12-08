@@ -1439,6 +1439,7 @@ JSValue NodeSetVisible(JSContext* ctx, JSValueConst this_val, JSValueConst val) 
     if (! n) return JS_UNDEFINED;
     const bool visible = JS_ToBool(ctx, val) != 0;
     auto*      host    = static_cast<EngineHostState*>(JS_GetContextOpaque(ctx));
+    n->MarkVisibilityScripted();
     if (host && host->scene)
         host->scene->SetNodeVisible(*n, visible);
     else

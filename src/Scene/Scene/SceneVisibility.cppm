@@ -21,6 +21,14 @@ inline const Json& SceneUserPropertyPayload(const Json& property) {
     return property;
 }
 
+// A "text" property is a caption in the settings UI; its dummy value is not layer text.
+inline bool SceneUserPropertyIsCaption(const Json& property) {
+    auto type = property.get("type"_str);
+    if (type.is_none()) return false;
+    auto name = (*type)->as_str();
+    return name.is_some() && *name == "text"_str;
+}
+
 inline auto SceneJsonScalarString(const Json& value) -> Option<String> {
     if (value.is_string()) return Some(String::make(*value.as_str()));
     if (value.is_boolean()) return Some(String::make(*value.as_bool() ? "true"_str : "false"_str));
