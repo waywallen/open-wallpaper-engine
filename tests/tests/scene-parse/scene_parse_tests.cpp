@@ -30,6 +30,7 @@ import wescene.scene_loader;
 import wescene.script;
 import wescene.spec_names;
 import wescene.testing.scene_parse_probe;
+import wescene.shader_compile;
 import wescene.types;
 
 using namespace rstd::literals;
@@ -4781,6 +4782,17 @@ rstd::usize CountSpeedPropertyBindings(rstd::ref<rstd::str> effect_constants) {
     return scene.scene->ShaderUserBindings("speed"_str).len();
 }
 
+struct VolumeProbeState {
+    float volume { 1.0f };
+};
+struct VolumeProbe {
+    rstd::sync::Arc<VolumeProbeState> state;
+    void                              Play() {}
+    void                              Stop() {}
+    void                              Pause() {}
+    bool                              IsPlaying() const { return true; }
+    void                              SetVolume(float v) { state->volume = v; }
+};
 } // namespace
 
 TEST(EffectUserBinding, AuthoredEffectConstantIsNotOverriddenByEqualNamedProperty) {
@@ -4789,4 +4801,60 @@ TEST(EffectUserBinding, AuthoredEffectConstantIsNotOverriddenByEqualNamedPropert
     // ... but an effect that authors its own "speed" must keep it (a wallpaper property that
     // happens to share the generic key must not override it).
     EXPECT_EQ(CountSpeedPropertyBindings("\"speed\": 2.0"_str), rstd::usize());
+}
+
+TEST(SceneNodeSound, NonFiniteVolumeIsIgnored) {
+    using namespace rstd::prelude;
+    auto           state = rstd::sync::Arc<VolumeProbeState>::make();
+    owe::SceneNode node;
+    node.SetSoundControl(
+        rstd::sync::Arc<rstd::dyn<owe::SceneSoundControl>>::make(VolumeProbe { state.clone() }));
+    node.SetVolume(0.5f);
+    // A NaN volume (script assigns `undefined`) would silence every app sharing the audio sink.
+    node.SetVolume(std::nanf(""));
+    node.SetVolume(INFINITY);
+    EXPECT_FLOAT_EQ(node.Volume(), 0.5f);
+    EXPECT_FLOAT_EQ(state->volume, 0.5f);
+}
+
+TEST(SceneShaderCompile, CompileSceneShaderVariantAcceptsPreprocessorInsideMixArguments) {
+    owe::SceneShaderVariantDesc desc;
+    desc.scene_id    = "mix-preprocessor-args-test"_Str;
+    desc.shader_name = "mix-preprocessor-args-test"_Str;
+    desc.stages.push(owe::SceneShaderVariantStage {
+        .stage      = owe::ShaderType::VERTEX,
+        .source_key = "/assets/shaders/mix-preprocessor-args-test.vert"_Str,
+        .source     = R"(
+attribute vec3 a_Position;
+varying vec2 v_TexCoord;
+void main() {
+    v_TexCoord = a_Position.xy;
+    gl_Position = vec4(a_Position, 1.0);
+}
+)"_Str,
+    });
+    desc.stages.push(owe::SceneShaderVariantStage {
+        .stage      = owe::ShaderType::FRAGMENT,
+        .source_key = "/assets/shaders/mix-preprocessor-args-test.frag"_Str,
+        .source     = R"(
+varying vec2 v_TexCoord;
+void main() {
+    // Workshop shaders put #if blocks inside the arguments of mix().
+    vec4 color = mix(vec4(0.0),
+#if SPRITESHEET
+                     vec4(1.0, 0.0, 0.0, 1.0),
+#else
+                     vec4(0.0, 1.0, 0.0, 1.0),
+#endif
+                     v_TexCoord.x);
+    gl_FragColor = color;
+}
+)"_Str,
+    });
+
+    owe::fs::VFS vfs;
+    const auto   result = owe::ShaderParser::CompileSceneShaderVariant(desc, vfs);
+
+    ASSERT_TRUE(result.ok) << rstd::cppstd::as_string_view(result.error.as_str());
+    ASSERT_TRUE(result.shader);
 }
