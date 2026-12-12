@@ -484,6 +484,16 @@ void BuildParticleObjectNode(ParticleObjectParseServices& services,
                                          ShaderValue(array<float, 3> { 1.0f, 0.0f, 0.0f }));
     (void)shaderInfo.baseConstSvs.insert(rstd::into(G_ORIENTATIONFORWARD),
                                          ShaderValue(array<float, 3> { 0.0f, 0.0f, 1.0f }));
+    // Newer WE particle shaders fade by dot(clip position, g_ParticleNearFadePlane). Measured
+    // against WE with a perspective test scene, the fade is smoothstep(20 * (depth - 0.01)), i.e.
+    // 20 * clip z. Orthographic particles never fade (clip w is 1).
+    const bool perspective_projection =
+        particle_obj.flags[wpscene::Particle::FlagEnum::perspective] ||
+        ! services.construction_context.layer_resources->orthographic_scene;
+    (void)shaderInfo.baseConstSvs.insert(
+        rstd::into(G_PARTICLENEARFADEPLANE),
+        ShaderValue(perspective_projection ? array<float, 4> { 0.0f, 0.0f, 20.0f, 0.0f }
+                                           : array<float, 4> { 0.0f, 0.0f, 0.0f, 1.0f }));
     (void)shaderInfo.baseConstSvs.insert(rstd::into(G_VIEWUP),
                                          ShaderValue(array<float, 3> { 0.0f, 1.0f, 0.0f }));
     (void)shaderInfo.baseConstSvs.insert(rstd::into(G_VIEWRIGHT),
