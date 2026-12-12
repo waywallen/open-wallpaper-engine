@@ -114,7 +114,19 @@ void RegisterLayerUniformSources(Scene& scene, const Arc<UniformSceneState>& uni
         state->camera            = camera_for(*draft.node);
         state->active_camera     = Some((*active_camera).clone());
         state->effect_projection = draft.effect_projection.clone();
-        const auto source        = registrar->Register(
+        if (draft.effect_projection.is_some()) {
+            // The copied background is sampled where the layer is drawn, parallax included.
+            state->parallax_shift = Some(Arc<dyn<Fn<array<float, 2>(SceneRenderViewKind)>>>::make(
+                [uniform_state = uniform_state.clone(),
+                 layer_node    = (*draft.effect_projection)->node.clone(),
+                 camera        = (*active_camera).clone()](SceneRenderViewKind view) {
+                    const auto* node_state =
+                        uniform_state->FindNodeState(layer_node.as_ptr().as_raw_ptr());
+                    if (node_state == nullptr) return array<float, 2> { 0.0f, 0.0f };
+                    return uniform_state->ComputeParallaxOffset(*node_state, *camera, view);
+                }));
+        }
+        const auto source = registrar->Register(
             Box<dyn<UniformSource>>::make(text::TextUniformSource { rstd::move(state) }));
         (void)writer->AttachNode(*node_id, source, i32());
     }

@@ -106,6 +106,9 @@ struct TextUniformState {
     Option<Arc<SceneCamera>>               camera;
     Option<Arc<SceneCamera>>               active_camera;
     Option<Arc<TextEffectProjectionState>> effect_projection;
+    // Screen-space parallax shift of the layer the effect projection belongs to. The copied
+    // background is sampled in screen space, so it must move with the layer's drawn position.
+    Option<Arc<dyn<Fn<array<float, 2>(SceneRenderViewKind)>>>> parallax_shift;
 
     explicit TextUniformState(Arc<SceneNode> value): node(rstd::move(value)) {}
 };

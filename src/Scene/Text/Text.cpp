@@ -333,7 +333,9 @@ Texture2D<float4> g_Texture0;
 SamplerState g_Texture0_sampler;
 
 float4 main_ps(PSInput i) : SV_Target {
-    float2 uv = (i.v_proj.xy / i.v_proj.w) * 0.5 + 0.5;
+    // Same convention as effectcomposebackground.vert: HLSL flips y before the 0.5 + 0.5 remap.
+    float2 ndc = i.v_proj.xy / i.v_proj.w;
+    float2 uv  = float2(ndc.x, -ndc.y) * 0.5 + 0.5;
     return float4(g_Texture0.Sample(g_Texture0_sampler, uv).rgb, 0.0);
 }
 )hlsl"_str;
@@ -430,7 +432,7 @@ auto TextUniformSource::Version(rstd::ref<rstd::dyn<UniformUpdateContext>> conte
     return context->Frame()->revision;
 }
 
-auto TextUniformSource::Evaluate(rstd::ref<rstd::dyn<UniformUpdateContext>>,
+auto TextUniformSource::Evaluate(rstd::ref<rstd::dyn<UniformUpdateContext>> context,
                                  rstd::mut_ref<rstd::dyn<UniformValueSink>> sink) const
     -> rstd::Result<rstd::empty, UniformError> {
     if (m_state->camera.is_none()) return rstd::Ok(rstd::empty {});
@@ -464,6 +466,17 @@ auto TextUniformSource::Evaluate(rstd::ref<rstd::dyn<UniformUpdateContext>>,
                                            static_cast<double>(size[rstd::usize(1)]) * 0.5,
                                            1.0))
                 .matrix();
+    }
+    if (m_state->parallax_shift.is_some()) {
+        const auto shift = (**m_state->parallax_shift)(context->RenderView());
+        if (shift[rstd::usize(0)] != 0.0f || shift[rstd::usize(1)] != 0.0f) {
+            effect_model =
+                Eigen::Affine3d(Eigen::Translation3d(static_cast<double>(shift[rstd::usize(0)]),
+                                                     static_cast<double>(shift[rstd::usize(1)]),
+                                                     0.0))
+                    .matrix() *
+                effect_model;
+        }
     }
     const Eigen::Matrix4d effect_view = m_state->active_camera.is_some()
                                             ? (**m_state->active_camera).GetViewProjectionMatrix()
