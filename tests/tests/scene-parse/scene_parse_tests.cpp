@@ -30,6 +30,7 @@ import wescene.scene_loader;
 import wescene.script;
 import wescene.spec_names;
 import wescene.testing.scene_parse_probe;
+import wescene.shader_compile;
 import wescene.types;
 
 using namespace rstd::literals;
@@ -4736,4 +4737,46 @@ TEST(SceneAssetPaths, ModelCameraAndClipRetainTheirReparseSemantics) {
     EXPECT_EQ(model.model, "mesh.mdl"_str);
     EXPECT_EQ(camera.path, "motion.json"_str);
     EXPECT_TRUE(clip.name.is_empty());
+}
+
+TEST(SceneShaderCompile, CompileSceneShaderVariantAcceptsPreprocessorInsideMixArguments) {
+    owe::SceneShaderVariantDesc desc;
+    desc.scene_id    = "mix-preprocessor-args-test"_Str;
+    desc.shader_name = "mix-preprocessor-args-test"_Str;
+    desc.stages.push(owe::SceneShaderVariantStage {
+        .stage      = owe::ShaderType::VERTEX,
+        .source_key = "/assets/shaders/mix-preprocessor-args-test.vert"_Str,
+        .source     = R"(
+attribute vec3 a_Position;
+varying vec2 v_TexCoord;
+void main() {
+    v_TexCoord = a_Position.xy;
+    gl_Position = vec4(a_Position, 1.0);
+}
+)"_Str,
+    });
+    desc.stages.push(owe::SceneShaderVariantStage {
+        .stage      = owe::ShaderType::FRAGMENT,
+        .source_key = "/assets/shaders/mix-preprocessor-args-test.frag"_Str,
+        .source     = R"(
+varying vec2 v_TexCoord;
+void main() {
+    // Workshop shaders put #if blocks inside the arguments of mix().
+    vec4 color = mix(vec4(0.0),
+#if SPRITESHEET
+                     vec4(1.0, 0.0, 0.0, 1.0),
+#else
+                     vec4(0.0, 1.0, 0.0, 1.0),
+#endif
+                     v_TexCoord.x);
+    gl_FragColor = color;
+}
+)"_Str,
+    });
+
+    owe::fs::VFS vfs;
+    const auto   result = owe::ShaderParser::CompileSceneShaderVariant(desc, vfs);
+
+    ASSERT_TRUE(result.ok) << rstd::cppstd::as_string_view(result.error.as_str());
+    ASSERT_TRUE(result.shader);
 }
