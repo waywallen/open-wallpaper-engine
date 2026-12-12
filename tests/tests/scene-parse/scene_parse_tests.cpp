@@ -4737,3 +4737,31 @@ TEST(SceneAssetPaths, ModelCameraAndClipRetainTheirReparseSemantics) {
     EXPECT_EQ(camera.path, "motion.json"_str);
     EXPECT_TRUE(clip.name.is_empty());
 }
+namespace
+{
+struct VolumeProbeState {
+    float volume { 1.0f };
+};
+struct VolumeProbe {
+    rstd::sync::Arc<VolumeProbeState> state;
+    void                              Play() {}
+    void                              Stop() {}
+    void                              Pause() {}
+    bool                              IsPlaying() const { return true; }
+    void                              SetVolume(float v) { state->volume = v; }
+};
+} // namespace
+
+TEST(SceneNodeSound, NonFiniteVolumeIsIgnored) {
+    using namespace rstd::prelude;
+    auto           state = rstd::sync::Arc<VolumeProbeState>::make();
+    owe::SceneNode node;
+    node.SetSoundControl(
+        rstd::sync::Arc<rstd::dyn<owe::SceneSoundControl>>::make(VolumeProbe { state.clone() }));
+    node.SetVolume(0.5f);
+    // A NaN volume (script assigns `undefined`) would silence every app sharing the audio sink.
+    node.SetVolume(std::nanf(""));
+    node.SetVolume(INFINITY);
+    EXPECT_FLOAT_EQ(node.Volume(), 0.5f);
+    EXPECT_FLOAT_EQ(state->volume, 0.5f);
+}
