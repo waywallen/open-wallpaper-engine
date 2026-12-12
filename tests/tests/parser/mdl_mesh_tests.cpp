@@ -126,6 +126,27 @@ TEST(Puppet, NonzeroClipsKeepLoopMirrorAndSingleEndpoints) {
     }
 }
 
+TEST(MdlPuppet, AnimationIdsAboveOneHundredThousandAreParsed) {
+    auto path = rstd::format("{}/2915841260/scene.pkg",
+                             rstd::cppstd::as_str(WAYWALLEN_WORKSHOP_DIR).unwrap());
+    auto pkg  = owe::fs::WPPkgFs::open(owe::fs::Path(path.as_str()));
+    if (pkg.is_err()) GTEST_SKIP() << "workshop 2915841260 is not available";
+    owe::fs::VFS vfs;
+    ASSERT_TRUE(vfs.mount("/assets"_str, pkg->mount_handle()).is_ok());
+    owe::Mdl model;
+    ASSERT_TRUE(owe::MdlParser::Parse("models/sonic_crop-edit_puppet.mdl"_str, vfs, model));
+    ASSERT_TRUE(model.puppet.is_some());
+    auto puppet = (*model.puppet).clone();
+    ASSERT_FALSE(puppet->anims.is_empty());
+    bool found = false;
+    for (const auto& animation : puppet->anims) {
+        if (animation.id != 100872) continue;
+        found = true;
+        EXPECT_EQ(animation.length, 480);
+    }
+    EXPECT_TRUE(found);
+}
+
 TEST(MdlPuppet, ZeroLengthTreasureClipCanBeEvaluated) {
     auto path = rstd::format("{}/3371684680/scene.pkg",
                              rstd::cppstd::as_str(WAYWALLEN_WORKSHOP_DIR).unwrap());
