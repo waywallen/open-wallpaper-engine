@@ -4737,3 +4737,56 @@ TEST(SceneAssetPaths, ModelCameraAndClipRetainTheirReparseSemantics) {
     EXPECT_EQ(camera.path, "motion.json"_str);
     EXPECT_TRUE(clip.name.is_empty());
 }
+namespace
+{
+
+// Parses one image layer carrying the depthshimmer effect (its `u_speed` uniform has the
+// generic material key "speed") and returns how many project-property bindings exist for "speed".
+rstd::usize CountSpeedPropertyBindings(rstd::ref<rstd::str> effect_constants) {
+    using namespace rstd::prelude;
+    auto document = owe::wpscene::ParseSceneDocumentJson(rstd::format(R"JSON({{
+        "camera": {{}},
+        "general": {{"orthogonalprojection": {{"width": 128, "height": 128}}}},
+        "objects": [{{
+            "id": 1, "name": "image", "image": "models/util/solidlayer.json",
+            "origin": "64 64 0", "size": "128 128", "scale": "1 1 1",
+            "effects": [{{"file": "effects/depthshimmer/effect.json", "passes": [{{"id": 0, "constantshadervalues": {{{}}}}}]}}]
+        }}]
+    }})JSON",
+                                                                      effect_constants)
+                                                             .as_str(),
+                                                         owe::wpscene::kSceneVersionUnknown);
+    if (document.is_none()) return rstd::usize(9999);
+    auto assets_path =
+        rstd::path::PathBuf::from(rstd::cppstd::as_str(WAYWALLEN_ASSETS_DIR).unwrap());
+    if (rstd::fs::metadata(assets_path.as_path()).is_err()) {
+        assets_path = rstd::path::PathBuf::from("../assets"_str);
+    }
+    auto assets  = owe::fs::make_physical_fs(assets_path.as_path());
+    auto effects = owe::fs::make_physical_fs(
+        assets_path.join(owe::fs::Path("effects/depthshimmer"_str)).as_path());
+    if (assets.is_err() || effects.is_err()) return rstd::usize(9999);
+    owe::fs::VFS vfs;
+    (void)vfs.mount("/assets"_str, rstd::move(assets).unwrap());
+    (void)vfs.mount("/assets"_str, rstd::move(effects).unwrap());
+    wavsen::audio::SoundManager sound;
+    owe::SceneParser            parser;
+    auto                        parsed = parser.Parse(
+        "speed-binding"_str,
+        rstd::ref<owe::wpscene::SceneDocument>::from_raw_parts(rstd::addressof(*document)),
+        rstd::mut_ref<owe::fs::VFS>::from_raw_parts(rstd::addressof(vfs)),
+        rstd::mut_ref<wavsen::audio::SoundManager>::from_raw_parts(rstd::addressof(sound)));
+    if (parsed.is_err()) return rstd::usize(9999);
+    auto scene = rstd::move(parsed).unwrap();
+    return scene.scene->ShaderUserBindings("speed"_str).len();
+}
+
+} // namespace
+
+TEST(EffectUserBinding, AuthoredEffectConstantIsNotOverriddenByEqualNamedProperty) {
+    // Without an authored constant the effect follows a project property named "speed" ...
+    EXPECT_EQ(CountSpeedPropertyBindings(""_str), rstd::usize(1));
+    // ... but an effect that authors its own "speed" must keep it (a wallpaper property that
+    // happens to share the generic key must not override it).
+    EXPECT_EQ(CountSpeedPropertyBindings("\"speed\": 2.0"_str), rstd::usize());
+}
