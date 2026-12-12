@@ -59,6 +59,8 @@ constexpr uint32_t MDL_FLAG_UV2         = 0x00000020;
 constexpr uint32_t MDL_FLAG_EXTRA4      = 0x00010000;
 constexpr uint32_t MDL_FLAG_SKIN_BLEND  = 0x00800000;
 constexpr uint32_t MDL_FLAG_SKIN_WEIGHT = 0x01000000;
+// Animation ids are arbitrary positive int32 values (e.g. 101896 in Workshop 2915841260).
+constexpr uint32_t MDLA_MAX_ANIMATION_ID = 0x7fffffffu;
 
 constexpr uint32_t singile_indices_u16          = 2 * 3;
 constexpr uint32_t singile_indices_u32          = 4 * 3;
@@ -149,7 +151,7 @@ bool next_is_anim_record_padding(fs::BinaryReader& f, uint32_t end_offset) {
     uint32_t zero = 0;
     if (! peek_uint32_at(f, off, zero) || zero != 0) return false;
     uint32_t next_id = 0;
-    if (! peek_uint32_at(f, off + 4, next_id) || next_id == 0 || next_id > 100000) {
+    if (! peek_uint32_at(f, off + 4, next_id) || next_id == 0 || next_id > MDLA_MAX_ANIMATION_ID) {
         return false;
     }
     uint32_t next_unk_after_id = 0;
@@ -165,7 +167,7 @@ bool is_animation_header_at(fs::BinaryReader& f, rstd::ptrdiff_t off, uint32_t e
 
     auto id           = f.ReadInt32();
     auto unk_after_id = f.ReadUint32();
-    if (id <= 0 || id > 100000 || unk_after_id != 0) {
+    if (id <= 0 || unk_after_id != 0) {
         f.SeekSet(save);
         return false;
     }
