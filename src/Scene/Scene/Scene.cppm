@@ -2105,6 +2105,9 @@ public:
     }
     float Volume() const { return m_volume; }
     void  SetVolume(float volume) {
+        // A script can pass NaN (`thisLayer.volume = undefined`); clamp() keeps NaN and one NaN
+        // sample poisons the whole system audio mix, so ignore non-finite values.
+        if (! f32(volume).is_finite()) return;
         m_volume = f32(volume).clamp(f32(), f32(1.0f)).to_primitive();
         if (m_sound_control) (*m_sound_control)->SetVolume(m_volume);
     }
