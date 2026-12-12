@@ -126,7 +126,7 @@ void RegisterLayerUniformSources(Scene& scene, const Arc<UniformSceneState>& uni
                     return uniform_state->ComputeParallaxOffset(*node_state, *camera, view);
                 }));
         }
-        const auto source        = registrar->Register(
+        const auto source = registrar->Register(
             Box<dyn<UniformSource>>::make(text::TextUniformSource { rstd::move(state) }));
         (void)writer->AttachNode(*node_id, source, i32());
     }
