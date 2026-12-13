@@ -10,6 +10,7 @@ import rstd;
 import rstd.log;
 import wescene.utils;
 import wescene.scene;
+import wescene.image_animation;
 import wescene.pkg_asset_version;
 import wescene.json;
 import wavsen.image;
@@ -522,17 +523,18 @@ Option<CString> ExternalImagePath(ref<str> name) {
 
 ImageHeader MakeExternalImageHeader(int width, int height, ImageType type) {
     ImageHeader header;
-    header.width     = width;
-    header.height    = height;
-    header.mapWidth  = width;
-    header.mapHeight = height;
-    header.format    = TextureFormat::RGBA8;
-    header.type      = type;
-    header.count     = 1;
-    header.sample    = TextureSample { TextureWrap::CLAMP_TO_EDGE,
-                                       TextureWrap::CLAMP_TO_EDGE,
-                                       TextureFilter::LINEAR,
-                                       TextureFilter::LINEAR };
+    header.width           = width;
+    header.height          = height;
+    header.mapWidth        = width;
+    header.mapHeight       = height;
+    header.format          = TextureFormat::RGBA8;
+    header.type            = type;
+    header.isAnimatedImage = type == ImageType::GIF;
+    header.count           = 1;
+    header.sample          = TextureSample { TextureWrap::CLAMP_TO_EDGE,
+                                             TextureWrap::CLAMP_TO_EDGE,
+                                             TextureFilter::LINEAR,
+                                             TextureFilter::LINEAR };
     SetHeaderPow2(header, width, height);
     return header;
 }
@@ -587,17 +589,13 @@ auto TexImageParser::PrepareExternal(ref<str> name, const CString& path, bool co
         const auto info = image->info();
         mip.width       = info.width.to_primitive();
         mip.height      = info.height.to_primitive();
-        if (image->format() == wavsen::image::ImageFormat::Gif) {
-            // External GIFs need playback instead of a single decoded frame.
-            mip.type = ImageType::VIDEO;
-        } else {
-            mip.type  = ImageType::PNG;
-            mip.image = Some(rstd::move(image).unwrap());
-        }
+        mip.type =
+            image->format() == wavsen::image::ImageFormat::Gif ? ImageType::GIF : ImageType::PNG;
+        mip.image = Some(rstd::move(image).unwrap());
     }
-    if (mip.type == ImageType::VIDEO &&
+    if ((mip.type == ImageType::VIDEO || mip.type == ImageType::GIF) &&
         (mip.width <= 0 || mip.height <= 0 || mip.width > 16384 || mip.height > 16384))
-        return Err(InvalidTextureData(name, "video extent"_str));
+        return Err(InvalidTextureData(name, "media extent"_str));
 
     auto prepared                = Arc<PreparedImage>::make();
     prepared->description.header = MakeExternalImageHeader(mip.width, mip.height, mip.type);
@@ -718,6 +716,9 @@ auto TexImageParser::Decode(ref<str> name) const -> Result<Arc<Image>, ImagePars
             ImageData mip { .width = source.width, .height = source.height };
             if (source.type == ImageType::VIDEO) {
                 mip.video_source = Some(source.source.clone());
+            } else if (image->header.isAnimatedImage) {
+                image->content->producer_source = Some(Box<dyn<rstd::any::Any>>::make(
+                    AnimationSource { source.image->clone(), m_memory.clone() }));
             } else if (source.image) {
                 auto pixels = rstd_try(DecodePixels(*source.image, name, m_memory));
                 if (pixels.width != u32(source.width) || pixels.height != u32(source.height))

@@ -2630,7 +2630,7 @@ bool Scene::EnsureTextureDescriptor(ref<str> key) {
     SceneTexture texture;
     texture.url     = rstd::into(key);
     texture.sample  = header->sample;
-    texture.isVideo = header->type == ImageType::VIDEO;
+    texture.isVideo = header->HasPlayback();
     if (header->isSprite) {
         texture.isSprite   = true;
         texture.spriteAnim = header->spriteAnim.clone();

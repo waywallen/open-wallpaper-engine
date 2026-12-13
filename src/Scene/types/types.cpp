@@ -21,6 +21,7 @@ ref<str> ToString(const ImageType& type) {
         IMG(JPEG);
         IMG(JNG);
         IMG(PNG);
+        IMG(GIF);
         IMG(VIDEO);
     default:
         rstd::io::eprintln { "[ERROR] Not valid image type: {}", static_cast<int>(type) };

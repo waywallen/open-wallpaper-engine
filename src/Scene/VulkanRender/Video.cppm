@@ -8,7 +8,8 @@ module;
 
 export module wescene.video;
 import vrento;
-export import wescene.video_error;
+import wescene.animation_texture;
+export import wescene.media_texture;
 import rstd;
 import rstd.log;
 import wavsen.video;
@@ -35,38 +36,6 @@ struct MediaDecodeOptions {
     String hwdec { "auto"_Str };
     String render_node;
     auto   clone() const -> MediaDecodeOptions { return { hwdec.clone(), render_node.clone() }; }
-};
-
-enum class MediaSourceKind
-{
-    Unknown,
-    Software,
-    VulkanShared,
-    VaapiDrm,
-    VideoToolbox,
-};
-
-struct MediaTextureProducer {
-    using Trait                  = MediaTextureProducer;
-    static constexpr bool direct = false;
-    template<typename Self, typename = void>
-    struct Api {
-        using Trait = MediaTextureProducer;
-        auto Pump(TextureContext& context, double seconds) -> Result<bool, MediaError> {
-            return rstd::trait_call<0>(this, context, seconds);
-        }
-        auto ContentRevision() const -> u64 { return rstd::trait_call<1>(this); }
-        auto SourceKind() const -> MediaSourceKind { return rstd::trait_call<2>(this); }
-    };
-    template<typename T>
-    using Funcs = rstd::TraitFuncs<&T::Pump, &T::ContentRevision, &T::SourceKind>;
-};
-
-struct PreparedMediaTexture {
-    tex::TextureViewRef            view;
-    tex::SamplerRef                sampler;
-    Vec<tex::TextureUpload>        uploads;
-    Arc<dyn<MediaTextureProducer>> producer;
 };
 
 class MediaRegistry {
@@ -1315,7 +1284,7 @@ export namespace owe::video
 {
 inline auto ResourceFailure(MediaError error) -> vrento::resource::ResourceError {
     return vrento::resource::ResourceError::external(
-        rstd::format("video operation={}", int(error.operation)),
+        rstd::format("media operation={}", int(error.operation)),
         Box<dyn<rstd::error::Error>>::make(rstd::move(error)));
 }
 struct WavsenTextureFactory {
@@ -1344,7 +1313,9 @@ struct Impl<vrento::resource_registry::TextureProducerFactory, owe::video::Wavse
     auto Create(vrento::vulkan::TextureContext& context, sync::Arc<vrento::Image> image,
                 Option<sync::Arc<dyn<vrento::VideoPlayback>>> playback)
         -> Result<vrento::resource_registry::ProducedTexture, vrento::resource::ResourceError> {
-        auto result = self().media.Prepare(context, *image, rstd::move(playback));
+        auto result = image->header.kind == vrento::ImageKind::Dynamic
+                          ? owe::video::PrepareAnimation(context, *image, rstd::move(playback))
+                          : self().media.Prepare(context, *image, rstd::move(playback));
         if (result.is_err()) return Err(owe::video::ResourceFailure(result.unwrap_err()));
         auto                                       media = rstd::move(result).unwrap();
         vrento::resource_registry::ProducedTexture produced;

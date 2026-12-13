@@ -12,6 +12,7 @@ import wescene.json;
 import wescene.pkg.parse;
 import wescene.pkg_asset_version;
 import wescene.scene;
+import wescene.image_animation;
 import wescene.types;
 import wavsen.image;
 import wescene.texture_memory;
@@ -1493,33 +1494,89 @@ TEST_F(ConditionalTextureTest, ExternalVideoDescribesItsExtentAndKeepsTheFileAsS
     EXPECT_EQ(description.header.height, 16);
     auto  image = parser.Parse(rstd::cppstd::as_str(key).unwrap()).unwrap();
     auto& mip   = image->content->slots[usize()].mipmaps[usize()];
+    EXPECT_EQ(image->content->header.kind, vrento::ImageKind::Video);
+    EXPECT_TRUE(image->content->producer_source.is_none());
     EXPECT_FALSE(bool(mip.data));
     ASSERT_TRUE(mip.video_source.is_some());
     EXPECT_EQ(mip.video_source->len(), u64(sizeof(clip)));
 }
 
-TEST_F(ConditionalTextureTest, ExternalGifUsesVideoSourceUntilReplacedByStillImage) {
+TEST_F(ConditionalTextureTest, ExternalGifRetainsAnimationSourceWhenReplacedByStillImage) {
     const auto path = root / "picture";
     std::filesystem::copy_file(WAYWALLEN_FIXTURE_DIR "/image-memory/red.gif", path);
-    auto                key = String::make(rstd::cppstd::as_str(path.string()).unwrap());
-    owe::TexImageParser parser(&vfs);
-    EXPECT_EQ(parser.ParseHeader(key.as_str()).unwrap().type, owe::ImageType::VIDEO);
+    auto                key    = String::make(rstd::cppstd::as_str(path.string()).unwrap());
+    auto                memory = owe::TextureMemorySession::VirtualMemory();
+    owe::TexImageParser parser(&vfs, None(), memory.options());
+    auto                header = parser.ParseHeader(key.as_str()).unwrap();
+    EXPECT_EQ(header.type, owe::ImageType::GIF);
+    EXPECT_TRUE(header.HasPlayback());
+    EXPECT_EQ(header.ContentHeader().kind, vrento::ImageKind::Dynamic);
     auto  gif = parser.Parse(key.as_str()).unwrap();
     auto& mip = gif->content->slots[usize()].mipmaps[usize()];
-    ASSERT_TRUE(mip.video_source.is_some());
+    EXPECT_EQ(gif->content->header.kind, vrento::ImageKind::Dynamic);
+    EXPECT_TRUE(mip.video_source.is_none());
     EXPECT_FALSE(bool(mip.data));
     EXPECT_EQ(mip.width, 16);
     EXPECT_EQ(mip.height, 16);
 
-    EXPECT_EQ(parser.Describe(key.as_str()).unwrap().header.type, owe::ImageType::VIDEO);
+    auto description = parser.Describe(key.as_str()).unwrap();
+    EXPECT_EQ(description.header.ContentHeader().kind, gif->content->header.kind);
+    EXPECT_EQ(memory.statistics().logical.allocations, u64());
     std::filesystem::rename(path, root / "old.gif");
+    std::filesystem::remove(root / "old.gif");
     std::filesystem::copy_file(WAYWALLEN_FIXTURE_DIR "/image-memory/red16.png", path);
+    {
+        auto source = gif->content->ProducerSource<owe::AnimationSource>().unwrap();
+        EXPECT_EQ(source->image.format(), wavsen::image::ImageFormat::Gif);
+        auto budget =
+            wavsen::image::Budget::try_make(usize::MAX, source->memory.bytes.clone()).unwrap();
+        auto session =
+            source->image
+                .open_animation(rstd::move(budget), wavsen::image::Cancellation::make().unwrap())
+                .unwrap();
+        auto frame = session.next().unwrap().unwrap();
+        EXPECT_EQ(frame.width, u32(16));
+        EXPECT_GT(frame.pixels.data()[0], 240);
+        EXPECT_GT(memory.statistics().logical.live_bytes, u64());
+    }
+    EXPECT_EQ(memory.statistics().logical.live_bytes, u64());
     auto still = parser.Parse(key.as_str()).unwrap();
     EXPECT_EQ(still->header.type, owe::ImageType::PNG);
+    EXPECT_FALSE(still->header.HasPlayback());
+    EXPECT_EQ(still->content->header.kind, vrento::ImageKind::Pixels);
+    EXPECT_TRUE(still->content->producer_source.is_none());
     auto& pixels = still->content->slots[usize()].mipmaps[usize()];
     EXPECT_TRUE(pixels.video_source.is_none());
     ASSERT_TRUE(bool(pixels.data));
     EXPECT_GT(pixels.data.get()[0], 240);
+}
+
+TEST_F(ConditionalTextureTest, EmbeddedGifRemainsAStillTexture) {
+    auto path  = rstd::path::PathBuf::from(WAYWALLEN_FIXTURE_DIR "/image-memory/red.gif"_str);
+    auto bytes = rstd::fs::read(path.as_path()).unwrap();
+    WritePayload(owe::ImageType::GIF, false, bytes.as_slice(), 16, 16);
+    owe::TexImageParser parser(&vfs);
+    auto                image = parser.Parse("payload"_str).unwrap();
+    EXPECT_EQ(image->header.type, owe::ImageType::GIF);
+    EXPECT_FALSE(image->header.HasPlayback());
+    EXPECT_EQ(image->content->header.kind, vrento::ImageKind::Pixels);
+    EXPECT_TRUE(image->content->producer_source.is_none());
+    const auto& mip = image->content->slots[usize()].mipmaps[usize()];
+    ASSERT_TRUE(bool(mip.data));
+    EXPECT_GT(mip.data.get()[0], 240);
+}
+
+TEST_F(ConditionalTextureTest, ExternalGifBindingRetainsScenePlaybackControls) {
+    const auto path = root / "picture";
+    std::filesystem::copy_file(WAYWALLEN_FIXTURE_DIR "/image-memory/red.gif", path);
+    auto       key = String::make(rstd::cppstd::as_str(path.string()).unwrap());
+    owe::Scene scene;
+    scene.SetImageParser(Arc<dyn<owe::IImageParser>>::make(owe::TexImageParser(&vfs)));
+    owe::SceneMaterial material;
+    ASSERT_TRUE(scene.SetMaterialTextureSlot(material, u32(), key.as_str()).changed);
+    EXPECT_TRUE(scene.VideoControl(key.as_str()).is_some());
+    ASSERT_TRUE(scene.RemoveTexture(key.as_str()));
+    EXPECT_TRUE(scene.VideoControl(key.as_str()).is_none());
 }
 
 TEST_F(ConditionalTextureTest, ExternalPreparationRefreshesAfterSameMetadataReplacement) {

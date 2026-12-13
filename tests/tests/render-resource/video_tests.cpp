@@ -3,6 +3,9 @@
 import rstd;
 import rstd.test;
 import vrento;
+import wavsen.image;
+import wescene.image_animation;
+import wescene.animation_texture;
 import wescene.video;
 
 using namespace rstd::prelude;
@@ -50,6 +53,170 @@ struct Impl<vrento::VideoPlayback, Arc<owe_test::video::Playback>>
 
 namespace owe_test::video
 {
+auto MakeAnimationSource(int frames = 2) -> owe::AnimationSource {
+    // Alternate transparent (50 ms) and red (500 ms) frames on a 1x1 canvas.
+    constexpr unsigned char header[] { 'G',  'I', 'F', '8', '9', 'a', 1,   0, 1, 0,
+                                       0x80, 0,   0,   0,   0,   0,   255, 0, 0 };
+    constexpr unsigned char transparent[] { 0x21, 0xf9, 4, 9, 5, 0, 0, 0, 0x2c, 0, 0, 0,
+                                            0,    1,    0, 1, 0, 0, 2, 2, 0x44, 1, 0 };
+    constexpr unsigned char red[] { 0x21, 0xf9, 4, 4, 50, 0, 0, 0, 0x2c, 0, 0, 0,
+                                    0,    1,    0, 1, 0,  0, 2, 2, 0x4c, 1, 0 };
+    Vec<u8>                 input;
+    auto                    append = [&](const auto& bytes) {
+        for (auto value : bytes) input.push(u8(value));
+    };
+    append(header);
+    for (int i = 0; i < frames; ++i) append(i % 2 == 0 ? transparent : red);
+    input.push(u8(0x3b));
+    auto source =
+        wavsen::image::Source::memory(rstd::bytes::Bytes::from_vec(rstd::move(input))).unwrap();
+    auto prepared = wavsen::image::PreparedImage::open(rstd::move(source),
+                                                       wavsen::image::Cancellation::make().unwrap())
+                        .unwrap();
+    return { rstd::move(prepared), {} };
+}
+
+TEST(ImageAnimation, FrameDelaysLoopAndSeekRespectPlaybackControls) {
+    auto control = Arc<Playback>::make();
+    auto player =
+        owe::ImageAnimation::Open(MakeAnimationSource(),
+                                  Some(Arc<dyn<vrento::VideoPlayback>>::make(control.clone())))
+            .unwrap();
+    auto first = player.Advance(0).unwrap().unwrap();
+    EXPECT_EQ(first.pixels.data()[3], 0);
+    EXPECT_TRUE(player.Advance(0.049).unwrap().is_none());
+    auto second = player.Advance(0.001).unwrap().unwrap();
+    EXPECT_EQ(second.pixels.data()[0], 255);
+    EXPECT_EQ(second.pixels.data()[3], 255);
+    control->state.lock().unwrap()->snapshot.playing = false;
+    EXPECT_TRUE(player.Advance(4.0).unwrap().is_none());
+    EXPECT_EQ(control->state.lock().unwrap()->current, f64(0.05));
+    {
+        auto state              = control->state.lock().unwrap();
+        state->snapshot.playing = true;
+        state->snapshot.rate    = f64(2);
+    }
+    EXPECT_TRUE(player.Advance(0.249).unwrap().is_none());
+    EXPECT_EQ(player.Advance(0.001).unwrap().unwrap().index, u64());
+    {
+        auto state = control->state.lock().unwrap();
+        EXPECT_EQ(state->ended_count, u64(1));
+        EXPECT_EQ(*state->duration, f64(0.55));
+        EXPECT_EQ(state->current, f64());
+        state->snapshot.playing      = false;
+        state->snapshot.seek_seconds = f64(0.2);
+        ++state->snapshot.seek_sequence;
+    }
+    EXPECT_EQ(player.Advance(0).unwrap().unwrap().index, u64(1));
+    {
+        auto state = control->state.lock().unwrap();
+        EXPECT_EQ(state->current, f64(0.2));
+        state->snapshot.loop    = false;
+        state->snapshot.playing = true;
+    }
+    EXPECT_TRUE(player.Advance(0.2).unwrap().is_none());
+    EXPECT_TRUE(player.Advance(1.0).unwrap().is_none());
+    auto state = control->state.lock().unwrap();
+    EXPECT_EQ(state->current, *state->duration);
+    EXPECT_EQ(state->ended_count, u64(2));
+    EXPECT_FALSE(state->snapshot.playing);
+}
+
+TEST(ImageAnimation, PausedSeekSkipsIntermediateFramesAndClampsAtEnd) {
+    auto control = Arc<Playback>::make();
+    auto player =
+        owe::ImageAnimation::Open(MakeAnimationSource(8),
+                                  Some(Arc<dyn<vrento::VideoPlayback>>::make(control.clone())))
+            .unwrap();
+    EXPECT_EQ(player.Advance(0).unwrap().unwrap().index, u64());
+    {
+        auto state                   = control->state.lock().unwrap();
+        state->snapshot.playing      = false;
+        state->snapshot.seek_seconds = f64(1.2);
+        ++state->snapshot.seek_sequence;
+    }
+    EXPECT_TRUE(player.Advance(0).unwrap().is_none());
+    EXPECT_EQ(player.Advance(0).unwrap().unwrap().index, u64(5));
+    {
+        auto state                   = control->state.lock().unwrap();
+        state->snapshot.seek_seconds = f64(3.0);
+        ++state->snapshot.seek_sequence;
+    }
+    EXPECT_TRUE(player.Advance(0).unwrap().is_none());
+    EXPECT_TRUE(player.Advance(0).unwrap().is_none());
+    EXPECT_EQ(player.Advance(0).unwrap().unwrap().index, u64(7));
+    EXPECT_TRUE(player.Advance(0).unwrap().is_none());
+    {
+        auto state = control->state.lock().unwrap();
+        EXPECT_EQ(state->current, f64(2.2));
+        EXPECT_EQ(state->ended_count, u64());
+        state->snapshot.playing = true;
+    }
+    EXPECT_EQ(player.Advance(0).unwrap().unwrap().index, u64());
+    EXPECT_EQ(control->state.lock().unwrap()->ended_count, u64(1));
+}
+
+TEST(ImageAnimation, LoopBoundaryDoesNotSpendAFrameOnEof) {
+    auto player = owe::ImageAnimation::Open(MakeAnimationSource(4)).unwrap();
+    EXPECT_EQ(player.Advance(0).unwrap().unwrap().index, u64());
+    EXPECT_EQ(player.Advance(1.1).unwrap().unwrap().index, u64());
+}
+
+TEST(ImageAnimation, SingleFrameIsNeverUploadedAgain) {
+    auto player = owe::ImageAnimation::Open(MakeAnimationSource(1)).unwrap();
+    EXPECT_TRUE(player.Advance(0).unwrap().is_some());
+    EXPECT_TRUE(player.Advance(0.05).unwrap().is_none());
+    EXPECT_TRUE(player.Advance(10.0).unwrap().is_none());
+}
+
+TEST(ImageAnimation, UpdatesOneRgbaTextureWithoutPaddingOrLosingBusyFrames) {
+    auto session =
+        vk::DeviceSession::create({ .api_version = VK_API_VERSION_1_3, .validation = true })
+            .unwrap();
+    auto          context = vk::TextureContext::create(session).unwrap();
+    vrento::Image image;
+    image.header.kind     = vrento::ImageKind::Dynamic;
+    image.producer_source = Some(Box<dyn<rstd::any::Any>>::make(MakeAnimationSource()));
+    vrento::Image::Slot slot;
+    slot.width = slot.height = 1;
+    slot.mipmaps.push(vrento::ImageData { .width = 1, .height = 1 });
+    image.slots.push(rstd::move(slot));
+    auto prepared = media::PrepareAnimation(context, image, None()).unwrap();
+    auto identity = prepared.view.texture().identity();
+    EXPECT_EQ(prepared.producer->SourceKind(), media::MediaSourceKind::Animation);
+    EXPECT_EQ(prepared.view.texture().description().extent.width, 1u);
+    EXPECT_EQ(prepared.view.texture().description().extent.height, 1u);
+    auto& upload = prepared.uploads[usize()];
+    EXPECT_EQ(upload.bytes[usize(3)], u8());
+    auto initial = context.Begin().unwrap();
+    initial.commands()->Upload(rstd::move(upload)).unwrap();
+    initial.commands()
+        ->UseSampledView(prepared.view, prepared.sampler, tex::Stages::Fragment)
+        .unwrap();
+    context.wait(context.Submit(rstd::move(initial)).unwrap()).unwrap();
+    auto blocked = context
+                       .BeginProducerWrite({
+                           .view  = prepared.view,
+                           .final = { tex::Access::Sampled, tex::Stages::Fragment },
+                           .owner = Arc<dyn<rstd::any::Any>>::make(u32()),
+                       })
+                       .unwrap();
+    EXPECT_FALSE(prepared.producer->Pump(context, 0.05).unwrap());
+    blocked.cancel();
+    EXPECT_TRUE(prepared.producer->Pump(context, 0.0).unwrap());
+    EXPECT_FALSE(prepared.producer->Pump(context, 0.1).unwrap());
+    EXPECT_TRUE(prepared.producer->Pump(context, 0.4).unwrap());
+    EXPECT_EQ(prepared.producer->ContentRevision(), u64(3));
+    EXPECT_TRUE(prepared.view.texture().identity() == identity);
+    auto sample = context.Begin().unwrap();
+    sample.commands()
+        ->UseSampledView(prepared.view, prepared.sampler, tex::Stages::Fragment)
+        .unwrap();
+    context.wait(context.Submit(rstd::move(sample)).unwrap()).unwrap();
+    context.Poll().unwrap();
+    EXPECT_EQ(session.validation_errors(), 0);
+}
+
 TEST(MediaRegistry, ContinuousPlaybackKeepsStableTexture) {
     auto path = rstd::env::var("VR_TEST_VIDEO"_str);
     if (path.is_err()) GTEST_SKIP();

@@ -24,7 +24,7 @@ sources = [
 ]
 
 [usage]
-public-include-directories = ["third_party", "src", "src/Core"]
+public-include-directories = ["src", "src/Core"]
 public-definitions = ["FT_SIZEOF_LONG=8"]
 system-libraries = ["dl"]
 

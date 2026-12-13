@@ -463,7 +463,7 @@ auto BuildMaterial(fs::VFS& vfs, ShaderCache& shader_cache,
                 SceneTexture stex;
                 stex.sample  = texh.sample;
                 stex.url     = rstd::into(name.as_str());
-                stex.isVideo = texh.type == ImageType::VIDEO;
+                stex.isVideo = texh.HasPlayback();
                 if (texh.isSprite) {
                     stex.isSprite   = texh.isSprite;
                     stex.spriteAnim = texh.spriteAnim.clone();

@@ -299,14 +299,9 @@ public:
                 resource::ResourceError { .kind    = resource::ResourceErrorKind::BackendFailure,
                                           .message = rstd::move(error.message) });
         }
-        const auto& description  = *described;
-        auto        descriptions = vrento::texture::describe_image(
-            vrento::ImageHeader { .kind   = description.header.type == ImageType::VIDEO
-                                                ? vrento::ImageKind::Video
-                                                : vrento::ImageKind::Pixels,
-                                  .format = description.header.format,
-                                  .sample = description.header.sample },
-            description.slots.as_slice());
+        const auto& description = *described;
+        auto descriptions = vrento::texture::describe_image(description.header.ContentHeader(),
+                                                            description.slots.as_slice());
         if (descriptions.is_err())
             return Err(resource::ResourceError {
                 .kind    = resource::ResourceErrorKind::MissingDefinition,

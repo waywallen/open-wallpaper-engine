@@ -328,25 +328,38 @@ struct ImageHeader {
     rstd::int32_t count { 0 };
 
     bool          isSprite { false };
+    bool          isAnimatedImage { false };
     TextureSample sample;
 
     SpriteAnimation             spriteAnim;
     HashMap<String, ImageExtra> extraHeader;
 
+    bool HasPlayback() const { return isAnimatedImage || type == ImageType::VIDEO; }
+
+    auto ContentHeader() const -> vrento::ImageHeader {
+        auto kind = vrento::ImageKind::Pixels;
+        if (isAnimatedImage)
+            kind = vrento::ImageKind::Dynamic;
+        else if (type == ImageType::VIDEO)
+            kind = vrento::ImageKind::Video;
+        return { .kind = kind, .format = format, .sample = sample };
+    }
+
     auto clone() const -> ImageHeader {
-        return { .width         = width,
-                 .height        = height,
-                 .mapWidth      = mapWidth,
-                 .mapHeight     = mapHeight,
-                 .mipmap_larger = mipmap_larger,
-                 .mipmap_pow2   = mipmap_pow2,
-                 .type          = type,
-                 .format        = format,
-                 .count         = count,
-                 .isSprite      = isSprite,
-                 .sample        = sample,
-                 .spriteAnim    = spriteAnim.clone(),
-                 .extraHeader   = extraHeader.clone() };
+        return { .width           = width,
+                 .height          = height,
+                 .mapWidth        = mapWidth,
+                 .mapHeight       = mapHeight,
+                 .mipmap_larger   = mipmap_larger,
+                 .mipmap_pow2     = mipmap_pow2,
+                 .type            = type,
+                 .format          = format,
+                 .count           = count,
+                 .isSprite        = isSprite,
+                 .isAnimatedImage = isAnimatedImage,
+                 .sample          = sample,
+                 .spriteAnim      = spriteAnim.clone(),
+                 .extraHeader     = extraHeader.clone() };
     }
 };
 
@@ -372,14 +385,7 @@ struct Image : NoCopy, NoMove {
         return result;
     }
 
-    void FinalizeContent() {
-        content->header = vrento::ImageHeader {
-            .kind   = header.type == ImageType::VIDEO ? vrento::ImageKind::Video
-                                                      : vrento::ImageKind::Pixels,
-            .format = header.format,
-            .sample = header.sample,
-        };
-    }
+    void FinalizeContent() { content->header = header.ContentHeader(); }
 };
 
 } // namespace owe
