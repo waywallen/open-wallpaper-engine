@@ -335,6 +335,7 @@ struct MediaRegistry::State {
         Option<Arc<rstd::dyn<VideoPlayback>>>    playback;
         Option<Box<wavsen::video::VideoDecoder>> decoder;
         wavsen::video::Nv12Frame                 nv12_scratch;
+        wavsen::video::Nv12Frame                 nv12_due;
 #if __is_target_os(macos)
         struct AppleUploadSlot {
             vvk::CommandBuffers       command_storage;
@@ -359,6 +360,8 @@ struct MediaRegistry::State {
         f64  last_pts { -1.0 };
         bool have_frame { false };
         bool at_eof { false };
+        // nv12_scratch holds a decoded software frame whose time has not come yet.
+        bool sw_pending { false };
         bool ended_notified { false };
         u64  applied_seek_sequence {};
         u64  attempted_seek_sequence {};
@@ -713,6 +716,7 @@ void MediaRegistry::State::Runtime::Pump(TextureContext& context, double dt_seco
                 s.last_pts              = f64(-1.0);
                 s.have_frame            = false;
                 s.at_eof                = false;
+                s.sw_pending            = false;
                 s.ended_notified        = false;
             }
         }
@@ -745,6 +749,7 @@ void MediaRegistry::State::Runtime::Pump(TextureContext& context, double dt_seco
         s.last_pts       = f64(-1.0);
         s.have_frame     = false;
         s.at_eof         = false;
+        s.sw_pending     = false;
         s.ended_notified = false;
         return true;
     };
@@ -838,7 +843,10 @@ void MediaRegistry::State::Runtime::Pump(TextureContext& context, double dt_seco
      * 4 frames per tick to avoid spiral-of-death on heavy stalls. */
     bool got_new = false;
     for (int i = 0; i < 4; ++i) {
-        if (s.last_pts >= f64() && s.last_pts > s.pts_acc) break;
+        // Software frames can be held back, so each one is shown from its own timestamp.
+        // Hardware frames are leases and are shown as soon as they are pulled.
+        const bool sw = fkind == wavsen::video::FrameKind::Sw;
+        if (! sw && s.last_pts >= f64() && s.last_pts > s.pts_acc) break;
 
         rstd::Result<wavsen::video::NextFrame, wavsen::video::Error> r =
             rstd::Ok(wavsen::video::NextFrame::Ok);
@@ -876,7 +884,9 @@ void MediaRegistry::State::Runtime::Pump(TextureContext& context, double dt_seco
             }
             break;
         }
-        case wavsen::video::FrameKind::Sw: r = (*s.decoder)->next_frame(s.nv12_scratch); break;
+        case wavsen::video::FrameKind::Sw:
+            if (! s.sw_pending) r = (*s.decoder)->next_frame(s.nv12_scratch);
+            break;
         }
         if (r.is_err()) {
             error = Some(
@@ -932,6 +942,11 @@ void MediaRegistry::State::Runtime::Pump(TextureContext& context, double dt_seco
         case wavsen::video::FrameKind::Sw: frame_pts = s.nv12_scratch.pts_seconds; break;
         }
         if (decoder_looped) s.pts_acc = frame_pts.max(f64());
+        if (sw) {
+            s.sw_pending = playing && (s.have_frame || got_new) && frame_pts > s.pts_acc;
+            if (s.sw_pending) break;
+            rstd::mem::swap(s.nv12_due, s.nv12_scratch);
+        }
         s.last_pts = frame_pts;
         got_new    = true;
         if (! playing && frame_pts >= s.pts_acc) break;
@@ -966,8 +981,8 @@ void MediaRegistry::State::Runtime::Pump(TextureContext& context, double dt_seco
         cr_id = apple_frame->view().color_range;
         break;
     case wavsen::video::FrameKind::Sw:
-        cs_id = s.nv12_scratch.colorspace;
-        cr_id = s.nv12_scratch.color_range;
+        cs_id = s.nv12_due.colorspace;
+        cr_id = s.nv12_due.color_range;
         break;
     }
     const auto color_matrix = wavsen::video::make_color_matrix(
@@ -1033,8 +1048,8 @@ void MediaRegistry::State::Runtime::Pump(TextureContext& context, double dt_seco
         auto submitted   = yuv->submit_nv12(ip.handle,
                                             u32(s.width),
                                             u32(s.height),
-                                            s.nv12_scratch.data.data(),
-                                            s.nv12_scratch.data.len(),
+                                            s.nv12_due.data.data(),
+                                            s.nv12_due.data.len(),
                                             color_matrix,
                                             wavsen::video::ConvertTarget::SampledLocal);
         if (submitted.is_err()) {

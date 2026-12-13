@@ -573,3 +573,13 @@ TEST(SceneUserProperty, UsesStrictFloatTokensAndPreservesListWhitespace) {
         rstd::json::from_str(R"({"type":"color","value":"1e999 0.4 0.6"})"_str).unwrap();
     EXPECT_TRUE(owe::ResolveSceneUserPropertyColor(overflow).is_none());
 }
+
+TEST(SceneUserProperty, UserPictureCoversTheLayerWithoutStretching) {
+    const auto tall = owe::CoverUvExtent({ 336.0f, 336.0f }, { 500.0f, 2000.0f });
+    EXPECT_FLOAT_EQ(tall[rstd::usize()], 1.0f);
+    EXPECT_FLOAT_EQ(tall[rstd::usize(1)], 0.25f);
+
+    const auto wide = owe::CoverUvExtent({ 400.0f, 400.0f }, { 1600.0f, 800.0f });
+    EXPECT_FLOAT_EQ(wide[rstd::usize()], 0.5f);
+    EXPECT_FLOAT_EQ(wide[rstd::usize(1)], 1.0f);
+}

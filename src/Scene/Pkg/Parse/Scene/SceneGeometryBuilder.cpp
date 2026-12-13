@@ -40,14 +40,15 @@ auto Texture0UvScale(const Scene& scene, const SceneMaterial& material, bool nop
 }
 
 void GenCardMesh(SceneMesh& mesh, const array<float, 2> size, const array<float, 2> mapRate,
-                 const Vector3f& position_offset) {
+                 const Vector3f& position_offset, const array<float, 2> uvOrigin) {
     float left   = -(size[usize()] / 2.0f) + position_offset.x();
     float right  = size[usize()] / 2.0f + position_offset.x();
     float bottom = -(size[usize(1)] / 2.0f) + position_offset.y();
     float top    = size[usize(1)] / 2.0f + position_offset.y();
     float z      = 0.0f;
 
-    float tw = mapRate[usize()], th = mapRate[usize(1)];
+    float u0 = uvOrigin[usize()], v0 = uvOrigin[usize(1)];
+    float u1 = u0 + mapRate[usize()], v1 = v0 + mapRate[usize(1)];
 
     // clang-format off
 	const rstd::array<float, 12> pos = {
@@ -57,10 +58,10 @@ void GenCardMesh(SceneMesh& mesh, const array<float, 2> size, const array<float,
 		right, bottom, z,
 	};
 	const rstd::array<float, 8> texCoord = {
-		0.0f, 0.0f,
-		0.0f, th,
-		tw, 0.0f,
-		tw, th,
+		u0, v0,
+		u0, v1,
+		u1, v0,
+		u1, v1,
 	};
     // clang-format on
 
