@@ -201,7 +201,8 @@ local function apply_preset_defaults(ctx, resolved, props, report)
             (resolved.wp_type ~= "video" or key == "waywallen.scheme_color") then
             if property.type == "color" then
                 wire = color_wire_value(value)
-            elseif property.type == "file" or property.type == "directory" then
+            elseif property.type == "file" or property.type == "directory" or
+                property.type == "scenetexture" then
                 value = preset_attachment(ctx, resolved.preset_dir, value, property.type)
                 wire = value
             elseif type(value) == "string" or type(value) == "number" or type(value) == "boolean" then

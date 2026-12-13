@@ -20,9 +20,14 @@ local DETAILS_HEADERS = {
 local STATUS_TTL_MS = 60000
 local UNKNOWN_TTL_MS = 15000
 local MUTATION_GRACE_MS = 30000
+local RATE_LIMIT_MS = 60000
+local MAX_RATE_LIMIT_MS = 600000
 
 local cache = {}
 local cache_generation = -1
+-- Steam limits detail page requests per client, not per item, so one 429
+-- pauses status lookups for every id until the limit has passed.
+local rate_limited_until = 0
 
 local function sync_cache()
     local current = session.generation()
@@ -80,6 +85,13 @@ local function request_page(ctx, id, retry_login)
         session.reject_credentials(ctx)
         error("Steam Community session expired; sign in again")
     end
+    if response:status() == 429 then
+        local retry = response:header_values("retry-after")
+        local delay = type(retry[1]) == "string" and tonumber(retry[1]:match("^%s*(%d+)%s*$"))
+        delay = delay and math.min(delay * 1000, MAX_RATE_LIMIT_MS) or RATE_LIMIT_MS
+        rate_limited_until = ctx.time.now() + delay
+        error("Steam subscription status rate limited; retry in " .. tostring(delay // 1000) .. " seconds")
+    end
     if not response:ok() then
         error("Steam subscription status failed with HTTP " .. tostring(response:status()))
     end
@@ -113,6 +125,9 @@ function M.status(ctx, ids)
             -- Steam already wrote this subscription down on this machine, so
             -- the detail page would only confirm what the client knows.
             result[key] = recorded
+        elseif ctx.time.now() < rate_limited_until then
+            -- Asking again while Steam is rate limiting only extends the limit.
+            result[key] = "unknown"
         else
             local ok, value = pcall(request_page, ctx, key, true)
             if not ok then

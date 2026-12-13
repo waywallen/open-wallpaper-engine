@@ -30,6 +30,7 @@ import wescene.scene_loader;
 import wescene.script;
 import wescene.spec_names;
 import wescene.testing.scene_parse_probe;
+import wescene.shader_compile;
 import wescene.types;
 
 using namespace rstd::literals;
@@ -4736,4 +4737,124 @@ TEST(SceneAssetPaths, ModelCameraAndClipRetainTheirReparseSemantics) {
     EXPECT_EQ(model.model, "mesh.mdl"_str);
     EXPECT_EQ(camera.path, "motion.json"_str);
     EXPECT_TRUE(clip.name.is_empty());
+}
+namespace
+{
+
+// Parses one image layer carrying the depthshimmer effect (its `u_speed` uniform has the
+// generic material key "speed") and returns how many project-property bindings exist for "speed".
+rstd::usize CountSpeedPropertyBindings(rstd::ref<rstd::str> effect_constants) {
+    using namespace rstd::prelude;
+    auto document = owe::wpscene::ParseSceneDocumentJson(rstd::format(R"JSON({{
+        "camera": {{}},
+        "general": {{"orthogonalprojection": {{"width": 128, "height": 128}}}},
+        "objects": [{{
+            "id": 1, "name": "image", "image": "models/util/solidlayer.json",
+            "origin": "64 64 0", "size": "128 128", "scale": "1 1 1",
+            "effects": [{{"file": "effects/depthshimmer/effect.json", "passes": [{{"id": 0, "constantshadervalues": {{{}}}}}]}}]
+        }}]
+    }})JSON",
+                                                                      effect_constants)
+                                                             .as_str(),
+                                                         owe::wpscene::kSceneVersionUnknown);
+    if (document.is_none()) return rstd::usize(9999);
+    auto assets_path =
+        rstd::path::PathBuf::from(rstd::cppstd::as_str(WAYWALLEN_ASSETS_DIR).unwrap());
+    if (rstd::fs::metadata(assets_path.as_path()).is_err()) {
+        assets_path = rstd::path::PathBuf::from("../assets"_str);
+    }
+    auto assets  = owe::fs::make_physical_fs(assets_path.as_path());
+    auto effects = owe::fs::make_physical_fs(
+        assets_path.join(owe::fs::Path("effects/depthshimmer"_str)).as_path());
+    if (assets.is_err() || effects.is_err()) return rstd::usize(9999);
+    owe::fs::VFS vfs;
+    (void)vfs.mount("/assets"_str, rstd::move(assets).unwrap());
+    (void)vfs.mount("/assets"_str, rstd::move(effects).unwrap());
+    wavsen::audio::SoundManager sound;
+    owe::SceneParser            parser;
+    auto                        parsed = parser.Parse(
+        "speed-binding"_str,
+        rstd::ref<owe::wpscene::SceneDocument>::from_raw_parts(rstd::addressof(*document)),
+        rstd::mut_ref<owe::fs::VFS>::from_raw_parts(rstd::addressof(vfs)),
+        rstd::mut_ref<wavsen::audio::SoundManager>::from_raw_parts(rstd::addressof(sound)));
+    if (parsed.is_err()) return rstd::usize(9999);
+    auto scene = rstd::move(parsed).unwrap();
+    return scene.scene->ShaderUserBindings("speed"_str).len();
+}
+
+struct VolumeProbeState {
+    float volume { 1.0f };
+};
+struct VolumeProbe {
+    rstd::sync::Arc<VolumeProbeState> state;
+    void                              Play() {}
+    void                              Stop() {}
+    void                              Pause() {}
+    bool                              IsPlaying() const { return true; }
+    void                              SetVolume(float v) { state->volume = v; }
+};
+} // namespace
+
+TEST(EffectUserBinding, AuthoredEffectConstantIsNotOverriddenByEqualNamedProperty) {
+    // Without an authored constant the effect follows a project property named "speed" ...
+    EXPECT_EQ(CountSpeedPropertyBindings(""_str), rstd::usize(1));
+    // ... but an effect that authors its own "speed" must keep it (a wallpaper property that
+    // happens to share the generic key must not override it).
+    EXPECT_EQ(CountSpeedPropertyBindings("\"speed\": 2.0"_str), rstd::usize());
+}
+
+TEST(SceneNodeSound, NonFiniteVolumeIsIgnored) {
+    using namespace rstd::prelude;
+    auto           state = rstd::sync::Arc<VolumeProbeState>::make();
+    owe::SceneNode node;
+    node.SetSoundControl(
+        rstd::sync::Arc<rstd::dyn<owe::SceneSoundControl>>::make(VolumeProbe { state.clone() }));
+    node.SetVolume(0.5f);
+    // A NaN volume (script assigns `undefined`) would silence every app sharing the audio sink.
+    node.SetVolume(std::nanf(""));
+    node.SetVolume(INFINITY);
+    EXPECT_FLOAT_EQ(node.Volume(), 0.5f);
+    EXPECT_FLOAT_EQ(state->volume, 0.5f);
+}
+
+TEST(SceneShaderCompile, CompileSceneShaderVariantAcceptsPreprocessorInsideMixArguments) {
+    owe::SceneShaderVariantDesc desc;
+    desc.scene_id    = "mix-preprocessor-args-test"_Str;
+    desc.shader_name = "mix-preprocessor-args-test"_Str;
+    desc.stages.push(owe::SceneShaderVariantStage {
+        .stage      = owe::ShaderType::VERTEX,
+        .source_key = "/assets/shaders/mix-preprocessor-args-test.vert"_Str,
+        .source     = R"(
+attribute vec3 a_Position;
+varying vec2 v_TexCoord;
+void main() {
+    v_TexCoord = a_Position.xy;
+    gl_Position = vec4(a_Position, 1.0);
+}
+)"_Str,
+    });
+    desc.stages.push(owe::SceneShaderVariantStage {
+        .stage      = owe::ShaderType::FRAGMENT,
+        .source_key = "/assets/shaders/mix-preprocessor-args-test.frag"_Str,
+        .source     = R"(
+varying vec2 v_TexCoord;
+void main() {
+    // Workshop shaders put #if blocks inside the arguments of mix().
+    vec4 color = mix(vec4(0.0),
+#if SPRITESHEET
+                     vec4(1.0, 0.0, 0.0, 1.0),
+#else
+                     vec4(0.0, 1.0, 0.0, 1.0),
+#endif
+                     v_TexCoord.x);
+    gl_FragColor = color;
+}
+)"_Str,
+    });
+
+    owe::fs::VFS vfs;
+    const auto   result = owe::ShaderParser::CompileSceneShaderVariant(desc, vfs);
+
+    ASSERT_TRUE(result.ok) << rstd::cppstd::as_string_view(result.error.as_str());
+    ASSERT_TRUE(result.shader);
 }

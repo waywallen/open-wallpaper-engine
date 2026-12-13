@@ -34,6 +34,17 @@ using rstd::sync::atomic::Ordering;
 export namespace owe
 {
 
+// Share of a texture's width and height that stays visible when it covers a layer.
+inline auto CoverUvExtent(rstd::array<float, 2> layer, rstd::array<float, 2> texture)
+    -> rstd::array<float, 2> {
+    const float lw = layer[usize()], lh = layer[usize(1)];
+    const float tw = texture[usize()], th = texture[usize(1)];
+    if (lw <= 0.0f || lh <= 0.0f || tw <= 0.0f || th <= 0.0f) return { 1.0f, 1.0f };
+    const float ratio = (lw * th) / (lh * tw);
+    if (ratio < 1.0f) return { ratio, 1.0f };
+    return { 1.0f, 1.0f / ratio };
+}
+
 // ============================================================================
 // SceneShader.h
 // ============================================================================
@@ -2108,6 +2119,9 @@ public:
     }
     float Volume() const { return m_volume; }
     void  SetVolume(float volume) {
+        // A script can pass NaN (`thisLayer.volume = undefined`); clamp() keeps NaN and one NaN
+        // sample poisons the whole system audio mix, so ignore non-finite values.
+        if (! f32(volume).is_finite()) return;
         m_volume = f32(volume).clamp(f32(), f32(1.0f)).to_primitive();
         if (m_sound_control) (*m_sound_control)->SetVolume(m_volume);
     }

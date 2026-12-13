@@ -599,11 +599,20 @@ auto BuildMaterial(fs::VFS& vfs, ShaderCache& shader_cache,
     // would leave a dangling binding after the move.
     for (const auto& var : shader_info_ref.scalar_uniforms) {
         if (! var.is_user || var.material.is_empty()) continue;
-        shader_info_ref.user_var_staging.push(UserVarRecord {
-            .material      = var.material.clone(),
-            .name          = var.name.clone(),
-            .default_value = var.default_value.clone(),
-        });
+        // The legacy direct route lets a project property with the same name as the shader's
+        // `material` key drive the uniform. An effect pass that authors its own constant for
+        // that key (and no explicit user binding) must keep it: otherwise an unrelated property
+        // that happens to share a generic key such as "speed" overrides the effect's value.
+        const bool authored =
+            wpmat.constantshadervalues.contains_key(var.material.as_str()) &&
+            ! wpmat.constantshadervalues_bindings.Get(var.material.as_str()).is_some();
+        if (! authored) {
+            shader_info_ref.user_var_staging.push(UserVarRecord {
+                .material      = var.material.clone(),
+                .name          = var.name.clone(),
+                .default_value = var.default_value.clone(),
+            });
+        }
         if (auto value = (*materialShader.shader)->default_uniforms.get(var.name.as_str());
             value.is_some()) {
             (void)materialShader.constValues.insert(var.name.clone(), **value);

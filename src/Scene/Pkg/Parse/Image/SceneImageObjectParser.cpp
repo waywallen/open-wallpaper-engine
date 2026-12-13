@@ -69,6 +69,12 @@ void ParseImageObjImpl(SceneLayerBuildContext& context, wpscene::ImageObject& im
     (void)image_wpmat.combos.insert(rstd::into(OWE_CB_IMAGE_LAYER), i32(1));
     wpscene::Material image_user_texture_fallback = image_wpmat.clone();
     ApplyUserTextureBindings(context, image_wpmat);
+    // System media bindings are objects, not property names, and are left as authored.
+    const bool user_picture =
+        ! image_wpmat.textures.is_empty() && ! image_wpmat.usertextures.is_empty() &&
+        image_wpmat.usertextures[usize()].is_string() &&
+        (image_user_texture_fallback.textures.is_empty() ||
+         image_wpmat.textures[usize()] != image_user_texture_fallback.textures[usize()]);
     if (wpimgobj.size_from_texture && ! image_wpmat.textures.is_empty()) {
         auto size = ResolveTextureSize(*context.scene, image_wpmat.textures[usize()].as_str());
         if (size.is_some()) wpimgobj.size = *size;
@@ -367,10 +373,26 @@ void ParseImageObjImpl(SceneLayerBuildContext& context, wpscene::ImageObject& im
             mesh.SetGeometryTransform(
                 Affine3d(Translation3d(alignment_offset.cast<double>())).matrix());
         }
+        // A user-chosen picture keeps its aspect and is centre-cropped to the layer.
+        array<float, 2> uv_extent { mapRate[usize()], mapRate[usize(1)] };
+        array<float, 2> uv_origin { 0.0f, 0.0f };
+        if (user_picture) {
+            auto texture =
+                ResolveTextureSize(*context.scene, image_wpmat.textures[usize()].as_str());
+            if (texture.is_some()) {
+                const auto cover =
+                    CoverUvExtent({ geometry_size[usize(0)], geometry_size[usize(1)] }, *texture);
+                for (usize axis {}; axis < usize(2); ++axis) {
+                    uv_origin[axis] = uv_extent[axis] * (1.0f - cover[axis]) / 2.0f;
+                    uv_extent[axis] *= cover[axis];
+                }
+            }
+        }
         GenCardMesh(mesh,
                     { geometry_size[usize(0)], geometry_size[usize(1)] },
-                    mapRate,
-                    source_alignment_offset);
+                    uv_extent,
+                    source_alignment_offset,
+                    uv_origin);
         if (parse_geometry.final_mesh.is_some()) {
             effct_final_mesh.ChangeMeshDataFrom(**parse_geometry.final_mesh);
         } else {
