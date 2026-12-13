@@ -48,6 +48,7 @@ struct TextObject {
     // Text-specific.
     owe::Json        text; // string | {script: ...} | {user: ..., value: ...}
     UserValueBinding text_user;
+    UserValueBinding color_user;
     owe::Json        font; // string | {value: ...}
     float            pointsize { 12.0f };
     array<float, 2>  padding { 0.0f, 0.0f };
@@ -125,6 +126,7 @@ struct TextObject {
         owe::GetJsonValue(json, "limitwidth"_str, limitwidth, false);
         owe::GetJsonValue(json, "limituseellipsis"_str, limituseellipsis, false);
         owe::GetJsonValue(json, "color"_str, color, false);
+        ReadUserValueBinding(json, "color"_str, color_user);
         owe::GetJsonValue(json, "alpha"_str, alpha, false);
         owe::GetJsonValue(json, "brightness"_str, brightness, false);
         owe::GetJsonValue(json, "colorBlendMode"_str, colorBlendMode, false);

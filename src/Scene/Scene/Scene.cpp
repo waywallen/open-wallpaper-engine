@@ -2025,6 +2025,7 @@ void Scene::RegisterUserTextBinding(String key, Box<dyn<FnMut<void(ref<str>)>>> 
 }
 
 bool Scene::ApplyUserTextBindings(ref<str> key, const Json& property) {
+    if (SceneUserPropertyIsCaption(property)) return false;
     auto value = SceneJsonScalarString(SceneUserPropertyPayload(property));
     if (value.is_none()) return false;
     return m_text_user_index.Apply(key, value->as_str());
@@ -3017,13 +3018,14 @@ bool Scene::SetNodeVisible(SceneNode& node, bool visible) {
     return was_elidable != is_elidable;
 }
 
-bool Scene::ApplyUserNodeVisibilityBindings(ref<str> key, const Json& property) {
+bool Scene::ApplyUserNodeVisibilityBindings(ref<str> key, const Json& property,
+                                            bool keep_scripted) {
     bool requires_graph_rebuild = false;
     RefreshResourceIndex();
     auto nodes = m_resource_index.Nodes();
     for (usize index {}; index < nodes.len(); ++index) {
         auto* node = nodes[index];
-        if (node == nullptr) continue;
+        if (node == nullptr || (keep_scripted && node->VisibilityScripted())) continue;
         if (auto visible =
                 ResolveSceneUserVisibilityBinding(node->VisibleUserBinding(), key, property)) {
             requires_graph_rebuild |= SetNodeVisible(*node, *visible);
