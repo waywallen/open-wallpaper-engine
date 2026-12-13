@@ -224,6 +224,23 @@ local function apply_preset_defaults(ctx, resolved, props, report)
     return defaults
 end
 
+local function resolve_properties(entry, ctx, report)
+    local resolved, err = project_util.resolver(ctx).entry(entry)
+    if not resolved then error(err) end
+    local props = project_properties(resolved.manifest)
+    if not props then return resolved, nil, {} end
+    map_property_keys(props)
+    local defaults = apply_preset_defaults(ctx, resolved, props, report)
+    if entry.wp_type == "scene" and defaults.language == nil then
+        local selected = language.preferred_value(props, ctx)
+        if selected ~= nil then
+            props.language.value = selected
+            defaults.language = tostring(selected)
+        end
+    end
+    return resolved, props, defaults
+end
+
 local function prefix_property_titles(props)
     for _, v in pairs(props) do
         if type(v) == "table" and type(v.text) == "string" then
@@ -251,15 +268,8 @@ local function add_predefined_properties(entry, props)
 end
 
 function M.properties(entry, ctx)
-    local resolved, err = project_util.resolver(ctx).entry(entry)
-    if not resolved then error(err) end
-    local props = project_properties(resolved.manifest)
+    local resolved, props = resolve_properties(entry, ctx, false)
     if not props then return nil end
-    map_property_keys(props)
-    local defaults = apply_preset_defaults(ctx, resolved, props, false)
-    local selected
-    if defaults.language ~= nil then selected = props.language.value end
-    props = language.filter(props, ctx, selected)
 
     local locale, locale_fallback = load_locale(ctx, resolved.library_root)
     if locale or locale_fallback then
@@ -304,23 +314,15 @@ local function we_assets(ctx)
 end
 
 function M.apply(entry, ctx)
-    local resolved, err = project_util.resolver(ctx).entry(entry)
-    if not resolved then error(err) end
+    local resolved, props, default_user_properties = resolve_properties(entry, ctx, true)
     local extras = { path = resolved.resource }
-    local props = project_properties(resolved.manifest) or {}
-    map_property_keys(props)
-    local default_user_properties = apply_preset_defaults(ctx, resolved, props, true)
-    if entry.wp_type == "video" then
+    if entry.wp_type == "video" and props then
         local scheme = props["waywallen.scheme_color"]
         if default_user_properties["waywallen.scheme_color"] == nil and type(scheme) == "table" then
             default_user_properties["waywallen.scheme_color"] = color_wire_value(scheme.value)
         end
     end
     if entry.wp_type == "scene" then
-        if default_user_properties.language == nil then
-            local selected = language.preferred_value(props, ctx)
-            if selected ~= nil then default_user_properties.language = tostring(selected) end
-        end
         local assets
         if resolved.library_root ~= "" then
             local candidate = resolved.library_root .. project_util.ASSETS_REL

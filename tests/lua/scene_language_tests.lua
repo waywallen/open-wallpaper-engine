@@ -15,28 +15,11 @@ local language = import("wallpaper_engine.language")
 
 local env = {}
 local settings = {}
-local project = { general = { properties = {} } }
-local project_exists = false
-ctx = {
+local ctx = {
     env = function(name) return env[name] end,
     config = { get = function(name) return settings[name] end },
-    fs = {
-        exists = function(path) return project_exists and path:find("project.json", 1, true) ~= nil end,
-        read = function(path) return "{}" end,
-    },
-    json = { parse = function() return project end },
 }
 
-local ENTRY = { wp_type = "scene", resource = "/workshop/431960/1/scene.pkg" }
-
-local function keys(props)
-    local out = {}
-    for key in pairs(props) do out[#out + 1] = key end
-    table.sort(out)
-    return table.concat(out, ",")
-end
-
--- The selector plus one variant per language, the shape workshop scenes ship.
 local function scene()
     return {
         language = { text = "Language", type = "combo", value = "1", options = {
@@ -48,120 +31,79 @@ local function scene()
         barcolor3 = { text = "Color de la barra", type = "color", value = "0.2 0.2 0.2", condition = "language.value == 4" },
         barcolor4 = { text = "Couleur de la barre", type = "color", value = "0 0 0", condition = "language.value == 5" },
         hdr = { text = "HDR", type = "bool", value = true, condition = "" },
+        extra = { type = "bool", value = true, condition = "(language.value == 5 && hdr.value)" },
     }
 end
 
--- Spanish host: only the Spanish variant survives and the selector shows it.
 env = { LANG = "es_CL.UTF-8" }
-local props = scene()
-local filtered = language.filter(props, ctx)
-assert(keys(filtered) == "barcolor3,hdr,language", keys(filtered))
-assert(filtered.language.value == "4")
-assert(filtered.barcolor3.value == "0.2 0.2 0.2")
-assert(props.language.value == "1", "authored table must not be modified")
-assert(props.barcolor ~= nil, "authored table must not be modified")
-
--- French host: the French variant is selected, not just the first one.
-env = { LANG = "fr_FR.UTF-8" }
-filtered = language.filter(scene(), ctx)
-assert(keys(filtered) == "barcolor4,hdr,language", keys(filtered))
-assert(filtered.language.value == "5")
-
--- A locale the scene does not offer leaves the authored defaults alone.
-env = { LANG = "de_DE.UTF-8" }
-props = scene()
-assert(language.filter(props, ctx) == props)
-
--- An explicit wallpaper_engine_locale wins over the environment.
-settings.wallpaper_engine_locale = "es-cl"
-env = { LANG = "en_US.UTF-8" }
-assert(language.filter(scene(), ctx).language.value == "4")
+assert(language.preferred_value(scene(), ctx) == "4")
+settings.wallpaper_engine_locale = "fr-fr"
+assert(language.preferred_value(scene(), ctx) == "5")
 settings.wallpaper_engine_locale = nil
 
--- Labels are authored text: native spellings and suffixes both resolve.
-env = { LANG = "es_CL.UTF-8" }
-props = scene()
-props.language.options[2].label = "Spanish (Latin America)"
-assert(language.filter(props, ctx).language.value == "4")
-props = scene()
+local props = scene()
 props.language.options[2].label = "Español"
-assert(language.filter(props, ctx).language.value == "4")
-
--- A plain label wins over a suffixed one offering the same language.
-props = scene()
+assert(language.preferred_value(props, ctx) == "4")
 props.language.options[2].label = "Spanish (Latin America)"
+assert(language.preferred_value(props, ctx) == "4")
 props.language.options[3] = { label = "Spanish", value = "7" }
-assert(language.filter(props, ctx).language.value == "7")
+assert(language.preferred_value(props, ctx) == "7")
+assert(language.preferred_value({}, ctx) == nil)
 
--- Whitespace around the operator is optional.
-props = scene()
-props.barcolor3.condition = "language.value==4"
-assert(language.filter(props, ctx).barcolor3 ~= nil)
-
--- Numeric option values compare against the literal in the condition.
-props = scene()
-props.language.options[2].value = 4
-filtered = language.filter(props, ctx)
-assert(filtered.language.value == 4)
-assert(filtered.barcolor3 ~= nil)
-
--- Gates on properties the plugin does not pin stay visible: the list comes from
--- authored defaults, so the panel cannot know the current value of a toggle.
-props = scene()
-props.coloring1 = { text = "Coloring", type = "combo", value = "1", options = {
-    { label = "Solid", value = "1" },
-    { label = "RGB", value = "3" },
-} }
-props.color1 = { text = "Color", type = "color", value = "1 1 1", condition = "coloring1.value == 3" }
-filtered = language.filter(props, ctx)
-assert(filtered.color1 ~= nil, "a condition on another property must stay visible")
-
--- An undecidable clause keeps the whole condition undecidable.
-props = scene()
-props.extra = { text = "Extra", type = "bool", value = true, condition = "language.value == 4 && other.value == 1" }
-filtered = language.filter(props, ctx)
-assert(filtered.extra ~= nil, "a compound condition with an unknown property must stay visible")
-props = scene()
-props.extra = { text = "Extra", type = "bool", value = true, condition = "(language.value == 4)" }
-assert(language.filter(props, ctx).extra ~= nil, "parenthesised conditions are not decoded")
-
--- Relational and inequality gates are decoded for the pinned language.
-props = scene()
-props.onlynotspanish = { text = "Not Spanish", type = "bool", value = true, condition = "language.value != 4" }
-assert(language.filter(props, ctx).onlynotspanish == nil)
-props = scene()
-props.fromfour = { text = "Four", type = "bool", value = true, condition = "language.value >= 4" }
-assert(language.filter(props, ctx).fromfour ~= nil)
-
--- Scenes without a selector keep every property, even language-gated ones.
-props = { color = { text = "Color", type = "color", value = "1 1 1", condition = "language.value == 1" } }
-assert(language.filter(props, ctx) == props)
-
--- Integration: properties() filters the list the daemon asks for.
-env = { LANG = "es_CL.UTF-8" }
-project = { general = { properties = scene() } }
-project_exists = true
 local wallpaper = import("wallpaper_engine.wallpaper")
-local wired = wallpaper.properties(ENTRY, ctx)
-assert(wired.barcolor3 ~= nil and wired.barcolor == nil)
-assert(wired.language.value == "4")
-assert(wired.hdr ~= nil)
-assert(wired["waywallen.enable_audio"] ~= nil)
-assert(wired["waywallen.playback_speed"] ~= nil)
-assert(wired["waywallen.mouse_parallax"] ~= nil)
+local workshop = "/steam/steamapps/workshop/content/431960/"
+local entry = { wp_type = "scene", library_root = "/steam", resource = workshop .. "1/scene.pkg" }
+local preset = { wp_type = "scene", library_root = "/steam", resource = workshop .. "2/project.json" }
+local base = workshop .. "1/project.json"
+local projects = {
+    [base] = function() return { general = { properties = scene() } } end,
+    [preset.resource] = function() return { dependency = "1", preset = { language = "5" } } end,
+}
+ctx.libraries = function() return { "/steam" } end
+ctx.fs = {
+    basename = function(path) return path:match("[^/]+$") end,
+    parent = function(path) return path:match("^(.*)/") end,
+    exists = function(path) return path == entry.resource end,
+    read = function(path) if projects[path] then return path end end,
+}
+ctx.json = { parse = function(path) return projects[path]() end }
 
--- apply() pins the same value, so the rendered wallpaper matches the labels.
-env = { LANG = "es_CL.UTF-8" }
-local applied = wallpaper.apply(ENTRY, ctx)
-assert(applied.default_user_properties.language == "4")
+local function check_scene(item, expected, wire)
+    local schema = wallpaper.properties(item, ctx)
+    assert(schema.language.value == expected)
+    for key, field in pairs(scene()) do
+        assert(schema[key], "missing property " .. key)
+        assert(schema[key].condition == field.condition, "changed condition for " .. key)
+    end
+    assert(schema["waywallen.enable_audio"] and schema["waywallen.playback_speed"])
+    assert(schema["waywallen.mouse_parallax"])
+    local applied = wallpaper.apply(item, ctx)
+    assert(applied.default_user_properties.language == wire)
+end
 
+-- The panel needs every variant when a saved or pending value overrides the default.
+check_scene(entry, "4", "4")
+check_scene(preset, "5", "5")
 env = { LANG = "fr_FR.UTF-8" }
-applied = wallpaper.apply(ENTRY, ctx)
-assert(applied.default_user_properties.language == "5")
-
+check_scene(entry, "5", "5")
 env = { LANG = "de_DE.UTF-8" }
-applied = wallpaper.apply(ENTRY, ctx)
-assert(applied.default_user_properties.language == nil)
-assert(wallpaper.properties(ENTRY, ctx).language.value == "1")
+check_scene(entry, "1", nil)
+
+env = { LANG = "es_CL.UTF-8" }
+projects[base] = function()
+    local fields = scene()
+    fields.language.options[2].value = 4
+    return { general = { properties = fields } }
+end
+check_scene(entry, 4, "4")
+
+local web = { wp_type = "web", resource = workshop .. "1" }
+assert(wallpaper.properties(web, ctx).language.value == "1")
+assert(wallpaper.apply(web, ctx).default_user_properties.language == nil)
+
+projects[base] = nil
+local video = { wp_type = "video", resource = workshop .. "1/movie.mp4" }
+assert(wallpaper.properties(video, ctx) == nil)
+assert(next(wallpaper.apply(video, ctx).default_user_properties) == nil)
 
 print("scene language tests passed")
