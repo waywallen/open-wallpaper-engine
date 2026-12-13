@@ -33,22 +33,23 @@ void ParseCamera(SceneParseContext& context, const wpscene::SceneMetadata& sc) {
     auto& scene   = *context.scene;
     auto& general = sc.general;
     // effect camera
-    auto effect_camera = Arc<SceneCamera>::make(SceneCamera::MakeOrthographic(2, 2, -1.0, 1.0));
-    context.effect_camera_node = Some(Arc<SceneNode>::make()); // at 0,0,0
+    auto effect_camera =
+        SceneRef<SceneCamera>::make(SceneCamera::MakeOrthographic(2, 2, -1.0, 1.0));
+    context.effect_camera_node = Some(SceneRef<SceneNode>::make()); // at 0,0,0
     effect_camera->AttachOwnedNode((*context.effect_camera_node).clone());
     scene.RegisterCamera("effect"_Str, rstd::move(effect_camera));
     scene.RootMut()->AppendChild((*context.effect_camera_node).clone());
 
     // global camera
     auto     projection_extent = scene.OrthographicProjectionExtent();
-    auto     global_camera     = Arc<SceneCamera>::make(SceneCamera::MakeOrthographic(
+    auto     global_camera     = SceneRef<SceneCamera>::make(SceneCamera::MakeOrthographic(
         projection_extent[usize()], projection_extent[usize(1)], 2000.0, -2000.0));
     Vector3f cori { rstd::as_cast<float>(context.layer_resources->ortho_w) / 2.0f,
                     rstd::as_cast<float>(context.layer_resources->ortho_h) / 2.0f,
                     0 },
         cscale { 1.0f, 1.0f, 1.0f }, cangle(Vector3f::Zero());
 
-    context.global_camera_node = Some(Arc<SceneNode>::make(cori, cscale, cangle));
+    context.global_camera_node = Some(SceneRef<SceneNode>::make(cori, cscale, cangle));
     global_camera->AttachOwnedNode((*context.global_camera_node).clone());
     scene.RegisterCamera("global"_Str, rstd::move(global_camera));
     (void)scene.SetActiveCamera("global"_str);
@@ -66,7 +67,7 @@ void ParseCamera(SceneParseContext& context, const wpscene::SceneMetadata& sc) {
     // WE's perspective camera inside an orthographic scene uses reverse-Z over 5..15000.
     const double perspective_near   = general.isOrtho ? 15000.0 : general.nearz;
     const double perspective_far    = general.isOrtho ? 5.0 : general.farz;
-    auto         perspective_camera = Arc<SceneCamera>::make(
+    auto         perspective_camera = SceneRef<SceneCamera>::make(
         SceneCamera::MakePerspective(rstd::as_cast<double>(context.layer_resources->ortho_w) /
                                          rstd::as_cast<double>(context.layer_resources->ortho_h),
                                      perspective_near,
@@ -76,9 +77,10 @@ void ParseCamera(SceneParseContext& context, const wpscene::SceneMetadata& sc) {
                                          ? SceneCameraFovPolicy::OrthographicProjection
                                          : SceneCameraFovPolicy::Authored);
 
-    Vector3f cperori                       = cori;
-    cperori[2]                             = static_cast<float>(perspective_distance);
-    context.global_perspective_camera_node = Some(Arc<SceneNode>::make(cperori, cscale, cangle));
+    Vector3f cperori = cori;
+    cperori[2]       = static_cast<float>(perspective_distance);
+    context.global_perspective_camera_node =
+        Some(SceneRef<SceneNode>::make(cperori, cscale, cangle));
     perspective_camera->AttachOwnedNode((*context.global_perspective_camera_node).clone());
     if (override_perspective_fov && general.isOrtho) {
         const Vector3d eye { cperori.x(), cperori.y(), cperori.z() };
@@ -151,10 +153,10 @@ void ParseCameraObj(SceneParseContext& context, wpscene::CameraObject& cam) {
     Vector3f path_translate_bias = use_perspective ? Vector3f::Zero() : default_translate;
     Vector3f path_rotation_bias  = use_perspective ? Vector3f::Zero() : default_rotation;
 
-    auto node  = Arc<SceneNode>::make(path_translate_bias + origin,
-                                      Vector3f::Ones(),
-                                      path_rotation_bias + angles,
-                                      cam.name.as_str());
+    auto node  = SceneRef<SceneNode>::make(path_translate_bias + origin,
+                                           Vector3f::Ones(),
+                                           path_rotation_bias + angles,
+                                           cam.name.as_str());
     node->ID() = i32(cam.id);
     if (! cam.visible) node->SetVisible(false);
     if (! cam.visible_user.empty())
@@ -166,7 +168,7 @@ void ParseCameraObj(SceneParseContext& context, wpscene::CameraObject& cam) {
         (void)scene.SetActiveCamera(camera_name);
     }
 
-    auto path               = Arc<SceneCameraPath>::make();
+    auto path               = SceneRef<SceneCameraPath>::make();
     path->camera_name       = String::make(camera_name);
     path->camera            = Some(camera_owner.clone());
     path->node              = node.as_ptr();
@@ -213,7 +215,7 @@ void InitContext(SceneParseContext& context, fs::VFS& vfs, const wpscene::SceneM
         rstd::move(image_ready),
         rstd::move(texture_memory),
         context.user_properties ? (*context.user_properties)->clone() : rstd::json::Map::make())));
-    context.layer_resources->particle_runtime = Some(Arc<ParticleRuntime>::make());
+    context.layer_resources->particle_runtime = Some(SceneRef<ParticleRuntime>::make());
     GenCardMesh(*scene.DefaultEffectMeshMut(), { 2.0f, 2.0f });
 
     scene.SetClearColor(sc.general.clearcolor);
@@ -327,10 +329,10 @@ void InitContext(SceneParseContext& context, fs::VFS& vfs, const wpscene::SceneM
 
 void ParseSoundObjImpl(SceneLayerBuildContext& context, wpscene::SoundObject& obj,
                        ScenePreparedSound& prepared) {
-    auto node = Arc<SceneNode>::make(Vector3f(obj.origin.data()),
-                                     Vector3f(obj.scale.data()),
-                                     Vector3f(obj.angles.data()),
-                                     obj.name.as_str());
+    auto node = SceneRef<SceneNode>::make(Vector3f(obj.origin.data()),
+                                          Vector3f(obj.scale.data()),
+                                          Vector3f(obj.angles.data()),
+                                          obj.name.as_str());
     context.TrackCreatedNode(node);
     node->ID() = i32(obj.id);
     if (! obj.visible) node->SetVisible(false);
@@ -358,10 +360,10 @@ void ParseSoundObjImpl(SceneLayerBuildContext& context, wpscene::SoundObject& ob
 
 void ParseLightObj(SceneParseContext& context, wpscene::LightObject& light_obj) {
     PrepareAnimationBindings(context, light_obj);
-    auto node = Arc<SceneNode>::make(Vector3f(light_obj.origin.data()),
-                                     Vector3f(light_obj.scale.data()),
-                                     Vector3f(light_obj.angles.data()),
-                                     light_obj.name.as_str());
+    auto node = SceneRef<SceneNode>::make(Vector3f(light_obj.origin.data()),
+                                          Vector3f(light_obj.scale.data()),
+                                          Vector3f(light_obj.angles.data()),
+                                          light_obj.name.as_str());
 
     SceneLight::Desc desc;
     if (light_obj.light == "spot"_str || light_obj.light == "lspot"_str) {
@@ -422,10 +424,10 @@ void ParseModelObjImpl(SceneLayerBuildContext& context, wpscene::ModelObject& mo
     }
     (void)read_span.finish();
 
-    auto node = Arc<SceneNode>::make(Vector3f(model_obj.origin.data()),
-                                     Vector3f(model_obj.scale.data()),
-                                     Vector3f(model_obj.angles.data()),
-                                     model_obj.name.as_str());
+    auto node = SceneRef<SceneNode>::make(Vector3f(model_obj.origin.data()),
+                                          Vector3f(model_obj.scale.data()),
+                                          Vector3f(model_obj.angles.data()),
+                                          model_obj.name.as_str());
     context.TrackCreatedNode(node);
     const auto node_id = context.scene->RegisterNode(*node);
     node->ID()         = model_obj.id;
@@ -442,7 +444,7 @@ void ParseModelObjImpl(SceneLayerBuildContext& context, wpscene::ModelObject& mo
     if (! model_obj.visible_user.empty())
         node->SetVisibleUserBinding(ToSceneUserVisibilityBinding(model_obj.visible_user));
 
-    auto mesh = Arc<SceneMesh>::make();
+    auto mesh = SceneRef<SceneMesh>::make();
 
     UniformNodeConfigDraft svData;
     svData.SetParallaxContract(model_obj.parallax, model_obj.id);
@@ -454,7 +456,7 @@ void ParseModelObjImpl(SceneLayerBuildContext& context, wpscene::ModelObject& mo
             2000.0f,
         });
     }
-    Option<Arc<PuppetLayer>> model_puppet_layer;
+    Option<SceneRef<PuppetLayer>> model_puppet_layer;
     if (mdl.puppet.is_some() && ! (*mdl.puppet)->bones.is_empty()) {
         model_puppet_layer =
             Some(MakePuppetLayer((*mdl.puppet).clone(), model_obj.puppet_layers.as_slice()));
@@ -555,7 +557,7 @@ void ParseModelObjImpl(SceneLayerBuildContext& context, wpscene::ModelObject& mo
                     context, shadow_build.material, shadow_material, shadow_build.shader_info);
                 context.scene->ResolveMaterialTextureSources(shadow_build.material);
                 scene_mat.SetShadowVariant(
-                    Arc<SceneMaterial>::make(rstd::move(shadow_build.material)));
+                    SceneRef<SceneMaterial>::make(rstd::move(shadow_build.material)));
             } else {
                 rstd_warn("load shadow material '{}' failed for '{}'",
                           shadow_material.shader,
@@ -732,7 +734,7 @@ BuildContext(Scene& scene, fs::VFS& vfs, ref<str> scene_id, const wpscene::Scene
              array<i32, 2> ortho_extent, Option<ref<rstd::json::Map>> user_properties,
              Option<rstd::path::PathBuf> shader_cache_dir,
              Option<rstd::path::PathBuf> script_storage_path, GeometryShaderLimits geometry_limits,
-             Arc<ShadowAtlasLayout> shadow_layout, bool geometry_shader_supported,
+             SceneRef<ShadowAtlasLayout> shadow_layout, bool geometry_shader_supported,
              Option<ImageReadyCallback> image_ready, TextureMemoryOptions texture_memory) {
     SceneParseContext context(scene, vfs);
     context.user_properties     = user_properties;
@@ -741,8 +743,9 @@ BuildContext(Scene& scene, fs::VFS& vfs, ref<str> scene_id, const wpscene::Scene
     InitContext(
         context, vfs, sc, ortho_extent, rstd::move(image_ready), rstd::move(texture_memory));
     ParseCamera(context, sc);
-    context.layer_resources->pkg_version  = sc.pkg_version;
-    context.layer_resources->shader_cache = Arc<ShaderCache>::make(rstd::move(shader_cache_dir));
+    context.layer_resources->pkg_version = sc.pkg_version;
+    context.layer_resources->shader_cache =
+        SceneRef<ShaderCache>::make(rstd::move(shader_cache_dir));
     context.layer_resources->geometry_shader_limits    = geometry_limits;
     context.layer_resources->geometry_shader_supported = geometry_shader_supported;
     context.layer_resources->shadow_layout             = rstd::move(shadow_layout);
@@ -822,10 +825,10 @@ BuildContext(Scene& scene, fs::VFS& vfs, ref<str> scene_id, const wpscene::Scene
 
 void ParseContainerObj(SceneParseContext& context, const wpscene::ContainerObject& obj) {
     PrepareAnimationBindings(context, obj);
-    auto node  = Arc<SceneNode>::make(Vector3f(obj.origin.data()),
-                                      Vector3f(obj.scale.data()),
-                                      Vector3f(obj.angles.data()),
-                                      obj.name.as_str());
+    auto node  = SceneRef<SceneNode>::make(Vector3f(obj.origin.data()),
+                                           Vector3f(obj.scale.data()),
+                                           Vector3f(obj.angles.data()),
+                                           obj.name.as_str());
     node->ID() = i32(obj.id);
     if (obj.parallax.authored || obj.disable_propagation ||
         ! wpscene::IsZeroParallaxDepth(obj.parallax.depth)) {

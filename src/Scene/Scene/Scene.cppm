@@ -3,6 +3,7 @@ module;
 
 export module wescene.scene;
 export import vrento;
+export import wescene.scene_ref;
 import eigen;
 import rstd;
 import wescene.core;
@@ -886,7 +887,7 @@ public:
         MirrorShaderValueToShadow(uniform_name, **customShader.constValues.get(uniform_name), true);
         return true;
     }
-    void SetShadowVariant(Arc<SceneMaterial> variant) {
+    void SetShadowVariant(SceneRef<SceneMaterial> variant) {
         shadow_variant = Some(rstd::move(variant));
         if (customShader.shader) {
             for (const auto& [name, value] : (*customShader.shader)->default_uniforms.iter()) {
@@ -902,7 +903,8 @@ public:
         if (customShader.value_version == u64()) customShader.value_version = u64(1);
     }
     bool SetShaderValueAnimation(String uniform_name, Arc<SceneAnimationTrack> track);
-    auto ShaderValueAnimation(ref<str> uniform_name) const -> Option<Arc<SceneAnimationPlayback>>;
+    auto ShaderValueAnimation(ref<str> uniform_name) const
+        -> Option<SceneRef<SceneAnimationPlayback>>;
     void RegisterAnimations(SceneNode&) const;
     bool TickShaderValueAnimations();
     bool SetShaderVariant(Option<Arc<SceneShader>> shader, SceneShaderVariant variant) {
@@ -953,8 +955,8 @@ public:
 
     bool hasSprite { false };
 
-    SceneMaterialCustomShader  customShader;
-    Option<Arc<SceneMaterial>> shadow_variant;
+    SceneMaterialCustomShader       customShader;
+    Option<SceneRef<SceneMaterial>> shadow_variant;
 
 private:
     bool AcceptsShaderValue(ref<str> uniform_name) const {
@@ -1108,7 +1110,7 @@ public:
     };
 
     SceneMesh(bool dynamic = false)
-        : m_dynamic(dynamic), m_dirty(false), m_data(Arc<Data>::make()) {}
+        : m_dynamic(dynamic), m_dirty(false), m_data(SceneRef<Data>::make()) {}
 
     MeshPrimitive Primitive() const { return m_primitive; }
     u32           PointSize() const { return m_pointSize; }
@@ -1199,8 +1201,8 @@ public:
 
     // Materials are per-mesh-instance, NOT shared via ChangeMeshDataFrom — same
     // contract as the legacy m_material field.
-    const Vec<Arc<SceneMaterial>>& MaterialSlots() const { return m_materials; }
-    Vec<Arc<SceneMaterial>>&       MaterialSlots() { return m_materials; }
+    const Vec<SceneRef<SceneMaterial>>& MaterialSlots() const { return m_materials; }
+    Vec<SceneRef<SceneMaterial>>&       MaterialSlots() { return m_materials; }
 
     // ---- Legacy single-slot compat (routes through submeshes[0] / materials[0]) ----
     usize VertexCount() const { return submesh0().vertex_arrays.len(); }
@@ -1222,7 +1224,7 @@ public:
         ensureSubmesh0().vertex_arrays.emplace_back(rstd::move(array));
     }
     void AddMaterial(SceneMaterial&& material) {
-        m_materials.push(Arc<SceneMaterial>::make(rstd::move(material)));
+        m_materials.push(SceneRef<SceneMaterial>::make(rstd::move(material)));
     }
 
     SceneMaterial* Material() {
@@ -1236,7 +1238,7 @@ public:
     }
 
     bool ChangeMeshDataFrom(const SceneMesh& o) {
-        if (Arc<Data>::ptr_eq(m_data, o.m_data)) return false;
+        if (SceneRef<Data>::ptr_eq(m_data, o.m_data)) return false;
         const auto& before  = m_data->submeshes;
         const auto& after   = o.m_data->submeshes;
         bool        changed = before.len() != after.len();
@@ -1246,14 +1248,14 @@ public:
         return changed;
     }
 
-    Arc<SceneMesh> CloneInstance() const {
-        auto clone         = Arc<SceneMesh>::make(m_dynamic);
+    SceneRef<SceneMesh> CloneInstance() const {
+        auto clone         = SceneRef<SceneMesh>::make(m_dynamic);
         clone->m_primitive = m_primitive;
         clone->m_pointSize = m_pointSize;
         clone->m_data      = m_data.clone();
         clone->m_materials.reserve(m_materials.len());
         for (const auto& material : m_materials) {
-            clone->m_materials.push(material ? Arc<SceneMaterial>::make(*material)
+            clone->m_materials.push(material ? SceneRef<SceneMaterial>::make(*material)
                                              : material.clone());
         }
         return clone;
@@ -1287,9 +1289,9 @@ private:
     bool          m_dynamic;
     Atomic<bool>  m_dirty;
 
-    Arc<Data>                   m_data;      // shared via ChangeMeshDataFrom
-    Vec<Arc<SceneMaterial>>     m_materials; // per-instance
-    Atomic<SceneMeshDirtyFlags> m_dirty_flags { SceneMeshDirtyNone };
+    SceneRef<Data>               m_data;      // shared via ChangeMeshDataFrom
+    Vec<SceneRef<SceneMaterial>> m_materials; // per-instance
+    Atomic<SceneMeshDirtyFlags>  m_dirty_flags { SceneMeshDirtyNone };
 };
 
 class SceneNode;
@@ -1340,7 +1342,7 @@ public:
     void Update();
 
     void AttatchNode(SceneNode*);
-    void AttachOwnedNode(Arc<SceneNode>);
+    void AttachOwnedNode(SceneRef<SceneNode>);
 
     bool                 IsPerspective() const { return m_perspective; }
     double               Aspect() const { return m_aspect; }
@@ -1420,44 +1422,8 @@ public:
         if (m_node == nullptr) return rstd::None();
         return rstd::Some<SceneNode*>(m_node);
     }
-    auto AttachedNodeHandle() const -> Option<Arc<SceneNode>> { return m_owned_node.clone(); }
-
-    void Clone(const SceneCamera& cam) {
-        if (this == &cam) return;
-        const bool attachment_changed = m_node != cam.m_node;
-        const bool pose_changed =
-            m_lookat != cam.m_lookat || m_view_offset != cam.m_view_offset ||
-            m_view_delta != cam.m_view_delta ||
-            (cam.m_lookat && (m_eye != cam.m_eye || m_center != cam.m_center || m_up != cam.m_up));
-        const bool projection_changed = m_perspective != cam.m_perspective ||
-                                        m_width != cam.m_width || m_height != cam.m_height ||
-                                        m_aspect != cam.m_aspect || m_fov != cam.m_fov ||
-                                        m_nearClip != cam.m_nearClip || m_farClip != cam.m_farClip;
-        m_width                       = cam.m_width;
-        m_height                      = cam.m_height;
-        m_aspect                      = cam.m_aspect;
-        m_nearClip                    = cam.m_nearClip;
-        m_farClip                     = cam.m_farClip;
-        m_fov                         = cam.m_fov;
-        m_fov_policy                  = cam.m_fov_policy;
-        m_perspective                 = cam.m_perspective;
-        m_lookat                      = cam.m_lookat;
-        m_eye                         = cam.m_eye;
-        m_center                      = cam.m_center;
-        m_up                          = cam.m_up;
-        m_view_offset                 = cam.m_view_offset;
-        m_view_delta                  = cam.m_view_delta;
-        m_inverse_view_delta          = cam.m_inverse_view_delta;
-        m_has_view_delta              = cam.m_has_view_delta;
-        m_owned_node                  = cam.m_owned_node.clone();
-        m_node                        = cam.m_node;
-        if (attachment_changed)
-            InvalidateAttachment();
-        else if (pose_changed)
-            InvalidateRenderTransforms();
-        else if (projection_changed)
-            InvalidateMatrices();
-    }
+    auto AttachedNodeHandle() const -> Option<SceneRef<SceneNode>>;
+    void Clone(const SceneCamera& cam);
 
 private:
     struct OrthographicTag {};
@@ -1512,8 +1478,8 @@ private:
     mutable Eigen::Matrix4d m_attached_frame { Eigen::Matrix4d::Identity() };
     mutable Option<u64>     m_attached_revision;
 
-    SceneNode*             m_node { nullptr };
-    Option<Arc<SceneNode>> m_owned_node;
+    SceneNode*                  m_node { nullptr };
+    Option<SceneRef<SceneNode>> m_owned_node;
 };
 
 struct SceneAnimationKey {
@@ -1631,8 +1597,8 @@ private:
 };
 
 struct SceneAnimationTrack {
-    Arc<SceneAnimationCurve>    curve;
-    Arc<SceneAnimationPlayback> playback;
+    Arc<SceneAnimationCurve>         curve;
+    SceneRef<SceneAnimationPlayback> playback;
 
     bool            Empty() const { return curve->Empty(); }
     float           EvaluateScalar(float base) const;
@@ -1665,16 +1631,16 @@ struct SceneAnimationEventDispatch {
 
 class SceneAnimationSet {
 public:
-    void Register(Arc<SceneAnimationPlayback> playback);
-    void Register(String property, Arc<SceneAnimationPlayback> playback);
-    auto ForProperty(ref<str> property) const -> Option<Arc<SceneAnimationPlayback>>;
-    auto Named(ref<str> name) const -> Option<Arc<SceneAnimationPlayback>>;
+    void Register(SceneRef<SceneAnimationPlayback> playback);
+    void Register(String property, SceneRef<SceneAnimationPlayback> playback);
+    auto ForProperty(ref<str> property) const -> Option<SceneRef<SceneAnimationPlayback>>;
+    auto Named(ref<str> name) const -> Option<SceneRef<SceneAnimationPlayback>>;
     void Advance(SceneNode& owner, double runtime, Vec<SceneAnimationEventDispatch>& events);
 
 private:
-    HashMap<String, Arc<SceneAnimationPlayback>> m_properties;
-    HashMap<String, Arc<SceneAnimationPlayback>> m_names;
-    Vec<Arc<SceneAnimationPlayback>>             m_players;
+    HashMap<String, SceneRef<SceneAnimationPlayback>> m_properties;
+    HashMap<String, SceneRef<SceneAnimationPlayback>> m_names;
+    Vec<SceneRef<SceneAnimationPlayback>>             m_players;
 };
 
 class SceneAnimationLayer {
@@ -1682,14 +1648,14 @@ public:
     explicit SceneAnimationLayer(String name): m_name(rstd::move(name)) {}
 
     ref<str> Name() const { return m_name.as_str(); }
-    void     SetPlayback(Option<Arc<SceneAnimationPlayback>> playback) {
+    void     SetPlayback(Option<SceneRef<SceneAnimationPlayback>> playback) {
         m_playback = rstd::move(playback);
     }
-    auto Playback() const -> Option<Arc<SceneAnimationPlayback>> {
+    auto Playback() const -> Option<SceneRef<SceneAnimationPlayback>> {
         return m_playback.is_some() ? Some((*m_playback).clone()) : None();
     }
     void RegisterFieldAnimation(String field, SceneAnimationTrack track);
-    auto NamedAnimation(ref<str> name) const -> Option<Arc<SceneAnimationPlayback>>;
+    auto NamedAnimation(ref<str> name) const -> Option<SceneRef<SceneAnimationPlayback>>;
     auto FieldAnimation(ref<str> field) const -> Option<SceneAnimationTrack>;
     void SetBlend(float value) { m_blend = value; }
     void SetRate(float value) {
@@ -1703,12 +1669,12 @@ public:
     void  SampleFields();
 
 private:
-    String                               m_name;
-    Option<Arc<SceneAnimationPlayback>>  m_playback;
-    HashMap<String, SceneAnimationTrack> m_fields;
-    float                                m_blend { 1.0f };
-    float                                m_rate { 1.0f };
-    bool                                 m_visible { true };
+    String                                   m_name;
+    Option<SceneRef<SceneAnimationPlayback>> m_playback;
+    HashMap<String, SceneAnimationTrack>     m_fields;
+    float                                    m_blend { 1.0f };
+    float                                    m_rate { 1.0f };
+    bool                                     m_visible { true };
 };
 
 struct SceneCameraLookAtKey {
@@ -1749,35 +1715,35 @@ struct SceneCameraPathClip {
 
 class SceneCameraPath : NoCopy, NoMove {
 public:
-    String                      camera_name;
-    Option<Arc<SceneCamera>>    camera;
-    SceneNode*                  node { nullptr };
-    Eigen::Vector3f             default_translate { Eigen::Vector3f::Zero() };
-    Eigen::Vector3f             default_rotation { Eigen::Vector3f::Zero() };
-    Eigen::Vector3f             path_translate_bias { Eigen::Vector3f::Zero() };
-    Eigen::Vector3f             path_rotation_bias { Eigen::Vector3f::Zero() };
-    double                      default_width { 1.0 };
-    double                      default_height { 1.0 };
-    double                      default_fov { 50.0 };
-    Eigen::Vector3f             origin_base { Eigen::Vector3f::Zero() };
-    Eigen::Vector3f             rotation_base { Eigen::Vector3f::Zero() };
-    float                       zoom_base { 1.0f };
-    float                       fov_base { 50.0f };
-    bool                        perspective { false };
-    bool                        enabled { true };
-    bool                        default_lookat { false };
-    Eigen::Vector3f             default_eye { Eigen::Vector3f::Zero() };
-    Eigen::Vector3f             default_center { -Eigen::Vector3f::UnitZ() };
-    Eigen::Vector3f             default_up { Eigen::Vector3f::UnitY() };
-    float                       lookat_fps { 1.0f };
-    Vec<SceneCameraLookAtTrack> lookat_tracks;
-    SceneCameraPathQueueMode    queue_mode { SceneCameraPathQueueMode::Sequential };
-    Vec<SceneCameraPathClip>    queue;
-    Option<SceneAnimationTrack> origin_track;
-    Option<SceneAnimationTrack> rotation_track;
-    Option<SceneAnimationTrack> zoom_track;
-    Option<SceneAnimationTrack> fov_track;
-    SceneUserVisibilityBinding  visible_user_binding;
+    String                        camera_name;
+    Option<SceneRef<SceneCamera>> camera;
+    SceneNode*                    node { nullptr };
+    Eigen::Vector3f               default_translate { Eigen::Vector3f::Zero() };
+    Eigen::Vector3f               default_rotation { Eigen::Vector3f::Zero() };
+    Eigen::Vector3f               path_translate_bias { Eigen::Vector3f::Zero() };
+    Eigen::Vector3f               path_rotation_bias { Eigen::Vector3f::Zero() };
+    double                        default_width { 1.0 };
+    double                        default_height { 1.0 };
+    double                        default_fov { 50.0 };
+    Eigen::Vector3f               origin_base { Eigen::Vector3f::Zero() };
+    Eigen::Vector3f               rotation_base { Eigen::Vector3f::Zero() };
+    float                         zoom_base { 1.0f };
+    float                         fov_base { 50.0f };
+    bool                          perspective { false };
+    bool                          enabled { true };
+    bool                          default_lookat { false };
+    Eigen::Vector3f               default_eye { Eigen::Vector3f::Zero() };
+    Eigen::Vector3f               default_center { -Eigen::Vector3f::UnitZ() };
+    Eigen::Vector3f               default_up { Eigen::Vector3f::UnitY() };
+    float                         lookat_fps { 1.0f };
+    Vec<SceneCameraLookAtTrack>   lookat_tracks;
+    SceneCameraPathQueueMode      queue_mode { SceneCameraPathQueueMode::Sequential };
+    Vec<SceneCameraPathClip>      queue;
+    Option<SceneAnimationTrack>   origin_track;
+    Option<SceneAnimationTrack>   rotation_track;
+    Option<SceneAnimationTrack>   zoom_track;
+    Option<SceneAnimationTrack>   fov_track;
+    SceneUserVisibilityBinding    visible_user_binding;
 
     auto Origin() const -> Eigen::Vector3f;
     auto Rotation() const -> Eigen::Vector3f;
@@ -1812,11 +1778,11 @@ public:
     struct Api {
         using Trait = SceneSoundControl;
 
-        void Play() { rstd::trait_call<0>(this); }
-        void Stop() { rstd::trait_call<1>(this); }
-        void Pause() { rstd::trait_call<2>(this); }
+        void Play() const { rstd::trait_call<0>(this); }
+        void Stop() const { rstd::trait_call<1>(this); }
+        void Pause() const { rstd::trait_call<2>(this); }
         bool IsPlaying() const { return rstd::trait_call<3>(this); }
-        void SetVolume(float volume) { rstd::trait_call<4>(this, volume); }
+        void SetVolume(float volume) const { rstd::trait_call<4>(this, volume); }
     };
 
     template<typename T>
@@ -1832,7 +1798,7 @@ public:
     struct Api {
         using Trait = SceneParticleOverrideControl;
 
-        void Apply(slice<float> value) { rstd::trait_call<0>(this, value); }
+        void Apply(slice<float> value) const { rstd::trait_call<0>(this, value); }
     };
 
     template<typename T>
@@ -1849,10 +1815,12 @@ public:
         using Trait = SceneParticleControl;
 
         Vec<float> Get(ref<str> field) const { return rstd::trait_call<0>(this, field); }
-        void Apply(ref<str> field, slice<float> value) { rstd::trait_call<1>(this, field, value); }
-        void Play() { rstd::trait_call<2>(this); }
-        void Stop() { rstd::trait_call<3>(this); }
-        void Pause() { rstd::trait_call<4>(this); }
+        void       Apply(ref<str> field, slice<float> value) const {
+            rstd::trait_call<1>(this, field, value);
+        }
+        void Play() const { rstd::trait_call<2>(this); }
+        void Stop() const { rstd::trait_call<3>(this); }
+        void Pause() const { rstd::trait_call<4>(this); }
         bool IsPlaying() const { return rstd::trait_call<5>(this); }
         void Emit(u32 count) const { rstd::trait_call<6>(this, count); }
     };
@@ -1899,12 +1867,12 @@ public:
     void     SetPerspective(bool value) { m_perspective = value; }
     bool     Reflected() const { return m_reflected; }
     void     SetReflected(bool value) { m_reflected = value; }
-    void     AddMesh(Arc<SceneMesh> mesh) {
-        if (m_mesh && Arc<SceneMesh>::ptr_eq(*m_mesh, mesh)) return;
+    void     AddMesh(SceneRef<SceneMesh> mesh) {
+        if (m_mesh && SceneRef<SceneMesh>::ptr_eq(*m_mesh, mesh)) return;
         m_mesh = Some(rstd::move(mesh));
         InvalidateDrawIndex();
     }
-    bool AppendChild(Arc<SceneNode> sub) {
+    bool AppendChild(SceneRef<SceneNode> sub) {
         auto* previous = sub->m_node.Owner();
         if (! m_node.AppendChild(rstd::move(sub))) return false;
         if (previous != this) {
@@ -2002,14 +1970,14 @@ public:
     void SetScaleAnimation(SceneAnimationTrack track);
     void SetRotationAnimation(SceneAnimationTrack track);
     void SetAlphaAnimation(SceneAnimationTrack track);
-    void RegisterAnimation(Arc<SceneAnimationPlayback> playback);
-    void BindFieldAnimation(String field, Arc<SceneAnimationPlayback> playback);
-    auto FieldAnimation(ref<str> field) const -> Option<Arc<SceneAnimationPlayback>>;
+    void RegisterAnimation(SceneRef<SceneAnimationPlayback> playback);
+    void BindFieldAnimation(String field, SceneRef<SceneAnimationPlayback> playback);
+    auto FieldAnimation(ref<str> field) const -> Option<SceneRef<SceneAnimationPlayback>>;
     bool HasFieldAnimationTrack(ref<str> field) const;
-    auto NamedAnimation(ref<str> name) const -> Option<Arc<SceneAnimationPlayback>>;
-    void RegisterAnimationLayer(Arc<SceneAnimationLayer> layer);
-    auto AnimationLayer(ref<str> name) const -> Option<Arc<SceneAnimationLayer>>;
-    auto AnimationLayer(usize index) const -> Option<Arc<SceneAnimationLayer>>;
+    auto NamedAnimation(ref<str> name) const -> Option<SceneRef<SceneAnimationPlayback>>;
+    void RegisterAnimationLayer(SceneRef<SceneAnimationLayer> layer);
+    auto AnimationLayer(ref<str> name) const -> Option<SceneRef<SceneAnimationLayer>>;
+    auto AnimationLayer(usize index) const -> Option<SceneRef<SceneAnimationLayer>>;
     void TickFieldAnimations(double runtime, Vec<SceneAnimationEventDispatch>& events);
     void SetAlphaSource(SceneNode* node) { m_alpha_source = node; }
 
@@ -2156,7 +2124,7 @@ public:
     Eigen::Matrix4d ModelTrans() const { return m_node.WorldMatrix(); };
 
     SceneMesh* Mesh() const { return m_mesh.is_some() ? m_mesh->as_ptr().as_raw_ptr() : nullptr; }
-    const Option<Arc<SceneMesh>>& MeshShared() const { return m_mesh; }
+    const Option<SceneRef<SceneMesh>>& MeshShared() const { return m_mesh; }
     bool HasMaterial() const { return m_mesh && (*m_mesh)->Material() != nullptr; };
 
     const auto& GetChildren() const { return m_node.Children(); }
@@ -2176,7 +2144,7 @@ public:
 
     SceneNodeId              Identity() const { return m_identity; }
     Option<WallpaperLayerId> WallpaperIdentity() const { return m_wallpaper_identity; }
-    void                     AttachLayer(Arc<SceneNodeLayer> layer) {
+    void                     AttachLayer(SceneRef<SceneNodeLayer> layer) {
         m_layer = Some(rstd::move(layer));
         InvalidateDrawIndex();
     }
@@ -2199,13 +2167,13 @@ private:
     void SetFieldAnimation(String field, SceneNodeAnimationTarget target, SceneAnimationTrack track,
                            Eigen::Vector3f vector_base, float scalar_base);
 
-    SceneNodeId                      m_identity;
-    Option<Arc<SceneDrawIndexState>> m_draw_index;
-    Option<WallpaperLayerId>         m_wallpaper_identity;
-    i32                              m_id { -1 };
-    String                           m_name;
+    SceneNodeId                           m_identity;
+    Option<SceneRef<SceneDrawIndexState>> m_draw_index;
+    Option<WallpaperLayerId>              m_wallpaper_identity;
+    i32                                   m_id { -1 };
+    String                                m_name;
 
-    vrento::NodeState<SceneNode, Eigen::Matrix4d> m_node { *this };
+    vrento::NodeState<SceneNode, Eigen::Matrix4d, SceneRef<SceneNode>> m_node { *this };
 
     Eigen::Vector3f m_translate { 0.0f, 0.0f, 0.0f };
     Eigen::Vector3f m_scale { 1.0f, 1.0f, 1.0f };
@@ -2223,7 +2191,7 @@ private:
     SceneNode*                             m_alpha_source { nullptr };
     Vec<SceneNodeFieldAnimation>           m_field_animation_tracks;
     SceneAnimationSet                      m_animations;
-    Vec<Arc<SceneAnimationLayer>>          m_animation_layers;
+    Vec<SceneRef<SceneAnimationLayer>>     m_animation_layers;
     float                                  m_brightness { 1.0f };
     bool                                   m_brightness_overridden { false };
     Eigen::Vector3f                        m_color { 1.0f, 1.0f, 1.0f };
@@ -2237,13 +2205,13 @@ private:
     Option<Arc<dyn<SceneParticleControl>>> m_particle_control;
     Option<Arc<VideoPlaybackState>>        m_video_control;
 
-    Option<Arc<SceneMesh>> m_mesh;
+    Option<SceneRef<SceneMesh>> m_mesh;
 
     String m_cameraName;
     bool   m_perspective { false };
     bool   m_reflected { false };
 
-    Option<Arc<SceneNodeLayer>> m_layer;
+    Option<SceneRef<SceneNodeLayer>> m_layer;
 };
 
 // ============================================================================
@@ -2285,7 +2253,7 @@ struct SceneEffectTarget {
 
 struct SceneImageEffectNode {
     SceneEffectTarget            output;
-    Arc<SceneNode>               sceneNode;
+    SceneRef<SceneNode>          sceneNode;
     bool                         uses_unit_final_quad { false };
     SceneShaderValueAnimationMap final_quad_shader_values;
 };
@@ -2321,7 +2289,7 @@ class SceneNodeLayer {
 public:
     SceneNodeLayer(SceneNode* node, float w, float h, ref<str> composite_target);
 
-    void AddEffect(const Arc<SceneImageEffect>& node) {
+    void AddEffect(const SceneRef<SceneImageEffect>& node) {
         m_effects.push(node.clone());
         m_resolved = false;
         if (m_worldNode) m_worldNode->InvalidateDrawIndex();
@@ -2332,9 +2300,9 @@ public:
         m_resolved             = false;
         return true;
     }
-    usize                         EffectCount() const { return m_effects.len(); }
-    auto&                         GetEffect(usize index) { return m_effects[index]; }
-    Option<Arc<SceneImageEffect>> FindEffect(ref<str> name) {
+    usize                              EffectCount() const { return m_effects.len(); }
+    auto&                              GetEffect(usize index) { return m_effects[index]; }
+    Option<SceneRef<SceneImageEffect>> FindEffect(ref<str> name) {
         for (const auto& effect : m_effects) {
             if (effect && effect->name.as_str() == name) return Some(effect.clone());
         }
@@ -2396,7 +2364,7 @@ public:
         m_final_camera = rstd::into(camera);
         m_resolved     = false;
     }
-    void SetFinalResolveEffect(Arc<SceneImageEffect> effect) {
+    void SetFinalResolveEffect(SceneRef<SceneImageEffect> effect) {
         m_final_resolve_effect = Some(rstd::move(effect));
         m_resolved             = false;
         if (m_worldNode) m_worldNode->InvalidateDrawIndex();
@@ -2405,7 +2373,7 @@ public:
         return m_final_resolve_effect.is_some() ? m_final_resolve_effect->as_ptr().as_raw_ptr()
                                                 : nullptr;
     }
-    void SetPublishedEffect(Arc<SceneImageEffect> effect) {
+    void SetPublishedEffect(SceneRef<SceneImageEffect> effect) {
         m_published_effect = Some(rstd::move(effect));
         m_resolved         = false;
         if (m_worldNode) m_worldNode->InvalidateDrawIndex();
@@ -2413,7 +2381,7 @@ public:
     auto PublishedEffect() const -> SceneImageEffect* {
         return m_published_effect.is_some() ? m_published_effect->as_ptr().as_raw_ptr() : nullptr;
     }
-    void SetVisibleResolveEffect(Arc<SceneImageEffect> effect) {
+    void SetVisibleResolveEffect(SceneRef<SceneImageEffect> effect) {
         m_visible_resolve_effect = Some(rstd::move(effect));
         m_resolved               = false;
         if (m_worldNode) m_worldNode->InvalidateDrawIndex();
@@ -2486,13 +2454,13 @@ private:
     bool              m_visible_output_enabled { true };
     bool              m_resolved { false };
 
-    Vec<Arc<SceneImageEffect>>    m_effects;
-    Option<Arc<SceneImageEffect>> m_final_resolve_effect;
-    Option<Arc<SceneImageEffect>> m_published_effect;
-    Option<Arc<SceneImageEffect>> m_visible_resolve_effect;
-    Vec<SceneImageEffect*>        m_resolved_effects;
-    Vec<SceneImageEffectNode>     m_prefill_nodes;
-    SceneImageEffectNode*         m_direct_final_output { nullptr };
+    Vec<SceneRef<SceneImageEffect>>    m_effects;
+    Option<SceneRef<SceneImageEffect>> m_final_resolve_effect;
+    Option<SceneRef<SceneImageEffect>> m_published_effect;
+    Option<SceneRef<SceneImageEffect>> m_visible_resolve_effect;
+    Vec<SceneImageEffect*>             m_resolved_effects;
+    Vec<SceneImageEffectNode>          m_prefill_nodes;
+    SceneImageEffectNode*              m_direct_final_output { nullptr };
 };
 
 struct SceneImageEffectRef {
@@ -2505,8 +2473,8 @@ struct SceneImageEffectRef {
 // ============================================================================
 
 struct ScenePostProcessPass {
-    Arc<SceneNode> node;   // synthetic; mesh + material only
-    String         output; // RT key; empty -> SpecTex_Default
+    SceneRef<SceneNode> node;   // synthetic; mesh + material only
+    String              output; // RT key; empty -> SpecTex_Default
 };
 
 struct ScenePostProcessCopy {
@@ -2891,9 +2859,9 @@ struct SceneShadowDefinition {
 };
 
 struct RenderShadowCasterRecord {
-    RenderItemId       render_item;
-    Arc<SceneMaterial> material;
-    u32                instance_count { 1 };
+    RenderItemId            render_item;
+    SceneRef<SceneMaterial> material;
+    u32                     instance_count { 1 };
 };
 
 struct SceneMeshDirtyEvent {
@@ -2980,21 +2948,21 @@ public:
     AudioResponseDemand();
     ~AudioResponseDemand();
 
-    auto Acquire() -> Box<dyn<UniformBindingLease>>;
-    auto BeginReconciliation() -> ReconciliationScope;
-    void SetCallback(Option<Callback> callback);
+    auto Acquire() const -> Box<dyn<UniformBindingLease>>;
+    auto BeginReconciliation() const -> ReconciliationScope;
+    void SetCallback(Option<Callback> callback) const;
     template<typename F>
-    void SetCallback(F callback) {
+    void SetCallback(F callback) const {
         SetCallback(Some(Callback::make(rstd::move(callback))));
     }
-    void SetEnabled(bool enabled);
+    void SetEnabled(bool enabled) const;
     bool Active() const;
 
 private:
     struct Lease;
-    static void BeginReconciliation(State& state);
-    static void EndReconciliation(State& state);
-    static void Update(State& state, i32 delta);
+    static void BeginReconciliation(const State& state);
+    static void EndReconciliation(const State& state);
+    static void Update(const State& state, i32 delta);
     Arc<State>  m_state;
 };
 
@@ -3002,7 +2970,7 @@ class SceneAudioAverage : NoCopy, NoMove {
 public:
     auto Len() const -> usize { return m_values.len(); }
     auto Load(usize index) const -> f32 { return m_values[index].load(Ordering::Relaxed); }
-    void Store(usize index, f32 value) { m_values[index].store(value, Ordering::Relaxed); }
+    void Store(usize index, f32 value) const { m_values[index].store(value, Ordering::Relaxed); }
 
 private:
     array<Atomic<f32>, 16> m_values {};
@@ -3065,7 +3033,7 @@ RenderSceneSnapshot ExtractRenderSceneSnapshot(Scene& scene);
 class SceneCameraRegistry : NoCopy, NoMove {
     friend class Scene;
 
-    void Register(String name, Arc<SceneCamera> camera) {
+    void Register(String name, SceneRef<SceneCamera> camera) {
         if (! m_cameras.contains_key(name.as_str())) m_names.push(name.clone());
         (void)m_cameras.insert(rstd::move(name), rstd::move(camera));
     }
@@ -3092,7 +3060,7 @@ public:
         auto camera = m_cameras.get_mut(name);
         return camera.is_some() ? Some((**camera).deref_mut()) : None();
     }
-    auto Handle(ref<str> name) const -> Option<Arc<SceneCamera>> {
+    auto Handle(ref<str> name) const -> Option<SceneRef<SceneCamera>> {
         auto camera = m_cameras.get(name);
         return camera.is_some() ? Some((**camera).clone()) : None();
     }
@@ -3102,9 +3070,9 @@ public:
     }
 
 private:
-    HashMap<String, Arc<SceneCamera>> m_cameras;
-    Vec<String>                       m_names;
-    Option<String>                    m_active_name;
+    HashMap<String, SceneRef<SceneCamera>> m_cameras;
+    Vec<String>                            m_names;
+    Option<String>                         m_active_name;
 };
 
 // ============================================================================
@@ -3129,12 +3097,12 @@ class Scene : NoCopy, NoMove {
         void Register(String key, Box<dyn<FnMut<void(T)>>> callback, SceneNodeId owner) {
             auto bindings = m_by_key.get_mut(key.as_str());
             if (bindings.is_none()) {
-                (void)m_by_key.insert(key.clone(), BTreeMap<u64, Arc<Entry>> {});
+                (void)m_by_key.insert(key.clone(), BTreeMap<u64, SceneRef<Entry>> {});
                 bindings = m_by_key.get_mut(key.as_str());
             }
             auto id   = m_next_id;
             m_next_id = m_next_id.checked_add(u64(1)).unwrap();
-            (void)(*bindings)->insert(u64(id), Arc<Entry>::make(rstd::move(callback)));
+            (void)(*bindings)->insert(u64(id), SceneRef<Entry>::make(rstd::move(callback)));
             if (! owner.Valid()) return;
             auto owned = m_by_owner.get_mut(OwnerKey(owner));
             if (owned.is_none()) {
@@ -3146,8 +3114,8 @@ class Scene : NoCopy, NoMove {
 
         bool Apply(ref<str> key, T value) {
             auto snapshot = [&] {
-                Vec<Arc<Entry>> result;
-                auto            bindings = m_by_key.get(key);
+                Vec<SceneRef<Entry>> result;
+                auto                 bindings = m_by_key.get(key);
                 if (bindings.is_none()) return result;
                 for (auto [id, entry] : (*bindings)->iter()) {
                     (void)id;
@@ -3189,9 +3157,9 @@ class Scene : NoCopy, NoMove {
             return (rstd::as_cast<u64>(owner.generation) << u64(32)) |
                    rstd::as_cast<u64>(owner.index);
         }
-        HashMap<String, BTreeMap<u64, Arc<Entry>>> m_by_key;
-        HashMap<u64, Vec<OwnerBinding>>            m_by_owner;
-        u64                                        m_next_id { 1 };
+        HashMap<String, BTreeMap<u64, SceneRef<Entry>>> m_by_key;
+        HashMap<u64, Vec<OwnerBinding>>                 m_by_owner;
+        u64                                             m_next_id { 1 };
     };
 
     template<typename T>
@@ -3279,17 +3247,17 @@ public:
     auto ShadowDefinitions() const -> slice<SceneShadowDefinition>;
 
     struct ShaderUserBinding {
-        Arc<SceneMaterial> material;
-        String             uniform;
+        SceneRef<SceneMaterial> material;
+        String                  uniform;
         auto clone() const -> ShaderUserBinding { return { material.clone(), uniform.clone() }; }
     };
 
-    void RegisterShaderUserBinding(String key, Arc<SceneMaterial> material, String uniform,
+    void RegisterShaderUserBinding(String key, SceneRef<SceneMaterial> material, String uniform,
                                    SceneNodeId owner = {});
     auto ShaderUserBindings(ref<str> key) const -> Vec<ShaderUserBinding>;
 
     struct ShaderComboUserBinding {
-        Arc<SceneMaterial>      material;
+        SceneRef<SceneMaterial> material;
         String                  combo;
         String                  fallback;
         HashMap<String, String> options;
@@ -3308,19 +3276,19 @@ public:
     // Retain both the node and its materials so a binding left pointing at
     // such an object stays valid instead of dangling.
     struct ImagePropertyBinding {
-        Arc<SceneNode>          node;
-        Vec<Arc<SceneMaterial>> materials;
-        auto                    clone() const -> ImagePropertyBinding {
+        SceneRef<SceneNode>          node;
+        Vec<SceneRef<SceneMaterial>> materials;
+        auto                         clone() const -> ImagePropertyBinding {
             ImagePropertyBinding result { .node = node.clone() };
             result.materials.reserve(materials.len());
             for (const auto& material : materials) result.materials.push(material.clone());
             return result;
         }
     };
-    void RegisterImageColorUserBinding(String key, const Arc<SceneNode>& node,
-                                       slice<Arc<SceneMaterial>> materials);
-    void RegisterImageAlphaUserBinding(String key, const Arc<SceneNode>& node,
-                                       slice<Arc<SceneMaterial>> materials);
+    void RegisterImageColorUserBinding(String key, const SceneRef<SceneNode>& node,
+                                       slice<SceneRef<SceneMaterial>> materials);
+    void RegisterImageAlphaUserBinding(String key, const SceneRef<SceneNode>& node,
+                                       slice<SceneRef<SceneMaterial>> materials);
     auto ImageColorUserBindings(ref<str> key) const -> Vec<ImagePropertyBinding>;
     auto ImageAlphaUserBindings(ref<str> key) const -> Vec<ImagePropertyBinding>;
     auto ImageColorUserBindings(ref<str> key, SceneNodeId owner) const -> Vec<ImagePropertyBinding>;
@@ -3336,18 +3304,18 @@ public:
     usize RemoveNodeUserBindings(SceneNodeId owner);
 
     struct MaterialTextureUserBinding {
-        Arc<SceneMaterial>     material;
-        u32                    slot { 0 };
-        String                 fallback;
-        Option<Arc<SceneNode>> solid_color_node;
-        array<float, 3>        solid_base_color { 1.0f, 1.0f, 1.0f };
-        auto                   clone() const -> MaterialTextureUserBinding {
+        SceneRef<SceneMaterial>     material;
+        u32                         slot { 0 };
+        String                      fallback;
+        Option<SceneRef<SceneNode>> solid_color_node;
+        array<float, 3>             solid_base_color { 1.0f, 1.0f, 1.0f };
+        auto                        clone() const -> MaterialTextureUserBinding {
             return {
                 .material         = material.clone(),
                 .slot             = slot,
                 .fallback         = fallback.clone(),
                 .solid_color_node = solid_color_node.is_some() ? Some((*solid_color_node).clone())
-                                                               : None<Arc<SceneNode>>(),
+                                                               : None<SceneRef<SceneNode>>(),
                 .solid_base_color = solid_base_color,
             };
         }
@@ -3357,8 +3325,8 @@ public:
     auto  MaterialTextureUserBindings(ref<str> key) const -> Vec<MaterialTextureUserBinding>;
     usize RemoveNodeMaterialBindings(SceneNodeId owner);
 
-    void RegisterCameraPath(Arc<SceneCameraPath>);
-    void RegisterCameraPathUserBinding(String key, Arc<SceneCameraPath>);
+    void RegisterCameraPath(SceneRef<SceneCameraPath>);
+    void RegisterCameraPathUserBinding(String key, SceneRef<SceneCameraPath>);
     void RegisterTexture(String name, SceneTexture texture);
     bool RemoveTexture(ref<str> name);
     bool RemoveRenderTarget(ref<str> name);
@@ -3380,18 +3348,20 @@ public:
     auto  RenderTarget(ref<str> name) const -> Option<ref<SceneRenderTarget>>;
     auto  RenderTargetMut(ref<str> name) -> Option<mut_ref<SceneRenderTarget>>;
     auto  RenderTargetNames() const -> slice<String> { return m_render_target_names.as_slice(); }
-    void  RegisterCamera(String name, Arc<SceneCamera> camera);
-    bool  RegisterNodeCamera(SceneNodeId owner, String name, Arc<SceneCamera> camera);
+    void  RegisterCamera(String name, SceneRef<SceneCamera> camera);
+    bool  RegisterNodeCamera(SceneNodeId owner, String name, SceneRef<SceneCamera> camera);
     Vec<String> RemoveNodeCameras(slice<SceneNodeId> owners);
     auto        Camera(ref<str> name) const -> Option<ref<SceneCamera>>;
     auto        CameraMut(ref<str> name) -> Option<mut_ref<SceneCamera>>;
-    auto        CameraHandle(ref<str> name) const -> Option<Arc<SceneCamera>>;
+    auto        CameraHandle(ref<str> name) const -> Option<SceneRef<SceneCamera>>;
     auto        CameraNames() const -> slice<String> { return m_camera_registry->Names(); }
-    auto CameraRegistry() const -> Arc<SceneCameraRegistry> { return m_camera_registry.clone(); }
+    auto        CameraRegistry() const -> SceneRef<SceneCameraRegistry> {
+        return m_camera_registry.clone();
+    }
     bool SetActiveCamera(ref<str> name);
     auto ActiveCamera() const -> Option<ref<SceneCamera>>;
     void UpdateCameraFillMode(u32 width, u32 height, FillMode mode);
-    auto ActiveCameraHandle() const -> Option<Arc<SceneCamera>>;
+    auto ActiveCameraHandle() const -> Option<SceneRef<SceneCamera>>;
     auto ActiveCameraTransforms() const -> Option<SceneCameraTransforms>;
     bool SetActiveCameraTransforms(const SceneCameraTransforms& transforms);
 
@@ -3443,26 +3413,23 @@ public:
         m_scene_graph = rstd::move(root);
     }
     SceneNodeId RegisterNode(SceneNode& node, Option<WallpaperLayerId> wallpaper = None());
-    bool        RemoveDetachedNodeRegistrations(slice<Arc<SceneNode>> nodes);
+    bool        RemoveDetachedNodeRegistrations(slice<SceneRef<SceneNode>> nodes);
     bool        RequestLayerDeletion(SceneNode& node);
     void        ProcessLayerDeletions();
-    void        RegisterLayerCompanions(SceneNode& node, slice<Arc<SceneNode>> companions);
+    void        RegisterLayerCompanions(SceneNode& node, slice<SceneRef<SceneNode>> companions);
     void        SetLayerRemovalObserver(Box<dyn<FnMut<void(SceneNode&)>>> observer) {
         m_layer_removal_observer = Some(rstd::move(observer));
     }
     void          ReleaseRetiredLayers() { m_retired_layer_nodes.clear(); }
     SceneEffectId RegisterEffect(SceneNodeId owner, SceneNodeLayer& layer,
-                                 Arc<SceneImageEffect> effect);
+                                 SceneRef<SceneImageEffect> effect);
     // Call after detaching the node and invalidating its script handles.
     usize RemoveNodeImageEffects(SceneNodeId owner);
-    void  AttachRuntimeNode(SceneNode& parent, Arc<SceneNode> node);
+    void  AttachRuntimeNode(SceneNode& parent, SceneRef<SceneNode> node);
     bool  ReparentNode(SceneNode& node, SceneNode* parent, bool adjust_transform = false);
     auto  LayerIndex(const SceneNode& node) const -> Option<usize>;
     bool  SortLayer(SceneNode& node, usize index);
     auto AudioDemand() const -> ref<AudioResponseDemand> { return m_audio_response_demand.deref(); }
-    auto AudioDemandMut() -> mut_ref<AudioResponseDemand> {
-        return m_audio_response_demand.deref_mut();
-    }
     auto AudioDemandHandle() const -> Arc<AudioResponseDemand> {
         return m_audio_response_demand.clone();
     }
@@ -3660,9 +3627,9 @@ public:
 
 private:
     struct ImageEffectRecord {
-        SceneNodeId           owner;
-        SceneNodeLayer*       layer { nullptr };
-        Arc<SceneImageEffect> effect;
+        SceneNodeId                owner;
+        SceneNodeLayer*            layer { nullptr };
+        SceneRef<SceneImageEffect> effect;
     };
 
     SceneUniformRegistry          m_uniforms;
@@ -3711,12 +3678,12 @@ private:
     Vec<String>                              m_render_target_names;
     HashMap<String, SceneNodeId>             m_render_target_owners;
     HashMap<rstd::uint64_t, Vec<String>>     m_node_render_targets;
-    Arc<SceneCameraRegistry>                 m_camera_registry { Arc<SceneCameraRegistry>::make() };
-    HashMap<String, SceneNodeId>             m_camera_owners;
-    HashMap<rstd::uint64_t, Vec<String>>     m_node_cameras;
-    Vec<Arc<SceneCameraPath>>                m_camera_paths;
-    HashSet<String>                          m_active_camera_paths;
-    MaterialBindingIndex<Arc<SceneCameraPath>> m_camera_path_user_index;
+    SceneRef<SceneCameraRegistry> m_camera_registry { SceneRef<SceneCameraRegistry>::make() };
+    HashMap<String, SceneNodeId>  m_camera_owners;
+    HashMap<rstd::uint64_t, Vec<String>>            m_node_cameras;
+    Vec<SceneRef<SceneCameraPath>>                  m_camera_paths;
+    HashSet<String>                                 m_active_camera_paths;
+    MaterialBindingIndex<SceneRef<SceneCameraPath>> m_camera_path_user_index;
 
     void        RebuildElidableLayerIds();
     void        WriteRenderTarget(String name, SceneRenderTarget target);
@@ -3729,33 +3696,33 @@ private:
         Option<Eigen::Matrix4d> reference_frame;
     };
 
-    u32                                          m_resource_generation { 0 };
-    u32                                          m_next_node_index { 0 };
-    u32                                          m_next_effect_index { 0 };
-    HashMap<rstd::uint64_t, ImageEffectRecord>   m_image_effects;
-    HashMap<rstd::uint64_t, Vec<SceneEffectId>>  m_node_image_effects;
-    HashMap<i32, SceneNodeId>                    m_wallpaper_node_ids;
-    SceneResourceIndex                           m_resource_index;
-    Arc<SceneDrawIndexState>                     m_draw_index { Arc<SceneDrawIndexState>::make() };
-    bool                                         m_named_resources_dirty { true };
-    bool                                         m_texture_animations_dirty { true };
-    bool                                         m_render_graph_dirty { false };
-    bool                                         m_planar_reflection_enabled { false };
-    bool                                         m_transparent_sorting { false };
-    bool                                         m_shares_refraction_copies { false };
-    HashMap<i32, String>                         m_render_group_cameras;
-    HashMap<String, Vec<LinkedCamera>>           m_linked_cameras;
-    HashMap<i32, SceneNodeId>                    m_layer_link_source_ids;
-    HashMap<i32, SceneNode*>                     m_layer_link_source_nodes;
-    HashMap<i32, array<i32, 2>>                  m_layer_link_source_extents;
-    HashMap<rstd::uint64_t, WallpaperLayerId>    m_node_link_sources;
-    Vec<SceneUserPropertyDiagnostic>             m_user_property_diagnostics;
-    HashMap<String, SceneRenderTargetDirtyEvent> m_render_target_dirty_events;
-    Vec<SceneAnimationEventDispatch>             m_animation_events;
-    Vec<Arc<SceneNode>>                          m_pending_layer_deletions;
-    Vec<Arc<SceneNode>>                          m_retired_layer_nodes;
-    HashMap<rstd::uint64_t, Vec<Arc<SceneNode>>> m_layer_companions;
-    Option<Box<dyn<FnMut<void(SceneNode&)>>>>    m_layer_removal_observer;
+    u32                                         m_resource_generation { 0 };
+    u32                                         m_next_node_index { 0 };
+    u32                                         m_next_effect_index { 0 };
+    HashMap<rstd::uint64_t, ImageEffectRecord>  m_image_effects;
+    HashMap<rstd::uint64_t, Vec<SceneEffectId>> m_node_image_effects;
+    HashMap<i32, SceneNodeId>                   m_wallpaper_node_ids;
+    SceneResourceIndex                          m_resource_index;
+    SceneRef<SceneDrawIndexState>      m_draw_index { SceneRef<SceneDrawIndexState>::make() };
+    bool                               m_named_resources_dirty { true };
+    bool                               m_texture_animations_dirty { true };
+    bool                               m_render_graph_dirty { false };
+    bool                               m_planar_reflection_enabled { false };
+    bool                               m_transparent_sorting { false };
+    bool                               m_shares_refraction_copies { false };
+    HashMap<i32, String>               m_render_group_cameras;
+    HashMap<String, Vec<LinkedCamera>> m_linked_cameras;
+    HashMap<i32, SceneNodeId>          m_layer_link_source_ids;
+    HashMap<i32, SceneNode*>           m_layer_link_source_nodes;
+    HashMap<i32, array<i32, 2>>        m_layer_link_source_extents;
+    HashMap<rstd::uint64_t, WallpaperLayerId>         m_node_link_sources;
+    Vec<SceneUserPropertyDiagnostic>                  m_user_property_diagnostics;
+    HashMap<String, SceneRenderTargetDirtyEvent>      m_render_target_dirty_events;
+    Vec<SceneAnimationEventDispatch>                  m_animation_events;
+    Vec<SceneRef<SceneNode>>                          m_pending_layer_deletions;
+    Vec<SceneRef<SceneNode>>                          m_retired_layer_nodes;
+    HashMap<rstd::uint64_t, Vec<SceneRef<SceneNode>>> m_layer_companions;
+    Option<Box<dyn<FnMut<void(SceneNode&)>>>>         m_layer_removal_observer;
 
     // User-hidden layers and static identity layers share the same graph-elision
     // result while retaining their independent reasons.

@@ -33,8 +33,8 @@ public:
     };
 
     struct UpdateSource {
-        Option<mut_ref<SceneNode>> node;
-        Option<Arc<SceneMaterial>> material_override;
+        Option<mut_ref<SceneNode>>           node;
+        Option<owe::SceneRef<SceneMaterial>> material_override;
     };
     struct Desc {
         SceneDrawItemId     draw_item;

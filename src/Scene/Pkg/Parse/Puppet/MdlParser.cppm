@@ -143,7 +143,7 @@ public:
                                array<float, 3> position_offset = {});
 
     static auto BuildMaskedDrawBatches(const Mdl::Mesh&) -> Vec<DrawBatch>;
-    static void BindDrawOrder(SceneMesh::Submesh&, const Mdl::Mesh&, Arc<PuppetLayer>);
+    static void BindDrawOrder(SceneMesh::Submesh&, const Mdl::Mesh&, owe::SceneRef<PuppetLayer>);
 };
 
 } // namespace owe

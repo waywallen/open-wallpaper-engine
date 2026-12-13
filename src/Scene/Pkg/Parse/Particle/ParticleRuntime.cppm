@@ -58,7 +58,7 @@ struct ParticleTrailUniformState {
 
 class ParticleInstanceModifiers {
 public:
-    ParticleInstanceModifiers(Arc<wpscene::ParticleInstanceoverride> state,
+    ParticleInstanceModifiers(SceneRef<wpscene::ParticleInstanceoverride> state,
                               wpscene::Particle::EFlags flags, bool controlpoints)
         : m_state(rstd::move(state)), m_flags(flags), m_controlpoints(controlpoints) {}
 
@@ -106,9 +106,9 @@ public:
 private:
     bool Disabled(wpscene::Particle::FlagEnum flag) const noexcept { return m_flags[flag]; }
 
-    Arc<wpscene::ParticleInstanceoverride> m_state;
-    wpscene::Particle::EFlags              m_flags;
-    bool                                   m_controlpoints { false };
+    SceneRef<wpscene::ParticleInstanceoverride> m_state;
+    wpscene::Particle::EFlags                   m_flags;
+    bool                                        m_controlpoints { false };
 };
 
 struct ParticleAttributes {
@@ -459,11 +459,11 @@ public:
         return max_count.checked_mul(EffectiveInstanceCapacity(max_instance_count, spawn_type));
     }
 
-    ParticleSubSystem(Scene&, Arc<SceneMesh>, u32 max_count, f64 rate, u32 max_instance_count,
+    ParticleSubSystem(Scene&, SceneRef<SceneMesh>, u32 max_count, f64 rate, u32 max_instance_count,
                       f64 probability, SpawnType, ParticleAnimationSpec, ParticleFollowAnchor = {},
                       u32 trail_length = {}, f64 trail_duration = {}, f64 start_time = {},
-                      bool                                   world_space         = false,
-                      Option<Arc<ParticleTrailUniformState>> trail_uniform_state = None());
+                      bool                                        world_space         = false,
+                      Option<SceneRef<ParticleTrailUniformState>> trail_uniform_state = None());
     ~ParticleSubSystem();
 
     void Finalize();
@@ -551,7 +551,7 @@ private:
                     Eigen::Vector3f position = Eigen::Vector3f::Zero(), bool fixed = false);
 
     Scene&                                                        m_scene;
-    Arc<SceneMesh>                                                m_mesh;
+    SceneRef<SceneMesh>                                           m_mesh;
     SceneNode*                                                    m_owner_node { nullptr };
     particle::ParticleSchemaBuilder                               m_schema_builder;
     ParticleAttributes                                            m_attributes;
@@ -579,7 +579,7 @@ private:
     u32                                                      m_trail_length {};
     f64                                                      m_trail_sample_interval {};
     f64                                                      m_trail_sample_remaining {};
-    Option<Arc<ParticleTrailUniformState>>                   m_trail_uniform_state;
+    Option<SceneRef<ParticleTrailUniformState>>              m_trail_uniform_state;
     Option<Arc<ParticlePlaybackState>>                       m_playback_state;
     u32                                                      m_seen_reset_sequence {};
     particle::ParticleReadIndex<particle::VelocityAttribute> m_follow_velocity;
@@ -609,7 +609,7 @@ private:
 };
 
 struct ParticleRuntimeSystem {
-    Arc<ParticleRuntime> runtime;
+    SceneRef<ParticleRuntime> runtime;
 
     void Update(ref<SceneFrame> frame) { runtime->Update(frame); }
 };

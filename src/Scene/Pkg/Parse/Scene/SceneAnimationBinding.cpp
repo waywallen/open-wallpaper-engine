@@ -4,6 +4,7 @@ module;
 
 module wescene.pkg.parse;
 import :scene_context;
+import wescene.scene_ref;
 import eigen;
 import rstd;
 import rstd.log;
@@ -352,8 +353,8 @@ void ResolveAnimationScope(SceneAnimationBindingScope&             scope,
         unite(index, *selected_parents[index]);
     }
 
-    HashMap<usize, Arc<SceneAnimationPlayback>> playbacks;
-    HashMap<String, usize>                      named_components;
+    HashMap<usize, owe::SceneRef<SceneAnimationPlayback>> playbacks;
+    HashMap<String, usize>                                named_components;
     for (usize index {}; index < authored.len(); ++index) {
         usize component = root(index);
         if (playbacks.contains_key(component)) continue;
@@ -389,7 +390,7 @@ void ResolveAnimationScope(SceneAnimationBindingScope&             scope,
             }
         }
         (void)playbacks.insert(component,
-                               Arc<SceneAnimationPlayback>::make(
+                               owe::SceneRef<SceneAnimationPlayback>::make(
                                    rstd::move(clip), authored_timeline.options.startpaused));
     }
 
@@ -607,7 +608,7 @@ auto owe::ToSceneAnimationTrack(const wpscene::AnimCurve& authored) -> SceneAnim
     auto clip = BuildSceneAnimationClip(authored,
                                         rstd::cmp::max(curve->EndFrame(), authored.options.length));
     auto playback =
-        Arc<SceneAnimationPlayback>::make(rstd::move(clip), authored.options.startpaused);
+        owe::SceneRef<SceneAnimationPlayback>::make(rstd::move(clip), authored.options.startpaused);
     return SceneAnimationTrack { .curve = rstd::move(curve), .playback = rstd::move(playback) };
 }
 
@@ -618,7 +619,7 @@ void owe::LoadRootCameraPaths(SceneLayerBuildContext&       context,
 
     auto camera = context.scene->CameraHandle("global_perspective"_str);
     if (camera.is_none()) return;
-    auto path               = Arc<SceneCameraPath>::make();
+    auto path               = owe::SceneRef<SceneCameraPath>::make();
     path->camera_name       = "global_perspective"_Str;
     path->camera            = Some(rstd::move(*camera));
     path->node              = context.global_perspective_camera_node.is_some()

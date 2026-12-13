@@ -518,8 +518,9 @@ bool ParseMDLS(fs::BinaryReader& f, Mdl& mdl, ref<str> path) {
     uint16_t bones_num = f.ReadUint16();
     f.ReadUint16(); // zero pad
 
-    mdl.puppet  = Some(Arc<Puppet>::make());
-    auto& bones = (*mdl.puppet)->bones;
+    mdl.puppet   = Some(Arc<Puppet>::make());
+    auto  puppet = mdl.puppet->get_mut().unwrap();
+    auto& bones  = puppet->bones;
 
     ResetDefault(bones, usize(bones_num));
     for (unsigned i = 0; i < bones_num; ++i) {
@@ -552,8 +553,8 @@ bool ParseMDLS(fs::BinaryReader& f, Mdl& mdl, ref<str> path) {
         uint16_t extras_flag = f.ReadUint16();
 
         if (mdl.mdls == 2) {
-            uint8_t has_world_binds                  = f.ReadUint8();
-            (*mdl.puppet)->additive_uses_first_frame = ! has_world_binds;
+            uint8_t has_world_binds           = f.ReadUint8();
+            puppet->additive_uses_first_frame = ! has_world_binds;
             if (has_world_binds) {
                 for (auto& bone : bones) {
                     auto& reference = bone.animation_reference.insert(Eigen::Affine3f::Identity());
@@ -606,7 +607,7 @@ bool ParseMDLS(fs::BinaryReader& f, Mdl& mdl, ref<str> path) {
             uint8_t has_offset_trans = f.ReadUint8();
             if (has_offset_trans) {
                 for (unsigned i = 0; i < bones_num; ++i) {
-                    auto& b               = (*mdl.puppet)->bones[usize(i)];
+                    auto& b               = puppet->bones[usize(i)];
                     b.has_file_skin_pivot = true;
                     b.file_skin_pivot.x() = f.ReadFloat();
                     b.file_skin_pivot.y() = f.ReadFloat();
@@ -626,7 +627,7 @@ bool ParseMDLS(fs::BinaryReader& f, Mdl& mdl, ref<str> path) {
                 uint8_t has_depth = f.ReadUint8();
                 if (has_depth) {
                     for (unsigned i = 0; i < bones_num; ++i)
-                        (*mdl.puppet)->bones[usize(i)].draw_order = f.ReadInt32();
+                        puppet->bones[usize(i)].draw_order = f.ReadInt32();
                 }
             }
         }
@@ -647,7 +648,7 @@ bool ParseMDLS(fs::BinaryReader& f, Mdl& mdl, ref<str> path) {
 void ParseMDAT(fs::BinaryReader& f, Mdl& mdl) {
     uint32_t end_offset      = f.ReadUint32();
     uint32_t num_attachments = f.ReadUint16();
-    auto&    attachments     = (*mdl.puppet)->attachments;
+    auto&    attachments     = mdl.puppet->get_mut().unwrap()->attachments;
     ResetDefault(attachments, usize(num_attachments));
     for (auto& att : attachments) {
         att.bone_index = f.ReadUint16();
@@ -879,7 +880,7 @@ bool ParseMDLA(fs::BinaryReader& f, Mdl& mdl, int version, ref<str> path) {
     uint32_t end_offset = f.ReadUint32();
 
     uint32_t anim_num = f.ReadUint32();
-    auto&    anims    = (*mdl.puppet)->anims;
+    auto&    anims    = mdl.puppet->get_mut().unwrap()->anims;
     ResetDefault(anims, usize(anim_num));
     bool  ok = true;
     usize animation_index {};
@@ -987,7 +988,7 @@ bool ParseMDLE(fs::BinaryReader& f, Mdl& mdl, int version) {
         rstd_error("MDLE payload_bytes {} != bones_num*64 {}", payload_bytes, expected);
         return false;
     }
-    for (auto& bone : (*mdl.puppet)->bones) {
+    for (auto& bone : mdl.puppet->get_mut().unwrap()->bones) {
         bone.file_world_bind = Eigen::Affine3f::Identity();
         for (auto col : bone.file_world_bind.matrix().colwise()) {
             for (auto& v : col) v = f.ReadFloat();
@@ -1069,7 +1070,7 @@ bool MdlParser::Parse(ref<str> path, fs::VFS& vfs, Mdl& mdl) {
         // anims so the puppet stays at bind pose, then jump to MDLA end via
         // the rescue inside ParseMDLA. Bones + mesh are still usable.
         if (! ParseMDLA(f, mdl, *version, path)) {
-            if (mdl.puppet.is_some()) (*mdl.puppet)->anims.clear();
+            if (mdl.puppet.is_some()) mdl.puppet->get_mut().unwrap()->anims.clear();
             rstd_info("MDLA parse aborted for {}; puppet keeps bind pose only", path);
         }
     }
@@ -1110,7 +1111,7 @@ bool MdlParser::Parse(ref<str> path, fs::VFS& vfs, Mdl& mdl) {
         }
     }
 
-    if (mdl.puppet.is_some()) (*mdl.puppet)->prepared();
+    if (mdl.puppet.is_some()) mdl.puppet->get_mut().unwrap()->prepared();
 
     rstd_info("read puppet: mdlv: {}, nmdls: {}, mdla: {}, mdle: {}, bones: {}, anims: {}",
               mdl.header.mdlv,
@@ -1269,7 +1270,7 @@ void MdlParser::GenMeshFromMdl(SceneMesh::Submesh& submesh, const Mdl::Mesh& src
 }
 
 void MdlParser::BindDrawOrder(SceneMesh::Submesh& submesh, const Mdl::Mesh& src,
-                              Arc<PuppetLayer> layer) {
+                              owe::SceneRef<PuppetLayer> layer) {
     if (submesh.draw_ranges.is_empty() || ! layer->HasDrawOrderAnimation()) return;
     Vec<PuppetLayer::PartOrder> parts;
     parts.reserve(usize(submesh.draw_ranges.len().to_primitive()));

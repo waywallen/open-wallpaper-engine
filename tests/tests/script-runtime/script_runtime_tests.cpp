@@ -56,7 +56,7 @@ struct ParticleControlState {
 };
 
 struct ParticleControlProbe {
-    Arc<ParticleControlState> state;
+    owe::SceneRef<ParticleControlState> state;
 
     Vec<float> Get(ref<str> field) const {
         Vec<float> out;
@@ -64,19 +64,19 @@ struct ParticleControlProbe {
         for (float value : state->colorn) out.push(float(value));
         return out;
     }
-    void Apply(ref<str> field, slice<float> values) {
+    void Apply(ref<str> field, slice<float> values) const {
         if (field != "colorn"_str || values.len() < usize(3)) return;
         state->colorn = { values[usize()], values[usize(1)], values[usize(2)] };
     }
-    void Play() {
+    void Play() const {
         state->playing = true;
         state->resets++;
     }
-    void Stop() {
+    void Stop() const {
         state->playing = false;
         state->resets++;
     }
-    void Pause() { state->playing = false; }
+    void Pause() const { state->playing = false; }
     bool IsPlaying() const { return state->playing; }
     void Emit(u32) const {}
 };
@@ -87,19 +87,19 @@ struct SoundControlState {
 };
 
 struct SoundControlProbe {
-    Arc<SoundControlState> state;
+    owe::SceneRef<SoundControlState> state;
 
-    void Play() { state->playing = true; }
-    void Stop() { state->playing = false; }
-    void Pause() { state->playing = false; }
+    void Play() const { state->playing = true; }
+    void Stop() const { state->playing = false; }
+    void Pause() const { state->playing = false; }
     bool IsPlaying() const { return state->playing; }
-    void SetVolume(float volume) { state->volume = volume; }
+    void SetVolume(float volume) const { state->volume = volume; }
 };
 
 } // namespace
 
 TEST(ScriptEngine, DesktopMobileQueryIsCallableInCallbacks) {
-    auto      root = Arc<owe::SceneNode>::make();
+    auto      root = owe::SceneRef<owe::SceneNode>::make();
     JsRuntime runtime;
     runtime.SetSceneRoot(root.as_ptr());
     auto* script = MakeProbe(runtime,
@@ -144,7 +144,7 @@ TEST(ScriptReturnValue, BoolRequiresBoolean) {
 }
 
 TEST(ScriptReceiver, NamespaceIsLiveAndIsolatedPerField) {
-    auto              root = Arc<owe::SceneNode>::make();
+    auto              root = owe::SceneRef<owe::SceneNode>::make();
     JsRuntime         runtime;
     Vec<FieldScript*> scripts;
     for (int index = 0; index < 2; ++index) {
@@ -186,8 +186,8 @@ TEST(ScriptReceiver, NamespaceIsLiveAndIsolatedPerField) {
 }
 
 TEST(ScriptReceiver, SettingsMediaCursorAndAnimationShareTheModuleReceiver) {
-    auto root = Arc<owe::SceneNode>::make();
-    auto node = Arc<owe::SceneNode>::make();
+    auto root = owe::SceneRef<owe::SceneNode>::make();
+    auto node = owe::SceneRef<owe::SceneNode>::make();
     node->SetTranslate({ 500.0f, 500.0f, 0.0f });
     node->SetSize({ 200.0f, 200.0f });
     root->AppendChild(node.clone());
@@ -228,7 +228,7 @@ TEST(ScriptReceiver, SettingsMediaCursorAndAnimationShareTheModuleReceiver) {
 }
 
 TEST(ScriptReceiver, TimersUseTheOwnerNamespaceAndPreserveBoundReceivers) {
-    auto      root = Arc<owe::SceneNode>::make();
+    auto      root = owe::SceneRef<owe::SceneNode>::make();
     JsRuntime runtime;
     auto*     script = MakeProbe(runtime, "test/timer_module_receiver", R"JS(
         export const marker = {};
@@ -252,7 +252,7 @@ TEST(ScriptReceiver, TimersUseTheOwnerNamespaceAndPreserveBoundReceivers) {
 }
 
 TEST(ScriptInitialization, UsesSceneOwnerOrderInsteadOfRegistrationOrder) {
-    auto root = Arc<owe::SceneNode>::make();
+    auto root = owe::SceneRef<owe::SceneNode>::make();
 
     JsRuntime rt;
     auto*     consumer = rt.MakeFieldScript(
@@ -286,7 +286,7 @@ TEST(ScriptInitialization, UsesSceneOwnerOrderInsteadOfRegistrationOrder) {
 }
 
 TEST(ScriptInitialization, DispatchesGeneralSettingsToInitialAndNewScripts) {
-    auto      root = Arc<owe::SceneNode>::make();
+    auto      root = owe::SceneRef<owe::SceneNode>::make();
     JsRuntime rt;
     auto*     script = rt.MakeFieldScript(
         R"JS(
@@ -333,7 +333,7 @@ TEST(ScriptInitialization, DispatchesGeneralSettingsToInitialAndNewScripts) {
 }
 
 TEST(ScriptInitialization, ReplaysUserPropertiesToInitialAndDeferredScripts) {
-    auto      root = Arc<owe::SceneNode>::make();
+    auto      root = owe::SceneRef<owe::SceneNode>::make();
     JsRuntime runtime;
     runtime.SetUserProperty("colorful"_str, owe::IntoJson(true));
     runtime.SetUserProperty("brightness"_str, owe::IntoJson(0.5));
@@ -749,8 +749,8 @@ TEST(ScriptNodeSize, ParserSetSizeFlowsToScript) {
 }
 
 TEST(ScriptNodeParent, CursorCallbackParentChainTerminatesAtUnparentedNode) {
-    auto root  = Arc<owe::SceneNode>::make();
-    auto child = Arc<owe::SceneNode>::make();
+    auto root  = owe::SceneRef<owe::SceneNode>::make();
+    auto child = owe::SceneRef<owe::SceneNode>::make();
     root->AppendChild(child.clone());
     child->SetTranslate({ 500.0f, 500.0f, 0.0f });
     child->SetSize({ 200.0f, 200.0f });
@@ -810,11 +810,11 @@ TEST(ScriptNodeParent, DefaultLayerParentIsUndefined) {
 }
 
 TEST(ScriptAttachment, DefaultOriginUsesLiveParentWorldTransform) {
-    auto parent = Arc<owe::SceneNode>::make();
+    auto parent = owe::SceneRef<owe::SceneNode>::make();
     parent->SetTranslate({ 100.0f, 200.0f, 300.0f });
     parent->SetScale({ 2.0f, 3.0f, 4.0f });
     parent->SetRotation({ 0.0f, 0.0f, rstd::f32::consts::FRAC_PI_2.to_primitive() });
-    auto node = Arc<owe::SceneNode>::make();
+    auto node = owe::SceneRef<owe::SceneNode>::make();
     node->SetTranslate({ 10.0f, 20.0f, 30.0f });
     parent->AppendChild(node.clone());
     JsRuntime runtime;
@@ -840,8 +840,8 @@ TEST(ScriptAttachment, DefaultOriginUsesLiveParentWorldTransform) {
 }
 
 TEST(ScriptAttachment, NamedAndIndexedOriginsUseOwnerResolversAndInvalidation) {
-    auto root = Arc<owe::SceneNode>::make();
-    auto node = Arc<owe::SceneNode>::make();
+    auto root = owe::SceneRef<owe::SceneNode>::make();
+    auto node = owe::SceneRef<owe::SceneNode>::make();
     node->SetTranslate({ 10.0f, 20.0f, 30.0f });
     root->AppendChild(node.clone());
     JsRuntime runtime;
@@ -934,7 +934,7 @@ TEST(ScriptNodeSoftMutation, VisibleAndAlphaWrites) {
 
 TEST(ScriptNodeSoftMutation, VisibleWritesUseSceneVisibilityOwner) {
     owe::Scene scene;
-    auto       node = Arc<owe::SceneNode>::make();
+    auto       node = owe::SceneRef<owe::SceneNode>::make();
     node->ID()      = rstd::i32(17);
     scene.RegisterNode(*node, Some(owe::WallpaperLayerId { .value = rstd::i32(17) }));
     scene.RootMut()->AppendChild(node.clone());
@@ -1076,10 +1076,10 @@ TEST(ScriptNodeSoftMutation, ParallaxDepthDispatchesRegisteredAccessors) {
 }
 
 TEST(ScriptNodeSoftMutation, RuntimeLayersKeepIndependentPendingParallaxDepth) {
-    auto state  = Arc<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
-    auto first  = Arc<owe::SceneNode>::make();
-    auto writer = Arc<owe::SceneNode>::make();
-    auto second = Arc<owe::SceneNode>::make();
+    auto state = owe::SceneRef<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
+    auto first = owe::SceneRef<owe::SceneNode>::make();
+    auto writer = owe::SceneRef<owe::SceneNode>::make();
+    auto second = owe::SceneRef<owe::SceneNode>::make();
     state->RegisterNodeParallaxContract(
         *first, i32(-1), owe::wpscene::ParallaxDepthBinding { { 1.0f, 1.0f }, true });
     state->RegisterNodeParallaxContract(
@@ -1101,10 +1101,10 @@ TEST(ScriptNodeSoftMutation, RuntimeLayersKeepIndependentPendingParallaxDepth) {
     EXPECT_FLOAT_EQ((*second_depth)[usize()], 1.0f);
     EXPECT_FLOAT_EQ((*second_depth)[usize(1)], 1.0f);
 
-    auto camera =
-        Arc<owe::SceneCamera>::make(owe::SceneCamera::MakeOrthographic(1920, 1080, -1.0, 1.0));
-    auto cameras           = Arc<owe::UniformCameraResolver>::make(rstd::move(camera));
-    auto first_state       = Arc<owe::UniformNodeState>::make(first.clone(), cameras.clone());
+    auto camera = owe::SceneRef<owe::SceneCamera>::make(
+        owe::SceneCamera::MakeOrthographic(1920, 1080, -1.0, 1.0));
+    auto cameras     = owe::SceneRef<owe::UniformCameraResolver>::make(rstd::move(camera));
+    auto first_state = owe::SceneRef<owe::UniformNodeState>::make(first.clone(), cameras.clone());
     first_state->object_id = i32(-1);
     state->SetNodeState({ .index = u32(1), .generation = u32(1) }, first_state.clone());
     EXPECT_FLOAT_EQ(first_state->parallax.depth[rstd::usize(0)], 0.0f);
@@ -1112,17 +1112,17 @@ TEST(ScriptNodeSoftMutation, RuntimeLayersKeepIndependentPendingParallaxDepth) {
 }
 
 TEST(ScriptNodeSoftMutation, RemovingUniformStatePreservesOtherLayerOwners) {
-    auto state  = Arc<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
-    auto first  = Arc<owe::SceneNode>::make();
-    auto writer = Arc<owe::SceneNode>::make();
-    auto camera =
-        Arc<owe::SceneCamera>::make(owe::SceneCamera::MakeOrthographic(1920, 1080, -1.0, 1.0));
-    auto                   cameras = Arc<owe::UniformCameraResolver>::make(rstd::move(camera));
-    const owe::SceneNodeId id { .index = u32(1), .generation = u32(1) };
+    auto state = owe::SceneRef<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
+    auto first = owe::SceneRef<owe::SceneNode>::make();
+    auto writer = owe::SceneRef<owe::SceneNode>::make();
+    auto camera = owe::SceneRef<owe::SceneCamera>::make(
+        owe::SceneCamera::MakeOrthographic(1920, 1080, -1.0, 1.0));
+    auto cameras = owe::SceneRef<owe::UniformCameraResolver>::make(rstd::move(camera));
+    const owe::SceneNodeId                   id { .index = u32(1), .generation = u32(1) };
     const owe::wpscene::ParallaxDepthBinding binding { { 1.0f, 1.0f }, true };
     state->RegisterNodeParallaxContract(*first, i32(-1), binding);
     state->RegisterNodeParallaxContract(*writer, i32(-1), binding);
-    auto first_state       = Arc<owe::UniformNodeState>::make(first.clone(), cameras.clone());
+    auto first_state = owe::SceneRef<owe::UniformNodeState>::make(first.clone(), cameras.clone());
     first_state->object_id = i32(-1);
     state->SetNodeState(id, first_state.clone());
     EXPECT_TRUE(state->RemoveNodeState(id));
@@ -1134,7 +1134,7 @@ TEST(ScriptNodeSoftMutation, RemovingUniformStatePreservesOtherLayerOwners) {
     ASSERT_TRUE(writer_depth.is_some());
     EXPECT_FLOAT_EQ((*writer_depth)[usize()], 0.25f);
     state->RemoveNodeParallaxContract(*writer);
-    auto replacement = Arc<owe::SceneNode>::make();
+    auto replacement = owe::SceneRef<owe::SceneNode>::make();
     state->RegisterNodeParallaxContract(*replacement, i32(-1), binding);
     auto replacement_depth = state->NodeParallaxDepth(*replacement);
     ASSERT_TRUE(replacement_depth.is_some());
@@ -1143,8 +1143,8 @@ TEST(ScriptNodeSoftMutation, RemovingUniformStatePreservesOtherLayerOwners) {
 
 TEST(ScriptNodeSoftMutation, RemovingNodeUniformSourcesPreservesSharedAndRetainedSources) {
     owe::Scene scene;
-    auto       first     = Arc<owe::SceneNode>::make();
-    auto       second    = Arc<owe::SceneNode>::make();
+    auto       first     = owe::SceneRef<owe::SceneNode>::make();
+    auto       second    = owe::SceneRef<owe::SceneNode>::make();
     const auto first_id  = scene.RegisterNode(*first);
     const auto second_id = scene.RegisterNode(*second);
     auto       source    = scene.Register(
@@ -1213,17 +1213,21 @@ TEST(ScriptNodeSoftMutation, OriginDispatchesRegisteredAccessors) {
     owe::SceneNode node;
     JsRuntime      rt;
     Vec3Value      logical_origin { .x = 10.0, .y = 20.0, .z = 0.0 };
-    rt.RegisterNodeOriginAccessors(
+    using Field = JsRuntime::NodeTransformField;
+    rt.RegisterNodeTransformAccessors(
         &node,
-        JsRuntime::NodeOriginGetter::make([&logical_origin]() {
+        JsRuntime::NodeTransformGetter::make([&logical_origin](Field field) {
+            EXPECT_EQ(field, Field::Origin);
             return logical_origin;
         }),
-        JsRuntime::NodeOriginSetter::make([&node, &logical_origin](Vec3Value origin) {
-            logical_origin = origin;
-            node.SetTranslate({ static_cast<float>(origin.x + 50.0),
-                                static_cast<float>(origin.y),
-                                static_cast<float>(origin.z) });
-        }));
+        JsRuntime::NodeTransformSetter::make(
+            [&node, &logical_origin](Field field, Vec3Value origin) {
+                EXPECT_EQ(field, Field::Origin);
+                logical_origin = origin;
+                node.SetTranslate({ static_cast<float>(origin.x + 50.0),
+                                    static_cast<float>(origin.y),
+                                    static_cast<float>(origin.z) });
+            }));
 
     FrameInputs fi {};
     rt.SetFrameInputs(fi);
@@ -1249,7 +1253,7 @@ TEST(ScriptNodeSoftMutation, OriginDispatchesRegisteredAccessors) {
 }
 
 TEST(ScriptNodeActuator, AlphaFieldReturnWritesNodeAlpha) {
-    auto node = rstd::sync::Arc<owe::SceneNode>::make();
+    auto node = owe::SceneRef<owe::SceneNode>::make();
 
     ScriptScene ss;
     auto*       fs = ss.runtime().MakeFieldScript(
@@ -1273,7 +1277,7 @@ TEST(ScriptNodeActuator, AlphaFieldReturnWritesNodeAlpha) {
 }
 
 TEST(ScriptNodeActuator, ColorFieldReturnWritesNodeColor) {
-    auto node = Arc<owe::SceneNode>::make();
+    auto node = owe::SceneRef<owe::SceneNode>::make();
 
     ScriptScene ss;
     auto*       fs = ss.runtime().MakeFieldScript(
@@ -1663,9 +1667,9 @@ TEST(ScriptCursor, ClickRestartsNamedAnimationLayer) {
         .fps  = 30.0f,
         .end  = i32(60),
     });
-    auto playback = Arc<owe::SceneAnimationPlayback>::make(rstd::move(clip));
+    auto playback = owe::SceneRef<owe::SceneAnimationPlayback>::make(rstd::move(clip));
     node.RegisterAnimation(playback.clone());
-    auto layer = Arc<owe::SceneAnimationLayer>::make(String::make("Arona Drool"_str));
+    auto layer = owe::SceneRef<owe::SceneAnimationLayer>::make(String::make("Arona Drool"_str));
     layer->SetPlayback(Some(playback.clone()));
     node.RegisterAnimationLayer(rstd::move(layer));
 
@@ -1808,7 +1812,7 @@ TEST(ScriptCursor, GlobalInputRefreshesFrameFields) {
 
 TEST(ScriptCursor, PerspectiveWorldPositionKeepsFarPlaneDepth) {
     owe::Scene scene;
-    auto       camera = Arc<owe::SceneCamera>::make(
+    auto       camera = owe::SceneRef<owe::SceneCamera>::make(
         owe::SceneCamera::MakePerspective(16.0 / 9.0, 0.1, 1000.0, 60.0));
     camera->SetLookAt({ 0.0, 2.0, 10.0 }, { 0.0, 2.0, 9.0 }, Eigen::Vector3d::UnitY());
     scene.RegisterCamera("perspective"_Str, camera.clone());
@@ -1870,12 +1874,12 @@ TEST(ScriptCursor, WorldPositionFlipsTopDownInputY) {
 
 TEST(ScriptCursor, PerspectiveClickUsesLayerPlaneWithoutChangingInputDepth) {
     owe::Scene scene;
-    auto       camera = Arc<owe::SceneCamera>::make(
+    auto       camera = owe::SceneRef<owe::SceneCamera>::make(
         owe::SceneCamera::MakePerspective(16.0 / 9.0, 0.01, 10000.0, 50.0));
     camera->SetLookAt({ 0.0, 0.0, 9.0 }, { 0.0, 0.0, 0.0 }, Eigen::Vector3d::UnitY());
     scene.RegisterCamera("perspective"_Str, camera.clone());
     ASSERT_TRUE(scene.SetActiveCamera("perspective"_str));
-    auto button = Arc<owe::SceneNode>::make();
+    auto button = owe::SceneRef<owe::SceneNode>::make();
     button->SetTranslate({ 4.8f, -0.04f, 1.0f });
     button->SetScale({ 0.05f, 0.05f, 0.009f });
     button->SetSize({ 10.0f, 10.0f });
@@ -1914,15 +1918,15 @@ TEST(ScriptCursor, PerspectiveClickUsesLayerPlaneWithoutChangingInputDepth) {
 
 TEST(ScriptCursor, SceneHitTestUsesLocalGeometryAndClipRange) {
     owe::Scene scene;
-    auto       camera =
-        Arc<owe::SceneCamera>::make(owe::SceneCamera::MakePerspective(1.0, 0.1, 100.0, 60.0));
+    auto       camera = owe::SceneRef<owe::SceneCamera>::make(
+        owe::SceneCamera::MakePerspective(1.0, 0.1, 100.0, 60.0));
     camera->SetLookAt({ 0.0, 0.0, 10.0 }, { 0.0, 0.0, 0.0 }, Eigen::Vector3d::UnitY());
     scene.RegisterCamera("perspective"_Str, camera.clone());
     ASSERT_TRUE(scene.SetActiveCamera("perspective"_str));
-    auto parent = Arc<owe::SceneNode>::make();
+    auto parent = owe::SceneRef<owe::SceneNode>::make();
     parent->SetTranslate({ 2.0f, 1.0f, 1.0f });
     parent->SetRotation({ 0.0f, 0.0f, 0.5f });
-    auto node = Arc<owe::SceneNode>::make();
+    auto node = owe::SceneRef<owe::SceneNode>::make();
     node->SetSize({ 4.0f, 1.0f });
     node->SetRotation({ 0.0f, 0.4f, 0.3f });
     node->SetScale({ -1.0f, 1.0f, 1.0f });
@@ -1959,15 +1963,15 @@ TEST(ScriptCursor, SceneHitTestUsesLocalGeometryAndClipRange) {
 TEST(ScriptCursor, CroppedViewportUsesCameraForInputAndClicks) {
     owe::Scene scene;
     scene.SetOrtho({ rstd::i32(5120), rstd::i32(1440) });
-    auto camera_node = Arc<owe::SceneNode>::make();
+    auto camera_node = owe::SceneRef<owe::SceneNode>::make();
     camera_node->SetTranslate({ 2560.0f, 720.0f, 0.0f });
-    auto camera =
-        Arc<owe::SceneCamera>::make(owe::SceneCamera::MakeOrthographic(2560, 1440, -1, 1));
+    auto camera = owe::SceneRef<owe::SceneCamera>::make(
+        owe::SceneCamera::MakeOrthographic(2560, 1440, -1, 1));
     camera->AttatchNode(camera_node.as_ptr());
     scene.RegisterCamera("default"_Str, camera.clone());
     ASSERT_TRUE(scene.SetActiveCamera("default"_str));
 
-    auto button = Arc<owe::SceneNode>::make();
+    auto button = owe::SceneRef<owe::SceneNode>::make();
     button->SetTranslate({ 3750.0f, 1380.0f, 0.0f });
     button->SetSize({ 112.0f, 112.0f });
     scene.RootMut()->AppendChild(button.clone());
@@ -2018,10 +2022,10 @@ TEST(ScriptCursor, SceneProjectionTracksViewportAndCameraChanges) {
     owe::Scene scene;
     scene.SetOrtho({ rstd::i32(5120), rstd::i32(1440) });
     EXPECT_TRUE(scene.ScreenToWorld({ 0.25f, 0.25f }).isApprox(Eigen::Vector3d(1280, 1080, 0)));
-    auto node = Arc<owe::SceneNode>::make();
+    auto node = owe::SceneRef<owe::SceneNode>::make();
     node->SetTranslate({ 2560.0f, 720.0f, 0.0f });
-    auto camera =
-        Arc<owe::SceneCamera>::make(owe::SceneCamera::MakeOrthographic(2560, 1440, -1, 1));
+    auto camera = owe::SceneRef<owe::SceneCamera>::make(
+        owe::SceneCamera::MakeOrthographic(2560, 1440, -1, 1));
     camera->AttatchNode(node.as_ptr());
     scene.RegisterCamera("default"_Str, camera.clone());
     ASSERT_TRUE(scene.SetActiveCamera("default"_str));
@@ -2174,8 +2178,8 @@ TEST(ScriptVideoTexture, ControlsStableNativePlaybackState) {
 }
 
 TEST(ScriptVideoTexture, EndedCallbacksRestartPlaybackAndIgnoreStaleSeeks) {
-    auto root = Arc<owe::SceneNode>::make();
-    auto node = Arc<owe::SceneNode>::make(
+    auto root = owe::SceneRef<owe::SceneNode>::make();
+    auto node = owe::SceneRef<owe::SceneNode>::make(
         Eigen::Vector3f::Zero(), Eigen::Vector3f::Ones(), Eigen::Vector3f::Zero(), "front"_str);
     auto playback = Arc<owe::VideoPlaybackState>::make();
     node->SetVideoControl(playback.clone());
@@ -2219,7 +2223,7 @@ TEST(ScriptVideoTexture, EndedCallbacksRestartPlaybackAndIgnoreStaleSeeks) {
 }
 
 TEST(ScriptVideoTexture, LoopCallbacksAllowRegistrationDuringDispatch) {
-    auto root     = Arc<owe::SceneNode>::make();
+    auto root     = owe::SceneRef<owe::SceneNode>::make();
     auto playback = Arc<owe::VideoPlaybackState>::make();
     root->SetVideoControl(playback.clone());
     JsRuntime runtime;
@@ -2258,8 +2262,8 @@ TEST(ScriptVideoTexture, LoopCallbacksAllowRegistrationDuringDispatch) {
 }
 
 TEST(ScriptVideoTexture, SeekAndLayerInvalidationDiscardPendingCallbacks) {
-    auto root   = Arc<owe::SceneNode>::make();
-    auto target = Arc<owe::SceneNode>::make(
+    auto root   = owe::SceneRef<owe::SceneNode>::make();
+    auto target = owe::SceneRef<owe::SceneNode>::make(
         Eigen::Vector3f::Zero(), Eigen::Vector3f::Ones(), Eigen::Vector3f::Zero(), "video"_str);
     auto playback = Arc<owe::VideoPlaybackState>::make();
     target->SetVideoControl(playback.clone());
@@ -2669,9 +2673,9 @@ TEST(ScriptLocalStorage, ObjectRoundTrip) {
 }
 
 TEST(ScriptNodeChildren, WalksSceneNodeChildren) {
-    auto parent = rstd::sync::Arc<owe::SceneNode>::make();
-    auto a      = rstd::sync::Arc<owe::SceneNode>::make();
-    auto b      = rstd::sync::Arc<owe::SceneNode>::make();
+    auto parent = owe::SceneRef<owe::SceneNode>::make();
+    auto a      = owe::SceneRef<owe::SceneNode>::make();
+    auto b      = owe::SceneRef<owe::SceneNode>::make();
     parent->AppendChild(a.clone());
     parent->AppendChild(b.clone());
     a->SetTranslate({ 10.0f, 0.0f, 0.0f });
@@ -2700,7 +2704,7 @@ TEST(ScriptNodeChildren, WalksSceneNodeChildren) {
 }
 
 TEST(ScriptLayerLookup, MissingLayerHandleResolvesLater) {
-    auto root = rstd::sync::Arc<owe::SceneNode>::make();
+    auto root = owe::SceneRef<owe::SceneNode>::make();
 
     JsRuntime   rt;
     FrameInputs fi {};
@@ -2725,10 +2729,10 @@ TEST(ScriptLayerLookup, MissingLayerHandleResolvesLater) {
         root.as_ptr());
     ASSERT_NE(fs, nullptr);
 
-    auto late = rstd::sync::Arc<owe::SceneNode>::make(Eigen::Vector3f::Zero(),
-                                                      Eigen::Vector3f::Ones(),
-                                                      Eigen::Vector3f::Zero(),
-                                                      "late-sound"_str);
+    auto late = owe::SceneRef<owe::SceneNode>::make(Eigen::Vector3f::Zero(),
+                                                    Eigen::Vector3f::Ones(),
+                                                    Eigen::Vector3f::Zero(),
+                                                    "late-sound"_str);
     root->AppendChild(late.clone());
     rt.SetUserProperty("go"_str,
                        rstd::json::from_str(R"({"type":"bool","value":true})"_str).unwrap());
@@ -2739,20 +2743,20 @@ TEST(ScriptLayerLookup, MissingLayerHandleResolvesLater) {
 TEST(ScriptLayerLookup, GetEffectVisibleWritesSceneDirty) {
     owe::Scene scene;
     auto       root  = Box<owe::SceneNode>::make();
-    auto       layer = rstd::sync::Arc<owe::SceneNode>::make(Eigen::Vector3f::Zero(),
-                                                             Eigen::Vector3f::Ones(),
-                                                             Eigen::Vector3f::Zero(),
-                                                             "audio-layer"_str);
+    auto       layer = owe::SceneRef<owe::SceneNode>::make(Eigen::Vector3f::Zero(),
+                                                           Eigen::Vector3f::Ones(),
+                                                           Eigen::Vector3f::Zero(),
+                                                           "audio-layer"_str);
     root->AppendChild(layer.clone());
     auto root_pointer = root.get();
     scene.SetRoot(rstd::move(root));
 
     layer->SetCamera("audio-effect-camera"_str);
-    auto camera =
-        Arc<owe::SceneCamera>::make(owe::SceneCamera::MakeOrthographic(256, 256, -1.0, 1.0));
-    auto effect_layer = Arc<owe::SceneNodeLayer>::make(
+    auto camera = owe::SceneRef<owe::SceneCamera>::make(
+        owe::SceneCamera::MakeOrthographic(256, 256, -1.0, 1.0));
+    auto effect_layer = owe::SceneRef<owe::SceneNodeLayer>::make(
         layer.as_ptr(), 256.0f, 256.0f, "_rt_effect_composite_test"_str);
-    auto effect             = Arc<owe::SceneImageEffect>::make();
+    auto effect             = owe::SceneRef<owe::SceneImageEffect>::make();
     effect->name            = "audio-color"_Str;
     effect->runtime_visible = true;
     effect_layer->AddEffect(effect);
@@ -2789,23 +2793,23 @@ TEST(ScriptLayerLookup, GetEffectVisibleWritesSceneDirty) {
 TEST(ScriptLayerLookup, EffectIndexAndMaterialWritesUseSceneMaterialOwner) {
     owe::Scene scene;
     auto       root  = Box<owe::SceneNode>::make();
-    auto       layer = Arc<owe::SceneNode>::make(Eigen::Vector3f::Zero(),
-                                                 Eigen::Vector3f::Ones(),
-                                                 Eigen::Vector3f::Zero(),
-                                                 "color-layer"_str);
+    auto       layer = owe::SceneRef<owe::SceneNode>::make(Eigen::Vector3f::Zero(),
+                                                           Eigen::Vector3f::Ones(),
+                                                           Eigen::Vector3f::Zero(),
+                                                           "color-layer"_str);
     root->AppendChild(layer.clone());
     auto* root_pointer = root.get();
     scene.SetRoot(rstd::move(root));
 
     layer->SetCamera("color-effect-camera"_str);
-    auto camera =
-        Arc<owe::SceneCamera>::make(owe::SceneCamera::MakeOrthographic(256, 256, -1.0, 1.0));
-    auto effect_layer = Arc<owe::SceneNodeLayer>::make(
+    auto camera = owe::SceneRef<owe::SceneCamera>::make(
+        owe::SceneCamera::MakeOrthographic(256, 256, -1.0, 1.0));
+    auto effect_layer = owe::SceneRef<owe::SceneNodeLayer>::make(
         layer.as_ptr(), 256.0f, 256.0f, "_rt_effect_composite_color"_str);
-    auto effect                             = Arc<owe::SceneImageEffect>::make();
+    auto effect                             = owe::SceneRef<owe::SceneImageEffect>::make();
     effect->name                            = "color"_Str;
-    auto                        effect_node = Arc<owe::SceneNode>::make();
-    auto                        mesh        = Arc<owe::SceneMesh>::make();
+    auto                        effect_node = owe::SceneRef<owe::SceneNode>::make();
+    auto                        mesh        = owe::SceneRef<owe::SceneMesh>::make();
     owe::SceneMaterial          material;
     owe::SceneShaderVariantDesc variant;
     (void)variant.uniform_aliases.insert("color"_Str, "g_TintColor"_Str);
@@ -2871,15 +2875,15 @@ TEST(ScriptLayerLookup, EffectIndexAndMaterialWritesUseSceneMaterialOwner) {
 
 TEST(ScriptLayerLookup, InvalidatedEffectAndMaterialsDoNotModifyTheirLayer) {
     owe::Scene scene;
-    auto       layer = Arc<owe::SceneNode>::make(
+    auto       layer = owe::SceneRef<owe::SceneNode>::make(
         Eigen::Vector3f::Zero(), Eigen::Vector3f::Ones(), Eigen::Vector3f::Zero(), "target"_str);
     scene.RootMut()->AppendChild(layer.clone());
     auto layer_effect =
-        Arc<owe::SceneNodeLayer>::make(layer.as_ptr(), 64.0f, 64.0f, "_rt_test"_str);
-    auto effect                             = Arc<owe::SceneImageEffect>::make();
+        owe::SceneRef<owe::SceneNodeLayer>::make(layer.as_ptr(), 64.0f, 64.0f, "_rt_test"_str);
+    auto effect                             = owe::SceneRef<owe::SceneImageEffect>::make();
     effect->name                            = "color"_Str;
-    auto                        effect_node = Arc<owe::SceneNode>::make();
-    auto                        mesh        = Arc<owe::SceneMesh>::make();
+    auto                        effect_node = owe::SceneRef<owe::SceneNode>::make();
+    auto                        mesh        = owe::SceneRef<owe::SceneMesh>::make();
     owe::SceneMaterial          material;
     owe::SceneShaderVariantDesc variant;
     (void)variant.uniform_aliases.insert("color"_Str, "g_TintColor"_Str);
@@ -2938,16 +2942,17 @@ TEST(ScriptLayerLookup, InvalidatedEffectAndMaterialsDoNotModifyTheirLayer) {
 
 TEST(ScriptLayerLookup, EffectMaterialPropertiesUpdateEveryMatchingPass) {
     owe::Scene scene;
-    auto       layer = Arc<owe::SceneNode>::make();
+    auto       layer = owe::SceneRef<owe::SceneNode>::make();
     scene.AttachRuntimeNode(*scene.RootMut(), layer.clone());
-    auto effect_layer =
-        Arc<owe::SceneNodeLayer>::make(layer.as_ptr(), 64.0f, 64.0f, "_rt_properties"_str);
-    auto effect = Arc<owe::SceneImageEffect>::make();
-    effect->AddNode(owe::SceneImageEffectNode { .sceneNode = Arc<owe::SceneNode>::make() });
+    auto effect_layer = owe::SceneRef<owe::SceneNodeLayer>::make(
+        layer.as_ptr(), 64.0f, 64.0f, "_rt_properties"_str);
+    auto effect = owe::SceneRef<owe::SceneImageEffect>::make();
+    effect->AddNode(
+        owe::SceneImageEffectNode { .sceneNode = owe::SceneRef<owe::SceneNode>::make() });
     Vec<owe::SceneMaterial*> materials;
     for (int index = 0; index < 3; ++index) {
-        auto                        node = Arc<owe::SceneNode>::make();
-        auto                        mesh = Arc<owe::SceneMesh>::make();
+        auto                        node = owe::SceneRef<owe::SceneNode>::make();
+        auto                        mesh = owe::SceneRef<owe::SceneMesh>::make();
         owe::SceneMaterial          material;
         owe::SceneShaderVariantDesc variant;
         if (index < 2) {
@@ -3000,7 +3005,7 @@ TEST(ScriptLayerLookup, EffectMaterialPropertiesUpdateEveryMatchingPass) {
 }
 
 TEST(ScriptLayerLookup, MissingLayerKeepsDefaultTransformShape) {
-    auto root = rstd::sync::Arc<owe::SceneNode>::make();
+    auto root = owe::SceneRef<owe::SceneNode>::make();
 
     JsRuntime   rt;
     FrameInputs fi {};
@@ -3286,7 +3291,7 @@ TEST(ScriptScene, InitialLayerConfigPreservesAuthoredEffects) {
 TEST(ScriptScene, DestroyLayerDefersRemovalAndReturnsStatus) {
     owe::Scene scene;
     auto*      root  = scene.RootMut().as_raw_ptr();
-    auto       child = rstd::sync::Arc<owe::SceneNode>::make(
+    auto       child = owe::SceneRef<owe::SceneNode>::make(
         Eigen::Vector3f::Zero(), Eigen::Vector3f::Ones(), Eigen::Vector3f::Zero(), "coin"_str);
     root->AppendChild(child.clone());
 
@@ -3327,7 +3332,7 @@ TEST(ScriptScene, DestroyLayerDefersRemovalAndReturnsStatus) {
 
 TEST(ScriptScene, CameraTransformsRoundTripThroughSceneOwner) {
     owe::Scene scene;
-    auto       camera = Arc<owe::SceneCamera>::make(
+    auto       camera = owe::SceneRef<owe::SceneCamera>::make(
         owe::SceneCamera::MakePerspective(16.0 / 9.0, 0.01, 1000.0, 53.0));
     camera->SetLookAt({ 0.0, 0.0, 250.0 }, { 0.0, 1.0, 0.0 }, { 0.0, 1.0, 0.0 });
     scene.RegisterCamera(String::make("main"_str), rstd::move(camera));
@@ -3367,10 +3372,11 @@ TEST(ScriptScene, CameraTransformsRoundTripThroughSceneOwner) {
 
 TEST(ScriptScene, OrthographicCameraTransformsUseAttachedNodeCoordinates) {
     owe::Scene scene;
-    auto       camera_node = Arc<owe::SceneNode>::make(Eigen::Vector3f { 1920.0f, 1080.0f, 0.0f },
-                                                       Eigen::Vector3f::Ones(),
-                                                       Eigen::Vector3f::Zero());
-    auto       camera      = Arc<owe::SceneCamera>::make(
+    auto       camera_node =
+        owe::SceneRef<owe::SceneNode>::make(Eigen::Vector3f { 1920.0f, 1080.0f, 0.0f },
+                                            Eigen::Vector3f::Ones(),
+                                            Eigen::Vector3f::Zero());
+    auto camera = owe::SceneRef<owe::SceneCamera>::make(
         owe::SceneCamera::MakeOrthographic(3840.0, 2160.0, -5000.0, 5000.0));
     camera->AttatchNode(camera_node.as_ptr());
     scene.RegisterCamera(String::make("main"_str), rstd::move(camera));
@@ -3410,24 +3416,24 @@ TEST(ScriptScene, OrthographicCameraTransformsUseAttachedNodeCoordinates) {
 }
 
 TEST(ScriptScene, CreateLayerRoutesConfigurationAndLayerCloneToFactory) {
-    auto root  = Arc<owe::SceneNode>::make();
-    auto owner = Arc<owe::SceneNode>::make(
+    auto root  = owe::SceneRef<owe::SceneNode>::make();
+    auto owner = owe::SceneRef<owe::SceneNode>::make(
         Eigen::Vector3f::Zero(), Eigen::Vector3f::Ones(), Eigen::Vector3f::Zero(), "owner"_str);
-    auto style = Arc<owe::SceneNode>::make(
+    auto style = owe::SceneRef<owe::SceneNode>::make(
         Eigen::Vector3f::Zero(), Eigen::Vector3f::Ones(), Eigen::Vector3f::Zero(), "Style1"_str);
     root->AppendChild(owner.clone());
     root->AppendChild(style.clone());
 
-    Vec<owe::Json>           configs;
-    Vec<Arc<owe::SceneNode>> created;
-    JsRuntime                rt;
+    Vec<owe::Json>                     configs;
+    Vec<owe::SceneRef<owe::SceneNode>> created;
+    JsRuntime                          rt;
     rt.RegisterInitialLayerConfig(
         style.as_ptr(),
         rstd::json::from_str(R"({"name":"Style1","text":"template"})"_str).unwrap());
     rt.SetLayerConfigFactory(JsRuntime::LayerConfigFactory::make(
         [&root, &configs, &created](owe::SceneNode*,
-                                    owe::Json config) -> Option<Arc<owe::SceneNode>> {
-            auto node = Arc<owe::SceneNode>::make();
+                                    owe::Json config) -> Option<owe::SceneRef<owe::SceneNode>> {
+            auto node = owe::SceneRef<owe::SceneNode>::make();
             root->AppendChild(node.clone());
             configs.push(config.clone());
             created.push(node.clone());
@@ -3472,19 +3478,19 @@ TEST(ScriptScene, CreateLayerRoutesConfigurationAndLayerCloneToFactory) {
 }
 
 TEST(ScriptScene, CreateLayerRestoresTheCallingFieldScriptBinding) {
-    auto root  = Arc<owe::SceneNode>::make();
-    auto owner = Arc<owe::SceneNode>::make(Eigen::Vector3f { 344.0f, 328.0f, 0.0f },
-                                           Eigen::Vector3f::Ones(),
-                                           Eigen::Vector3f::Zero(),
-                                           "owner"_str);
+    auto root  = owe::SceneRef<owe::SceneNode>::make();
+    auto owner = owe::SceneRef<owe::SceneNode>::make(Eigen::Vector3f { 344.0f, 328.0f, 0.0f },
+                                                     Eigen::Vector3f::Ones(),
+                                                     Eigen::Vector3f::Zero(),
+                                                     "owner"_str);
     root->AppendChild(owner.clone());
 
-    Vec<Arc<owe::SceneNode>> created;
-    JsRuntime                rt;
+    Vec<owe::SceneRef<owe::SceneNode>> created;
+    JsRuntime                          rt;
     rt.SetLayerFactory(JsRuntime::LayerFactory::make(
         [&root, &created, &rt](owe::SceneNode*,
-                               LayerAssetReference) -> Option<Arc<owe::SceneNode>> {
-            auto node = Arc<owe::SceneNode>::make();
+                               LayerAssetReference) -> Option<owe::SceneRef<owe::SceneNode>> {
+            auto node = owe::SceneRef<owe::SceneNode>::make();
             root->AppendChild(node.clone());
             created.push(node.clone());
             auto* nested = rt.MakeFieldScript(R"JS(export function init() {})JS"_str,
@@ -3523,21 +3529,21 @@ TEST(ScriptScene, CreateLayerRestoresTheCallingFieldScriptBinding) {
 }
 
 TEST(ScriptScene, ReentrantSceneRootInitializationDoesNotRepeatActiveScript) {
-    auto root  = Arc<owe::SceneNode>::make();
-    auto owner = Arc<owe::SceneNode>::make(Eigen::Vector3f { 42.0f, 0.0f, 0.0f },
-                                           Eigen::Vector3f::Ones(),
-                                           Eigen::Vector3f::Zero(),
-                                           "owner"_str);
+    auto root  = owe::SceneRef<owe::SceneNode>::make();
+    auto owner = owe::SceneRef<owe::SceneNode>::make(Eigen::Vector3f { 42.0f, 0.0f, 0.0f },
+                                                     Eigen::Vector3f::Ones(),
+                                                     Eigen::Vector3f::Zero(),
+                                                     "owner"_str);
     root->AppendChild(owner.clone());
     JsRuntime runtime;
     int       factory_calls = 0;
     runtime.SetLayerFactory(JsRuntime::LayerFactory::make(
-        [&root, &runtime, &factory_calls](owe::SceneNode*,
-                                          LayerAssetReference) -> Option<Arc<owe::SceneNode>> {
+        [&root, &runtime, &factory_calls](
+            owe::SceneNode*, LayerAssetReference) -> Option<owe::SceneRef<owe::SceneNode>> {
             ++factory_calls;
             if (factory_calls > 1) return None();
             runtime.SetSceneRoot(root.as_ptr());
-            auto node = Arc<owe::SceneNode>::make();
+            auto node = owe::SceneRef<owe::SceneNode>::make();
             root->AppendChild(node.clone());
             return Some(rstd::move(node));
         }));
@@ -3565,8 +3571,8 @@ TEST(ScriptScene, ReentrantSceneRootInitializationDoesNotRepeatActiveScript) {
 }
 
 TEST(ScriptScene, DeferredFieldScriptInitializesAfterItsLayerIsAttached) {
-    auto root = Arc<owe::SceneNode>::make();
-    auto node = Arc<owe::SceneNode>::make(
+    auto root = owe::SceneRef<owe::SceneNode>::make();
+    auto node = owe::SceneRef<owe::SceneNode>::make(
         Eigen::Vector3f::Zero(), Eigen::Vector3f::Ones(), Eigen::Vector3f::Zero(), "pending"_str);
     JsRuntime runtime;
     runtime.SetSceneRoot(root.as_ptr());
@@ -3600,8 +3606,8 @@ TEST(ScriptScene, DeferredFieldScriptInitializesAfterItsLayerIsAttached) {
 }
 
 TEST(ScriptScene, DeferredModuleEvaluationWaitsForItsLayer) {
-    auto root = Arc<owe::SceneNode>::make();
-    auto node = Arc<owe::SceneNode>::make(
+    auto root = owe::SceneRef<owe::SceneNode>::make();
+    auto node = owe::SceneRef<owe::SceneNode>::make(
         Eigen::Vector3f::Zero(), Eigen::Vector3f::Ones(), Eigen::Vector3f::Zero(), "pending"_str);
     ScriptScene scene;
     auto&       runtime = scene.runtime();
@@ -3642,7 +3648,7 @@ TEST(ScriptScene, DeferredModuleEvaluationWaitsForItsLayer) {
 }
 
 TEST(ScriptScene, DeferredModuleEvaluationRejectsReentrantDiscardAndInitialization) {
-    auto        root = Arc<owe::SceneNode>::make();
+    auto        root = owe::SceneRef<owe::SceneNode>::make();
     ScriptScene scene;
     auto&       runtime = scene.runtime();
     runtime.SetSceneRoot(root.as_ptr());
@@ -3657,12 +3663,12 @@ TEST(ScriptScene, DeferredModuleEvaluationRejectsReentrantDiscardAndInitializati
     FieldScript* script = nullptr;
     int          calls  = 0;
     runtime.SetLayerFactory(JsRuntime::LayerFactory::make(
-        [&](owe::SceneNode*, LayerAssetReference) -> Option<Arc<owe::SceneNode>> {
+        [&](owe::SceneNode*, LayerAssetReference) -> Option<owe::SceneRef<owe::SceneNode>> {
             ++calls;
             EXPECT_FALSE(runtime.InitializeFieldScript(*script));
             EXPECT_FALSE(scene.DiscardDeferredFieldScript(*script));
             EXPECT_TRUE(scene.DiscardDeferredFieldScript(*other));
-            auto child = Arc<owe::SceneNode>::make();
+            auto child = owe::SceneRef<owe::SceneNode>::make();
             root->AppendChild(child.clone());
             return Some(rstd::move(child));
         }));
@@ -3682,7 +3688,7 @@ TEST(ScriptScene, DeferredModuleEvaluationRejectsReentrantDiscardAndInitializati
 }
 
 TEST(ScriptScene, DiscardsDeferredActuatorDuringActuatorDispatch) {
-    auto        root = Arc<owe::SceneNode>::make();
+    auto        root = owe::SceneRef<owe::SceneNode>::make();
     ScriptScene scene;
     auto&       runtime = scene.runtime();
     runtime.SetSceneRoot(root.as_ptr());
@@ -3715,8 +3721,8 @@ TEST(ScriptScene, DiscardsDeferredActuatorDuringActuatorDispatch) {
 }
 
 TEST(ScriptScene, ReclaimsInvalidatedScriptsAfterDispatch) {
-    auto root = Arc<owe::SceneNode>::make();
-    auto node = Arc<owe::SceneNode>::make();
+    auto root = owe::SceneRef<owe::SceneNode>::make();
+    auto node = owe::SceneRef<owe::SceneNode>::make();
     root->AppendChild(node.clone());
     ScriptScene scene;
     auto&       runtime = scene.runtime();
@@ -3735,7 +3741,7 @@ TEST(ScriptScene, ReclaimsInvalidatedScriptsAfterDispatch) {
 }
 
 TEST(ScriptScene, FailedDeferredModuleCanBeDiscardedWithoutFiringTimers) {
-    auto        root = Arc<owe::SceneNode>::make();
+    auto        root = owe::SceneRef<owe::SceneNode>::make();
     ScriptScene scene;
     auto&       runtime = scene.runtime();
     runtime.SetSceneRoot(root.as_ptr());
@@ -3762,19 +3768,20 @@ TEST(ScriptScene, FailedDeferredModuleCanBeDiscardedWithoutFiringTimers) {
 }
 
 TEST(ScriptScene, DeferredNestedInitializationRestoresCallingScript) {
-    auto root  = Arc<owe::SceneNode>::make();
-    auto owner = Arc<owe::SceneNode>::make(Eigen::Vector3f { 42.0f, 0.0f, 0.0f },
-                                           Eigen::Vector3f::Ones(),
-                                           Eigen::Vector3f::Zero(),
-                                           "owner"_str);
+    auto root  = owe::SceneRef<owe::SceneNode>::make();
+    auto owner = owe::SceneRef<owe::SceneNode>::make(Eigen::Vector3f { 42.0f, 0.0f, 0.0f },
+                                                     Eigen::Vector3f::Ones(),
+                                                     Eigen::Vector3f::Zero(),
+                                                     "owner"_str);
     root->AppendChild(owner.clone());
     JsRuntime runtime;
     runtime.SetLayerFactory(JsRuntime::LayerFactory::make(
-        [&root, &runtime](owe::SceneNode*, LayerAssetReference) -> Option<Arc<owe::SceneNode>> {
-            auto  node  = Arc<owe::SceneNode>::make(Eigen::Vector3f::Zero(),
-                                                    Eigen::Vector3f::Ones(),
-                                                    Eigen::Vector3f::Zero(),
-                                                    "child"_str);
+        [&root, &runtime](owe::SceneNode*,
+                          LayerAssetReference) -> Option<owe::SceneRef<owe::SceneNode>> {
+            auto  node  = owe::SceneRef<owe::SceneNode>::make(Eigen::Vector3f::Zero(),
+                                                              Eigen::Vector3f::Ones(),
+                                                              Eigen::Vector3f::Zero(),
+                                                              "child"_str);
             auto* child = runtime.MakeFieldScript(
                 R"JS(export function init() {
                     if (thisScene.getLayer('child') === thisLayer)
@@ -3830,7 +3837,7 @@ TEST(ScriptScene, FailedFieldScriptDoesNotLeaveModuleTimers) {
 }
 
 TEST(ScriptScene, DiscardDeferredScriptRemovesItsTimersAndActuators) {
-    auto        root = Arc<owe::SceneNode>::make();
+    auto        root = owe::SceneRef<owe::SceneNode>::make();
     ScriptScene scene;
     scene.runtime().SetSceneRoot(root.as_ptr());
     auto* script = scene.runtime().MakeFieldScript(
@@ -3863,20 +3870,21 @@ TEST(ScriptScene, DiscardDeferredScriptRemovesItsTimersAndActuators) {
 
 TEST(ScriptScene, CreatedLayersCanBeSortedBeforeAnExistingLayer) {
     owe::Scene scene;
-    auto       ring = Arc<owe::SceneNode>::make(
+    auto       ring = owe::SceneRef<owe::SceneNode>::make(
         Eigen::Vector3f::Zero(), Eigen::Vector3f::Ones(), Eigen::Vector3f::Zero(), "ring"_str);
-    auto body = Arc<owe::SceneNode>::make(
+    auto body = owe::SceneRef<owe::SceneNode>::make(
         Eigen::Vector3f::Zero(), Eigen::Vector3f::Ones(), Eigen::Vector3f::Zero(), "body"_str);
     scene.AttachRuntimeNode(*scene.RootMut(), ring.clone());
     scene.AttachRuntimeNode(*scene.RootMut(), body.clone());
     (void)scene.ConsumeRenderGraphDirty();
 
-    Vec<Arc<owe::SceneNode>> created;
-    JsRuntime                rt;
+    Vec<owe::SceneRef<owe::SceneNode>> created;
+    JsRuntime                          rt;
     rt.SetScene(&scene);
     rt.SetLayerFactory(JsRuntime::LayerFactory::make(
-        [&scene, &created](owe::SceneNode*, LayerAssetReference) -> Option<Arc<owe::SceneNode>> {
-            auto node = Arc<owe::SceneNode>::make();
+        [&scene, &created](owe::SceneNode*,
+                           LayerAssetReference) -> Option<owe::SceneRef<owe::SceneNode>> {
+            auto node = owe::SceneRef<owe::SceneNode>::make();
             scene.AttachRuntimeNode(*scene.RootMut(), node.clone());
             created.push(node.clone());
             return Some(rstd::move(node));
@@ -3921,17 +3929,18 @@ TEST(ScriptScene, CreatedLayersCanBeSortedBeforeAnExistingLayer) {
 
 TEST(ScriptScene, CreatedLayersCanBeRenamedAndParented) {
     owe::Scene scene;
-    auto       parent = Arc<owe::SceneNode>::make(Eigen::Vector3f(100, 20, 0),
-                                                  Eigen::Vector3f::Ones(),
-                                                  Eigen::Vector3f::Zero(),
-                                                  "clouds"_str);
+    auto       parent = owe::SceneRef<owe::SceneNode>::make(Eigen::Vector3f(100, 20, 0),
+                                                            Eigen::Vector3f::Ones(),
+                                                            Eigen::Vector3f::Zero(),
+                                                            "clouds"_str);
     scene.AttachRuntimeNode(*scene.RootMut(), parent.clone());
-    Vec<Arc<owe::SceneNode>> created;
-    JsRuntime                runtime;
+    Vec<owe::SceneRef<owe::SceneNode>> created;
+    JsRuntime                          runtime;
     runtime.SetScene(&scene);
     runtime.SetLayerFactory(JsRuntime::LayerFactory::make(
-        [&scene, &created](owe::SceneNode*, LayerAssetReference) -> Option<Arc<owe::SceneNode>> {
-            auto node = Arc<owe::SceneNode>::make();
+        [&scene, &created](owe::SceneNode*,
+                           LayerAssetReference) -> Option<owe::SceneRef<owe::SceneNode>> {
+            auto node = owe::SceneRef<owe::SceneNode>::make();
             scene.AttachRuntimeNode(*scene.RootMut(), node.clone());
             created.push(node.clone());
             return Some(rstd::move(node));
@@ -3969,11 +3978,11 @@ TEST(ScriptScene, CreatedLayersCanBeRenamedAndParented) {
 
 TEST(ScriptScene, ReparentingCanPreserveWorldTransformAndRemoveParent) {
     owe::Scene scene;
-    auto       parent = Arc<owe::SceneNode>::make(Eigen::Vector3f(100, 20, 0),
-                                                  Eigen::Vector3f(2, 3, 1),
-                                                  Eigen::Vector3f(0, 0, 0.4f),
-                                                  "parent"_str);
-    auto       child  = Arc<owe::SceneNode>::make(
+    auto       parent = owe::SceneRef<owe::SceneNode>::make(Eigen::Vector3f(100, 20, 0),
+                                                            Eigen::Vector3f(2, 3, 1),
+                                                            Eigen::Vector3f(0, 0, 0.4f),
+                                                            "parent"_str);
+    auto       child  = owe::SceneRef<owe::SceneNode>::make(
         Eigen::Vector3f(5, 7, 0), Eigen::Vector3f::Ones(), Eigen::Vector3f::Zero(), "child"_str);
     scene.AttachRuntimeNode(*scene.RootMut(), parent.clone());
     scene.AttachRuntimeNode(*scene.RootMut(), child.clone());
@@ -4011,17 +4020,17 @@ TEST(ScriptScene, ReparentingCanPreserveWorldTransformAndRemoveParent) {
 }
 
 TEST(ScriptScene, RegisteredAssetFactoryDoesNotReusePendingDeletion) {
-    owe::Scene               scene;
-    auto*                    root = scene.RootMut().as_raw_ptr();
-    Vec<Arc<owe::SceneNode>> created;
+    owe::Scene                         scene;
+    auto*                              root = scene.RootMut().as_raw_ptr();
+    Vec<owe::SceneRef<owe::SceneNode>> created;
 
     JsRuntime rt;
     rt.SetScene(&scene);
     rt.SetLayerFactory(JsRuntime::LayerFactory::make(
         [&root, &created](owe::SceneNode*,
-                          LayerAssetReference asset) -> Option<Arc<owe::SceneNode>> {
+                          LayerAssetReference asset) -> Option<owe::SceneRef<owe::SceneNode>> {
             if (asset.path != "models/prism.mdl"_str) return None();
-            auto node = Arc<owe::SceneNode>::make();
+            auto node = owe::SceneRef<owe::SceneNode>::make();
             node->SetVisible(false);
             root->AppendChild(node.clone());
             created.push(node.clone());
@@ -4065,18 +4074,18 @@ TEST(ScriptScene, RegisteredAssetFactoryDoesNotReusePendingDeletion) {
 }
 
 TEST(ScriptScene, DirectWorkshopAssetUsesLayerFactoryWithoutFixedCloneCapacity) {
-    auto                     root = Arc<owe::SceneNode>::make();
-    Vec<Arc<owe::SceneNode>> created;
-    Vec<String>              paths;
-    Vec<String>              workshop_ids;
+    auto                               root = owe::SceneRef<owe::SceneNode>::make();
+    Vec<owe::SceneRef<owe::SceneNode>> created;
+    Vec<String>                        paths;
+    Vec<String>                        workshop_ids;
 
     JsRuntime rt;
     rt.SetLayerFactory(JsRuntime::LayerFactory::make(
         [&root, &created, &paths, &workshop_ids](
-            owe::SceneNode*, LayerAssetReference asset) -> Option<Arc<owe::SceneNode>> {
+            owe::SceneNode*, LayerAssetReference asset) -> Option<owe::SceneRef<owe::SceneNode>> {
             paths.push(String::make(asset.path));
             if (asset.workshop_id.is_some()) workshop_ids.push(String::make(**asset.workshop_id));
-            auto node = Arc<owe::SceneNode>::make();
+            auto node = owe::SceneRef<owe::SceneNode>::make();
             node->SetVisible(false);
             root->AppendChild(node.clone());
             created.push(node.clone());
@@ -4114,9 +4123,9 @@ TEST(ScriptScene, DirectWorkshopAssetUsesLayerFactoryWithoutFixedCloneCapacity) 
 }
 
 TEST(ScriptScene, ParticleInstanceAndPlaybackUseNodeCapability) {
-    auto root  = Arc<owe::SceneNode>::make();
-    auto layer = Arc<owe::SceneNode>::make();
-    auto state = Arc<ParticleControlState>::make();
+    auto root  = owe::SceneRef<owe::SceneNode>::make();
+    auto layer = owe::SceneRef<owe::SceneNode>::make();
+    auto state = owe::SceneRef<ParticleControlState>::make();
     layer->SetParticleControl(
         Arc<dyn<owe::SceneParticleControl>>::make(ParticleControlProbe { state.clone() }));
     root->AppendChild(layer.clone());
@@ -4151,10 +4160,10 @@ TEST(ScriptScene, ParticleInstanceAndPlaybackUseNodeCapability) {
 }
 
 TEST(ScriptScene, InvalidatedParticleInstanceDoesNotAccessItsLayer) {
-    auto root  = Arc<owe::SceneNode>::make();
-    auto layer = Arc<owe::SceneNode>::make(
+    auto root  = owe::SceneRef<owe::SceneNode>::make();
+    auto layer = owe::SceneRef<owe::SceneNode>::make(
         Eigen::Vector3f::Zero(), Eigen::Vector3f::Ones(), Eigen::Vector3f::Zero(), "particle"_str);
-    auto state = Arc<ParticleControlState>::make();
+    auto state = owe::SceneRef<ParticleControlState>::make();
     layer->SetParticleControl(
         Arc<dyn<owe::SceneParticleControl>>::make(ParticleControlProbe { state.clone() }));
     root->AppendChild(layer.clone());
@@ -4174,8 +4183,8 @@ TEST(ScriptScene, InvalidatedParticleInstanceDoesNotAccessItsLayer) {
 }
 
 TEST(SceneNodeSound, VisibilityStartsAndStopsTheSoundControl) {
-    auto layer = Arc<owe::SceneNode>::make();
-    auto state = Arc<SoundControlState>::make();
+    auto layer = owe::SceneRef<owe::SceneNode>::make();
+    auto state = owe::SceneRef<SoundControlState>::make();
     layer->SetSoundControl(
         Arc<dyn<owe::SceneSoundControl>>::make(SoundControlProbe { state.clone() }));
     ASSERT_TRUE(state->playing);
@@ -4188,9 +4197,9 @@ TEST(SceneNodeSound, VisibilityStartsAndStopsTheSoundControl) {
 }
 
 TEST(ScriptScene, SoundVolumeUsesSoundControl) {
-    auto root  = Arc<owe::SceneNode>::make();
-    auto layer = Arc<owe::SceneNode>::make();
-    auto state = Arc<SoundControlState>::make();
+    auto root  = owe::SceneRef<owe::SceneNode>::make();
+    auto layer = owe::SceneRef<owe::SceneNode>::make();
+    auto state = owe::SceneRef<SoundControlState>::make();
     layer->SetSoundControl(
         Arc<dyn<owe::SceneSoundControl>>::make(SoundControlProbe { state.clone() }));
     root->AppendChild(layer.clone());
@@ -4518,10 +4527,10 @@ TEST(ScriptUserProperty, ScriptedOriginLandsAtCenter) {
 }
 
 TEST(ScriptScene, BoundValuesObserveEarlierDirectWrites) {
-    auto root   = Arc<owe::SceneNode>::make();
-    auto planet = Arc<owe::SceneNode>::make(
+    auto root   = owe::SceneRef<owe::SceneNode>::make();
+    auto planet = owe::SceneRef<owe::SceneNode>::make(
         Eigen::Vector3f::Zero(), Eigen::Vector3f::Ones(), Eigen::Vector3f::Zero(), "planet"_str);
-    auto ring = Arc<owe::SceneNode>::make();
+    auto ring = owe::SceneRef<owe::SceneNode>::make();
     root->AppendChild(planet.clone());
     root->AppendChild(ring.clone());
     ScriptScene scene;
@@ -4541,7 +4550,7 @@ TEST(ScriptScene, BoundValuesObserveEarlierDirectWrites) {
                                            owe::MakeObject(),
                                            owe::IntoJson(0));
     ASSERT_NE(driver, nullptr);
-    auto bind = [&](Arc<owe::SceneNode> node,
+    auto bind = [&](owe::SceneRef<owe::SceneNode> node,
                     ref<str>
                         property,
                     ref<str>
@@ -4589,8 +4598,8 @@ TEST(ScriptScene, BoundValuesObserveEarlierDirectWrites) {
 }
 
 TEST(ScriptScene, LayerScaleAcceptsScalarAssignments) {
-    auto root  = Arc<owe::SceneNode>::make();
-    auto model = Arc<owe::SceneNode>::make(
+    auto root  = owe::SceneRef<owe::SceneNode>::make();
+    auto model = owe::SceneRef<owe::SceneNode>::make(
         Eigen::Vector3f::Zero(), Eigen::Vector3f::Ones(), Eigen::Vector3f::Zero(), "model"_str);
     root->AppendChild(model.clone());
     JsRuntime runtime;
@@ -4629,7 +4638,7 @@ TEST(ScriptScene, UnboundArgumentsKeepPreviousReturns) {
 }
 
 TEST(ScriptAnimation, NonAnimatedEventValuePrecedesLiveRefresh) {
-    auto node = Arc<owe::SceneNode>::make();
+    auto node = owe::SceneRef<owe::SceneNode>::make();
     node->SetUserAlpha(0.25f);
     JsRuntime runtime;
     auto*     field = runtime.MakeFieldScript(
@@ -4651,19 +4660,20 @@ TEST(ScriptAnimation, NonAnimatedEventValuePrecedesLiveRefresh) {
 
 TEST(ScriptAnimation, AnimatedRotationPassThroughStaysSynchronized) {
     owe::Scene scene;
-    auto       node  = Arc<owe::SceneNode>::make();
-    auto       peer  = Arc<owe::SceneNode>::make();
+    auto       node  = owe::SceneRef<owe::SceneNode>::make();
+    auto       peer  = owe::SceneRef<owe::SceneNode>::make();
     auto       curve = Arc<owe::SceneAnimationCurve>::make();
-    curve->c1.push({ .frame = i32(), .value = 0.0f });
-    curve->c1.push({ .frame = i32(1), .value = 2.0f * rstd::f32::consts::PI.to_primitive() });
+    curve.get_mut().unwrap()->c1.push({ .frame = i32(), .value = 0.0f });
+    curve.get_mut().unwrap()->c1.push(
+        { .frame = i32(1), .value = 2.0f * rstd::f32::consts::PI.to_primitive() });
     auto clip          = Arc<owe::SceneAnimationClip>::make(owe::SceneAnimationClipSpec {
         .name = String::make("spin"_str),
         .mode = String::make("loop"_str),
         .fps  = 0.1f,
         .end  = i32(1),
     });
-    auto playback      = Arc<owe::SceneAnimationPlayback>::make(clip.clone());
-    auto peer_playback = Arc<owe::SceneAnimationPlayback>::make(clip.clone());
+    auto playback      = owe::SceneRef<owe::SceneAnimationPlayback>::make(clip.clone());
+    auto peer_playback = owe::SceneRef<owe::SceneAnimationPlayback>::make(clip.clone());
     node->SetRotationAnimation({ .curve = curve.clone(), .playback = playback.clone() });
     peer->SetRotationAnimation({ .curve = curve.clone(), .playback = peer_playback.clone() });
     scene.RootMut()->AppendChild(node.clone());
@@ -4709,14 +4719,14 @@ TEST(ScriptAnimation, AnimatedRotationPassThroughStaysSynchronized) {
 }
 
 TEST(ScriptAnimation, AnimatedValueRefreshPrecedesEventOverrides) {
-    auto node  = Arc<owe::SceneNode>::make();
+    auto node  = owe::SceneRef<owe::SceneNode>::make();
     auto curve = Arc<owe::SceneAnimationCurve>::make();
-    curve->c0.push({ .frame = i32(), .value = 0.25f });
+    curve.get_mut().unwrap()->c0.push({ .frame = i32(), .value = 0.25f });
     auto clip     = Arc<owe::SceneAnimationClip>::make(owe::SceneAnimationClipSpec {
         .fps = 1.0f,
         .end = i32(1),
     });
-    auto playback = Arc<owe::SceneAnimationPlayback>::make(rstd::move(clip));
+    auto playback = owe::SceneRef<owe::SceneAnimationPlayback>::make(rstd::move(clip));
     node->SetAlphaAnimation({ .curve = rstd::move(curve), .playback = playback.clone() });
     JsRuntime rt;
     auto*     fs = rt.MakeFieldScript(
@@ -4742,7 +4752,7 @@ TEST(ScriptAnimation, AnimatedValueRefreshPrecedesEventOverrides) {
 
 TEST(SceneAnimationPlayback, SharedFieldBindingsAdvanceOnceAndPreserveEventOrder) {
     owe::Scene scene;
-    auto       node = Arc<owe::SceneNode>::make();
+    auto       node = owe::SceneRef<owe::SceneNode>::make();
 
     Vec<owe::SceneAnimationEvent> authored_events;
     authored_events.push(
@@ -4755,10 +4765,10 @@ TEST(SceneAnimationPlayback, SharedFieldBindingsAdvanceOnceAndPreserveEventOrder
         .end    = i32(10),
     });
 
-    auto playback = Arc<owe::SceneAnimationPlayback>::make(rstd::move(clip), true);
+    auto playback = owe::SceneRef<owe::SceneAnimationPlayback>::make(rstd::move(clip), true);
     node->BindFieldAnimation(String::make("origin"_str), playback.clone());
     node->BindFieldAnimation(String::make("alpha"_str), playback.clone());
-    auto peer = Arc<owe::SceneNode>::make();
+    auto peer = owe::SceneRef<owe::SceneNode>::make();
     peer->BindFieldAnimation(String::make("amount"_str), playback.clone());
     scene.RootMut()->AppendChild(node.clone());
     scene.RootMut()->AppendChild(peer.clone());
@@ -4807,7 +4817,7 @@ TEST(ScriptAnimation, BroadcastsMarkersAndControlsSharedPlayback) {
         .fps  = 6.0f,
         .end  = i32(12),
     });
-    auto playback = Arc<owe::SceneAnimationPlayback>::make(rstd::move(clip));
+    auto playback = owe::SceneRef<owe::SceneAnimationPlayback>::make(rstd::move(clip));
 
     auto secondary_clip = Arc<owe::SceneAnimationClip>::make(owe::SceneAnimationClipSpec {
         .name = String::make("secondary"_str),
@@ -4815,7 +4825,7 @@ TEST(ScriptAnimation, BroadcastsMarkersAndControlsSharedPlayback) {
         .fps  = 8.0f,
         .end  = i32(16),
     });
-    auto secondary      = Arc<owe::SceneAnimationPlayback>::make(rstd::move(secondary_clip));
+    auto secondary = owe::SceneRef<owe::SceneAnimationPlayback>::make(rstd::move(secondary_clip));
     layer.BindFieldAnimation(String::make("scale"_str), secondary.clone());
     layer.BindFieldAnimation(String::make("origin"_str), playback.clone());
 
@@ -4891,7 +4901,7 @@ TEST(ScriptAnimation, SeparatesLayerAndCurrentPropertyLookup) {
         .fps  = 12.0f,
         .end  = i32(24),
     });
-    auto           playback = Arc<owe::SceneAnimationPlayback>::make(rstd::move(clip));
+    auto           playback = owe::SceneRef<owe::SceneAnimationPlayback>::make(rstd::move(clip));
     layer.BindFieldAnimation(String::make("origin"_str), playback.clone());
 
     JsRuntime rt;
@@ -4947,19 +4957,19 @@ TEST(ScriptAnimation, SeparatesLayerAndCurrentPropertyLookup) {
 }
 
 TEST(ScriptAnimation, NamedPuppetLayerUsesFieldPlaybackAndSample) {
-    auto root = Arc<owe::SceneNode>::make();
-    auto node = Arc<owe::SceneNode>::make();
+    auto root = owe::SceneRef<owe::SceneNode>::make();
+    auto node = owe::SceneRef<owe::SceneNode>::make();
     root->AppendChild(node.clone());
     auto clip     = Arc<owe::SceneAnimationClip>::make(owe::SceneAnimationClipSpec {
         .name = String::make("surprise"_str),
         .fps  = 10.0f,
         .end  = i32(10),
     });
-    auto playback = Arc<owe::SceneAnimationPlayback>::make(rstd::move(clip));
+    auto playback = owe::SceneRef<owe::SceneAnimationPlayback>::make(rstd::move(clip));
     auto curve    = Arc<owe::SceneAnimationCurve>::make();
-    curve->c0.push({ .frame = i32(), .value = 0.0f });
-    curve->c0.push({ .frame = i32(10), .value = 1.0f });
-    auto layer = Arc<owe::SceneAnimationLayer>::make(String::make("Surprise"_str));
+    curve.get_mut().unwrap()->c0.push({ .frame = i32(), .value = 0.0f });
+    curve.get_mut().unwrap()->c0.push({ .frame = i32(10), .value = 1.0f });
+    auto layer = owe::SceneRef<owe::SceneAnimationLayer>::make(String::make("Surprise"_str));
     layer->RegisterFieldAnimation(String::make("blend"_str),
                                   { .curve = rstd::move(curve), .playback = playback.clone() });
     node->RegisterAnimationLayer(layer.clone());
@@ -4990,15 +5000,15 @@ TEST(ScriptAnimation, NamedPuppetLayerUsesFieldPlaybackAndSample) {
 }
 
 TEST(ScriptAnimation, NamedPuppetLayerNotifiesOnNaturalEnd) {
-    auto root = Arc<owe::SceneNode>::make();
-    auto node = Arc<owe::SceneNode>::make();
+    auto root = owe::SceneRef<owe::SceneNode>::make();
+    auto node = owe::SceneRef<owe::SceneNode>::make();
     root->AppendChild(node.clone());
     auto clip     = Arc<owe::SceneAnimationClip>::make(owe::SceneAnimationClipSpec {
         .fps = 10.0f,
         .end = i32(10),
     });
-    auto playback = Arc<owe::SceneAnimationPlayback>::make(rstd::move(clip));
-    auto layer    = Arc<owe::SceneAnimationLayer>::make(String::make("Offset"_str));
+    auto playback = owe::SceneRef<owe::SceneAnimationPlayback>::make(rstd::move(clip));
+    auto layer    = owe::SceneRef<owe::SceneAnimationLayer>::make(String::make("Offset"_str));
     layer->SetPlayback(Some(playback.clone()));
 
     JsRuntime rt;
@@ -5068,7 +5078,7 @@ TEST(ScriptAnimation, TimerKeepsCurrentPropertyAnimation) {
         .fps  = 10.0f,
         .end  = i32(20),
     });
-    auto           playback = Arc<owe::SceneAnimationPlayback>::make(rstd::move(clip));
+    auto           playback = owe::SceneRef<owe::SceneAnimationPlayback>::make(rstd::move(clip));
 
     JsRuntime rt;
     auto*     script = rt.MakeFieldScript(
@@ -5101,7 +5111,7 @@ TEST(ScriptAnimation, TimerKeepsCurrentPropertyAnimation) {
 TEST(SceneNodeTrans, SetTranslateRecomputesModelTrans) {
     owe::SceneNode parent;
     parent.SetTranslate({ 100.0f, 200.0f, 0.0f });
-    auto child = rstd::sync::Arc<owe::SceneNode>::make();
+    auto child = owe::SceneRef<owe::SceneNode>::make();
     child->SetTranslate({ 10.0f, 20.0f, 0.0f });
     parent.AppendChild(child.clone());
 
@@ -5256,19 +5266,19 @@ TEST(ScriptSource, AcceptsBorrowedSubstringWithoutTerminator) {
 namespace
 {
 struct LayerQueryScene {
-    Arc<owe::SceneNode> root  = Arc<owe::SceneNode>::make();
-    Arc<owe::SceneNode> first = Arc<owe::SceneNode>::make(
+    owe::SceneRef<owe::SceneNode> root  = owe::SceneRef<owe::SceneNode>::make();
+    owe::SceneRef<owe::SceneNode> first = owe::SceneRef<owe::SceneNode>::make(
         Eigen::Vector3f::Zero(), Eigen::Vector3f::Ones(), Eigen::Vector3f::Zero(), "first"_str);
-    Arc<owe::SceneNode> nested = Arc<owe::SceneNode>::make(
+    owe::SceneRef<owe::SceneNode> nested = owe::SceneRef<owe::SceneNode>::make(
         Eigen::Vector3f::Zero(), Eigen::Vector3f::Ones(), Eigen::Vector3f::Zero(), "nested"_str);
-    Arc<owe::SceneNode> last = Arc<owe::SceneNode>::make(
+    owe::SceneRef<owe::SceneNode> last = owe::SceneRef<owe::SceneNode>::make(
         Eigen::Vector3f::Zero(), Eigen::Vector3f::Ones(), Eigen::Vector3f::Zero(), "0"_str);
     JsRuntime rt;
 
     LayerQueryScene() {
         first->AppendChild(nested.clone());
         // The parser also attaches internal camera nodes to the scene root.
-        root->AppendChild(Arc<owe::SceneNode>::make());
+        root->AppendChild(owe::SceneRef<owe::SceneNode>::make());
         root->AppendChild(first.clone());
         root->AppendChild(last.clone());
         rt.RegisterInitialLayerConfig(first.as_ptr(), owe::MakeObject());
@@ -5350,10 +5360,11 @@ TEST(ScriptScene, IndexedQueriesIncludeLayersPendingDeletion) {
     owe::Scene      owner;
     owner.RootMut()->AppendChild(scene.root.clone());
     scene.rt.SetScene(&owner);
-    Vec<Arc<owe::SceneNode>> created;
+    Vec<owe::SceneRef<owe::SceneNode>> created;
     scene.rt.SetLayerFactory(JsRuntime::LayerFactory::make(
-        [&scene, &created](owe::SceneNode*, LayerAssetReference) -> Option<Arc<owe::SceneNode>> {
-            auto node = Arc<owe::SceneNode>::make();
+        [&scene, &created](owe::SceneNode*,
+                           LayerAssetReference) -> Option<owe::SceneRef<owe::SceneNode>> {
+            auto node = owe::SceneRef<owe::SceneNode>::make();
             scene.root->AppendChild(node.clone());
             created.push(node.clone());
             return Some(rstd::move(node));
@@ -5409,11 +5420,11 @@ TEST(ScriptScene, LayerQueriesFollowSceneRootReplacement) {
         export function update() { return 1; }
     )JS");
     ASSERT_NE(before, nullptr);
-    auto root        = Arc<owe::SceneNode>::make();
-    auto replacement = Arc<owe::SceneNode>::make(Eigen::Vector3f::Zero(),
-                                                 Eigen::Vector3f::Ones(),
-                                                 Eigen::Vector3f::Zero(),
-                                                 "replacement"_str);
+    auto root        = owe::SceneRef<owe::SceneNode>::make();
+    auto replacement = owe::SceneRef<owe::SceneNode>::make(Eigen::Vector3f::Zero(),
+                                                           Eigen::Vector3f::Ones(),
+                                                           Eigen::Vector3f::Zero(),
+                                                           "replacement"_str);
     root->AppendChild(replacement.clone());
     scene.rt.RegisterInitialLayerConfig(replacement.as_ptr(), owe::MakeObject());
     scene.rt.SetSceneRoot(root.as_ptr());
@@ -5434,7 +5445,7 @@ TEST(ScriptScene, LayerQueriesFollowSceneRootReplacement) {
 }
 
 TEST(ScriptScene, EmptySceneHasNoIndexedLayers) {
-    auto      root = Arc<owe::SceneNode>::make();
+    auto      root = owe::SceneRef<owe::SceneNode>::make();
     JsRuntime rt;
     rt.SetFrameInputs(FrameInputs {});
     rt.SetSceneRoot(root.as_ptr());
@@ -5479,7 +5490,7 @@ TEST(ScriptScene, SceneRootReplacementPreservesRetainedLayerIdentity) {
     )JS",
                                    scene.first.as_ptr());
     ASSERT_NE(fs, nullptr);
-    auto root = Arc<owe::SceneNode>::make();
+    auto root = owe::SceneRef<owe::SceneNode>::make();
     ASSERT_TRUE(scene.root->RemoveChild(*scene.first));
     root->AppendChild(scene.first.clone());
     scene.rt.SetSceneRoot(root.as_ptr());
@@ -5488,11 +5499,11 @@ TEST(ScriptScene, SceneRootReplacementPreservesRetainedLayerIdentity) {
 }
 
 TEST(ScriptScene, InvalidatedLayerHandlesDoNotReviveOnPointerReuse) {
-    auto root = Arc<owe::SceneNode>::make();
-    auto node = Arc<owe::SceneNode>::make(Eigen::Vector3f { 7.0f, 0.0f, 0.0f },
-                                          Eigen::Vector3f::Ones(),
-                                          Eigen::Vector3f::Zero(),
-                                          "victim"_str);
+    auto root = owe::SceneRef<owe::SceneNode>::make();
+    auto node = owe::SceneRef<owe::SceneNode>::make(Eigen::Vector3f { 7.0f, 0.0f, 0.0f },
+                                                    Eigen::Vector3f::Ones(),
+                                                    Eigen::Vector3f::Zero(),
+                                                    "victim"_str);
     root->AppendChild(node.clone());
     JsRuntime runtime;
     auto*     owner = MakeProbe(runtime,
@@ -5525,15 +5536,15 @@ TEST(ScriptScene, InvalidatedLayerHandlesDoNotReviveOnPointerReuse) {
 }
 
 TEST(ScriptScene, SceneRootReplacementInvalidatesRemovedLayerScriptsAndHandles) {
-    auto         next_root = Arc<owe::SceneNode>::make();
+    auto         next_root = owe::SceneRef<owe::SceneNode>::make();
     JsRuntime    runtime;
     FieldScript* observer = nullptr;
     {
-        auto root = Arc<owe::SceneNode>::make();
-        auto node = Arc<owe::SceneNode>::make(Eigen::Vector3f { 7.0f, 0.0f, 0.0f },
-                                              Eigen::Vector3f::Ones(),
-                                              Eigen::Vector3f::Zero(),
-                                              "old"_str);
+        auto root = owe::SceneRef<owe::SceneNode>::make();
+        auto node = owe::SceneRef<owe::SceneNode>::make(Eigen::Vector3f { 7.0f, 0.0f, 0.0f },
+                                                        Eigen::Vector3f::Ones(),
+                                                        Eigen::Vector3f::Zero(),
+                                                        "old"_str);
         root->AppendChild(node.clone());
         runtime.SetSceneRoot(root.as_ptr());
         auto* owner = MakeProbe(runtime,
@@ -5556,17 +5567,18 @@ TEST(ScriptScene, SceneRootReplacementInvalidatesRemovedLayerScriptsAndHandles) 
 }
 
 TEST(ScriptScene, CreatingFirstDynamicLayerPreservesStandaloneTreeQueries) {
-    auto root     = Arc<owe::SceneNode>::make();
-    auto existing = Arc<owe::SceneNode>::make(
+    auto root     = owe::SceneRef<owe::SceneNode>::make();
+    auto existing = owe::SceneRef<owe::SceneNode>::make(
         Eigen::Vector3f::Zero(), Eigen::Vector3f::Ones(), Eigen::Vector3f::Zero(), "existing"_str);
     root->AppendChild(existing.clone());
-    Vec<Arc<owe::SceneNode>> created;
-    JsRuntime                rt;
+    Vec<owe::SceneRef<owe::SceneNode>> created;
+    JsRuntime                          rt;
     rt.SetFrameInputs(FrameInputs {});
     rt.SetSceneRoot(root.as_ptr());
     rt.SetLayerFactory(JsRuntime::LayerFactory::make(
-        [&root, &created](owe::SceneNode*, LayerAssetReference) -> Option<Arc<owe::SceneNode>> {
-            auto node = Arc<owe::SceneNode>::make();
+        [&root, &created](owe::SceneNode*,
+                          LayerAssetReference) -> Option<owe::SceneRef<owe::SceneNode>> {
+            auto node = owe::SceneRef<owe::SceneNode>::make();
             root->AppendChild(node.clone());
             created.push(node.clone());
             return Some(rstd::move(node));
@@ -5595,8 +5607,8 @@ TEST(ScriptScene, CreatingFirstDynamicLayerPreservesStandaloneTreeQueries) {
 
 TEST(ScriptScene, EmptyRegisteredLayerSetDoesNotExposeInternalNodes) {
     LayerQueryScene scene;
-    auto            root = Arc<owe::SceneNode>::make();
-    root->AppendChild(Arc<owe::SceneNode>::make());
+    auto            root = owe::SceneRef<owe::SceneNode>::make();
+    root->AppendChild(owe::SceneRef<owe::SceneNode>::make());
     scene.rt.SetSceneRoot(root.as_ptr());
     auto* fs = MakeProbe(scene.rt, "test/empty_registered_layer_membership", R"JS(
         export function update() {
@@ -5626,13 +5638,13 @@ TEST(ScriptScene, LayerListIncludesExcludesInternalNodesAndRoot) {
 }
 
 TEST(ScriptScene, CreatedLayerIsQueryableDuringNestedScriptInitialization) {
-    LayerQueryScene          scene;
-    Vec<Arc<owe::SceneNode>> created;
-    FieldScript*             nested = nullptr;
+    LayerQueryScene                    scene;
+    Vec<owe::SceneRef<owe::SceneNode>> created;
+    FieldScript*                       nested = nullptr;
     scene.rt.SetLayerFactory(JsRuntime::LayerFactory::make(
         [&scene, &created, &nested](owe::SceneNode*,
-                                    LayerAssetReference) -> Option<Arc<owe::SceneNode>> {
-            auto node = Arc<owe::SceneNode>::make();
+                                    LayerAssetReference) -> Option<owe::SceneRef<owe::SceneNode>> {
+            auto node = owe::SceneRef<owe::SceneNode>::make();
             scene.root->AppendChild(node.clone());
             created.push(node.clone());
             nested = MakeProbe(scene.rt,

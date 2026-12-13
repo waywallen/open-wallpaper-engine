@@ -1221,14 +1221,14 @@ TEST(SceneSoundPlayback, PublishesParentAndCameraTransforms) {
     using namespace rstd::prelude;
     using rstd::sync::Arc;
     owe::Scene scene;
-    auto       camera =
-        Arc<owe::SceneCamera>::make(owe::SceneCamera::MakePerspective(1.0, 0.1, 100.0, 60.0));
+    auto       camera = owe::SceneRef<owe::SceneCamera>::make(
+        owe::SceneCamera::MakePerspective(1.0, 0.1, 100.0, 60.0));
     camera->SetLookAt({ 1.0, 0.0, 0.0 }, { 1.0, 0.0, -1.0 }, Eigen::Vector3d::UnitY());
     scene.RegisterCamera("camera"_Str, camera.clone());
     ASSERT_TRUE(scene.SetActiveCamera("camera"_str));
 
-    auto parent  = Arc<owe::SceneNode>::make();
-    auto emitter = Arc<owe::SceneNode>::make();
+    auto parent  = owe::SceneRef<owe::SceneNode>::make();
+    auto emitter = owe::SceneRef<owe::SceneNode>::make();
     parent->SetTranslate({ 5.0, 0.0, 0.0 });
     emitter->SetTranslate({ 2.0, 0.0, -4.0 });
     parent->AppendChild(emitter.clone());
@@ -4786,12 +4786,12 @@ struct VolumeProbeState {
     float volume { 1.0f };
 };
 struct VolumeProbe {
-    rstd::sync::Arc<VolumeProbeState> state;
-    void                              Play() {}
-    void                              Stop() {}
-    void                              Pause() {}
-    bool                              IsPlaying() const { return true; }
-    void                              SetVolume(float v) { state->volume = v; }
+    owe::SceneRef<VolumeProbeState> state;
+    void                            Play() const {}
+    void                            Stop() const {}
+    void                            Pause() const {}
+    bool                            IsPlaying() const { return true; }
+    void                            SetVolume(float v) const { state->volume = v; }
 };
 } // namespace
 
@@ -4805,7 +4805,7 @@ TEST(EffectUserBinding, AuthoredEffectConstantIsNotOverriddenByEqualNamedPropert
 
 TEST(SceneNodeSound, NonFiniteVolumeIsIgnored) {
     using namespace rstd::prelude;
-    auto           state = rstd::sync::Arc<VolumeProbeState>::make();
+    auto           state = owe::SceneRef<VolumeProbeState>::make();
     owe::SceneNode node;
     node.SetSoundControl(
         rstd::sync::Arc<rstd::dyn<owe::SceneSoundControl>>::make(VolumeProbe { state.clone() }));

@@ -4,6 +4,7 @@ module;
 
 module wescene.pkg.parse;
 import :scene_context;
+import wescene.scene_ref;
 import rstd;
 import rstd.log;
 import wescene.load_bench;
@@ -40,7 +41,7 @@ auto owe::SceneParser::Parse(ref<str> scene_id, ref<wpscene::SceneDocument> docu
     for (const auto& object : objects) {
         if (object.is_Model()) has_shadow_caster |= object.as_Model().value.castshadow;
     }
-    auto shadows = Arc<ShadowAtlasLayout>::make();
+    auto shadows = owe::SceneRef<ShadowAtlasLayout>::make();
     if (options.capabilities.directional_shadow && has_shadow_caster) {
         for (auto type : { SceneLightType::Spot, SceneLightType::Directional }) {
             u32        count {};
@@ -120,7 +121,7 @@ auto owe::SceneParser::Parse(ref<str> scene_id, ref<wpscene::SceneDocument> docu
     context.layer_resources->sound_unmount = rstd::move(options.sound_unmount);
     context.layer_resources->sound_mount   = rstd::move(options.sound_mount);
     auto runtime_input =
-        Arc<UniformRuntimeInput>::make(context.layer_resources->uniform_state.clone());
+        Box<UniformRuntimeInput>::make(context.layer_resources->uniform_state.clone());
     context.layer_resources->hidden_link_source_ids = rstd::move(expanded.hidden_link_source_ids);
     context.layer_resources->linked_source_ids      = rstd::move(expanded.linked_source_ids);
     IndexSceneDocument(context, document, objects.as_slice());

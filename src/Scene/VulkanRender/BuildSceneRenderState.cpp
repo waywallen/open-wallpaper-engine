@@ -510,11 +510,11 @@ static SceneNodeLayer* ToGraphPass(SceneNode* node, ref<str> output, ExtraInfo& 
         if (render_view == SceneRenderViewKind::Reflection &&
             SamplesRenderTarget(*material, view_output))
             continue;
-        Option<Arc<SceneMaterial>> material_override;
+        Option<owe::SceneRef<SceneMaterial>> material_override;
         if (imgeff != nullptr && submesh.output_override.is_empty() && ! submesh.preserve_output) {
             auto source_blend = imgeff->IntermediateSourceBlend();
             if (source_blend.is_some()) {
-                material_override = Some(Arc<SceneMaterial>::make(*material));
+                material_override = Some(owe::SceneRef<SceneMaterial>::make(*material));
                 (*material_override)->SetBlendMode(*source_blend);
             }
         }

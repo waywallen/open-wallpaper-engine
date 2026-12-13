@@ -174,10 +174,10 @@ void ParseImageObjImpl(SceneLayerBuildContext& context, wpscene::ImageObject& im
     }
 
     // wpimgobj.origin[1] = context.layer_resources->ortho_h - wpimgobj.origin[1];
-    auto spImgNode = Arc<SceneNode>::make(Vector3f(wpimgobj.origin.data()),
-                                          Vector3f(wpimgobj.scale.data()),
-                                          Vector3f(wpimgobj.angles.data()),
-                                          wpimgobj.name.as_str());
+    auto spImgNode = SceneRef<SceneNode>::make(Vector3f(wpimgobj.origin.data()),
+                                               Vector3f(wpimgobj.scale.data()),
+                                               Vector3f(wpimgobj.angles.data()),
+                                               wpimgobj.name.as_str());
     context.TrackCreatedNode(spImgNode);
     const Vector3f alignment_offset =
         wpimgobj.fullscreen ? Vector3f::Zero()
@@ -196,13 +196,13 @@ void ParseImageObjImpl(SceneLayerBuildContext& context, wpscene::ImageObject& im
                              : None<WallpaperLayerId>());
     if (! wpimgobj.visible_user.empty())
         spImgNode->SetVisibleUserBinding(ToSceneUserVisibilityBinding(wpimgobj.visible_user));
-    Vec<Arc<SceneMaterial>> image_property_materials;
-    auto                    track_image_property_material = [&](const Arc<SceneMaterial>& mat) {
+    Vec<SceneRef<SceneMaterial>> image_property_materials;
+    auto track_image_property_material = [&](const SceneRef<SceneMaterial>& mat) {
         if ((wpimgobj.color_user_key.is_empty() && wpimgobj.alpha_user_key.is_empty()) || ! mat)
             return;
         image_property_materials.push(mat.clone());
     };
-    Option<Arc<PuppetLayer>> image_puppet_layer;
+    Option<SceneRef<PuppetLayer>> image_puppet_layer;
     if (puppet.is_some() && has_bones) {
         auto span = SceneLoadSpan(context.load_bench, &SceneLoadProbeIds::image_puppet_layer);
         image_puppet_layer =
@@ -289,7 +289,7 @@ void ParseImageObjImpl(SceneLayerBuildContext& context, wpscene::ImageObject& im
     // mesh
     auto      geometry_span = SceneLoadSpan(context.load_bench, &SceneLoadProbeIds::image_geometry);
     SceneMesh effct_final_mesh {};
-    auto      spMesh              = Arc<SceneMesh>::make();
+    auto      spMesh              = SceneRef<SceneMesh>::make();
     auto&     mesh                = *spMesh;
     const array<float, 2> mapRate = Texture0UvScale(*context.scene, material, wpimgobj.nopadding);
     const bool            source_uses_framebuffer_space = hasEffect && wpimgobj.composite_layer;
@@ -420,7 +420,7 @@ void ParseImageObjImpl(SceneLayerBuildContext& context, wpscene::ImageObject& im
         shaderInfo,
         Some(ref<wpscene::Material>::from_raw_parts(&image_user_texture_fallback)),
         image_node_id,
-        wpimgobj.solid_layer ? Some(spImgNode.clone()) : None<Arc<SceneNode>>());
+        wpimgobj.solid_layer ? Some(spImgNode.clone()) : None<SceneRef<SceneNode>>());
     WireMaterialShaderValueScripts(context,
                                    spImgNode,
                                    mesh.MaterialSlots().last_mut().unwrap().get_mut(),
@@ -592,13 +592,13 @@ void ParseImageObjImpl(SceneLayerBuildContext& context, wpscene::ImageObject& im
         auto       background_camera      = scene.Camera(background_camera_name);
         if (background_camera.is_none()) return;
         // set camera to attatch effect
-        Arc<SceneCamera> layer_camera = isPassthrough
-                                            ? Arc<SceneCamera>::make(**background_camera)
-                                            : Arc<SceneCamera>::make(SceneCamera::MakeOrthographic(
-                                                  rstd::as_cast<double>(effect_extent[usize()]),
-                                                  rstd::as_cast<double>(effect_extent[usize(1)]),
-                                                  -1.0,
-                                                  1.0));
+        SceneRef<SceneCamera> layer_camera =
+            isPassthrough ? SceneRef<SceneCamera>::make(**background_camera)
+                          : SceneRef<SceneCamera>::make(SceneCamera::MakeOrthographic(
+                                rstd::as_cast<double>(effect_extent[usize()]),
+                                rstd::as_cast<double>(effect_extent[usize(1)]),
+                                -1.0,
+                                1.0));
         if (! isPassthrough) {
             // Attach the per-layer effect camera to spImgNode itself so the
             // camera follows the layer through any parent-container world
@@ -615,7 +615,7 @@ void ParseImageObjImpl(SceneLayerBuildContext& context, wpscene::ImageObject& im
                                        String::make(nodeAddr));
         if (wpimgobj.composite_layer) {
             const auto group_camera       = rstd::format("{}_group", nodeAddr);
-            auto       group_camera_owner = Arc<SceneCamera>::make(
+            auto       group_camera_owner = SceneRef<SceneCamera>::make(
                 SceneCamera::MakeOrthographic(rstd::as_cast<double>(effect_extent[usize()]),
                                               rstd::as_cast<double>(effect_extent[usize(1)]),
                                               -1.0,
@@ -631,10 +631,10 @@ void ParseImageObjImpl(SceneLayerBuildContext& context, wpscene::ImageObject& im
         const auto effect_composite = scene.NodeResourceKey(image_node_id, "layer_composite"_str);
         // set image effect
         auto imgEffectLayer =
-            Arc<SceneNodeLayer>::make(spImgNode.as_ptr(),
-                                      rstd::as_cast<float>(effect_extent[usize()]),
-                                      rstd::as_cast<float>(effect_extent[usize(1)]),
-                                      effect_composite);
+            SceneRef<SceneNodeLayer>::make(spImgNode.as_ptr(),
+                                           rstd::as_cast<float>(effect_extent[usize()]),
+                                           rstd::as_cast<float>(effect_extent[usize(1)]),
+                                           effect_composite);
         image_effect_layer = imgEffectLayer.as_ptr().as_raw_ptr();
         {
             imgEffectLayer->SetRequiresSourceDraw(parse_geometry.requires_source_draw);
@@ -692,8 +692,8 @@ void ParseImageObjImpl(SceneLayerBuildContext& context, wpscene::ImageObject& im
 
         auto make_internal_passthrough =
             [&](ref<str> input, SceneEffectTarget output, ref<str> name) {
-                Option<Arc<SceneImageEffect>> result;
-                wpscene::Material             passthrough_mat;
+                Option<SceneRef<SceneImageEffect>> result;
+                wpscene::Material                  passthrough_mat;
                 auto json = LoadJsonFile(vfs, "/assets/materials/util/effectpassthrough.json"_str);
                 if (! json || ! passthrough_mat.FromJson(*json)) {
                     rstd_error("parse effectpassthrough.json failed for '{}'", wpimgobj.name);
@@ -704,7 +704,7 @@ void ParseImageObjImpl(SceneLayerBuildContext& context, wpscene::ImageObject& im
                 else
                     passthrough_mat.textures[usize()] = rstd::into(input);
 
-                auto node = Arc<SceneNode>::make();
+                auto node = SceneRef<SceneNode>::make();
                 context.TrackCreatedNode(node);
                 ShaderInfo shader_info;
                 shader_info.baseConstSvs = NeutralColorUniforms(baseConstSvs.clone());
@@ -733,7 +733,7 @@ void ParseImageObjImpl(SceneLayerBuildContext& context, wpscene::ImageObject& im
                 material            = rstd::move(material_build.material);
                 shader_info         = rstd::move(material_build.shader_info);
                 LoadConstvalue(context, material, passthrough_mat, shader_info);
-                auto mesh = Arc<SceneMesh>::make();
+                auto mesh = SceneRef<SceneMesh>::make();
                 mesh->AddMaterial(rstd::move(material));
                 RegisterMaterialBindings(*context.scene,
                                          mesh->MaterialSlots().first_mut().unwrap().get_mut(),
@@ -750,7 +750,7 @@ void ParseImageObjImpl(SceneLayerBuildContext& context, wpscene::ImageObject& im
                 scene.RegisterNode(*node);
                 SetUniformConfig(context, node, rstd::move(uniform_config));
 
-                result          = Some(Arc<SceneImageEffect>::make());
+                result          = Some(SceneRef<SceneImageEffect>::make());
                 (*result)->name = rstd::into(name);
                 (*result)->AddNode(SceneImageEffectNode {
                     .output    = rstd::move(output),
@@ -779,9 +779,9 @@ void ParseImageObjImpl(SceneLayerBuildContext& context, wpscene::ImageObject& im
                     imgEffectLayer->AddEffect(*pre_blend_copy);
                 }
             }
-            Arc<SceneImageEffect> imgEffect = Arc<SceneImageEffect>::make();
-            imgEffect->name                 = rstd::into(wpeffobj.name.as_str());
-            imgEffect->runtime_visible      = wpeffobj.visible;
+            SceneRef<SceneImageEffect> imgEffect = SceneRef<SceneImageEffect>::make();
+            imgEffect->name                      = rstd::into(wpeffobj.name.as_str());
+            imgEffect->runtime_visible           = wpeffobj.visible;
             const auto effect_id =
                 scene.RegisterEffect(image_node_id, *imgEffectLayer, imgEffect.clone());
             if (! wpeffobj.visible_user.empty()) {
@@ -917,7 +917,7 @@ void ParseImageObjImpl(SceneLayerBuildContext& context, wpscene::ImageObject& im
                 if (wpmat.textures[usize()].is_empty()) {
                     wpmat.textures[usize(0)] = rstd::into(inRT);
                 }
-                auto spEffNode = Arc<SceneNode>::make();
+                auto spEffNode = SceneRef<SceneNode>::make();
                 context.TrackCreatedNode(spEffNode);
                 scene.RegisterNode(*spEffNode);
                 ShaderInfo wpEffShaderInfo;
@@ -955,7 +955,7 @@ void ParseImageObjImpl(SceneLayerBuildContext& context, wpscene::ImageObject& im
                 // load glname from alias and load to constvalue
                 LoadEffectConstvalue(
                     context, material, wpmat, wpEffShaderInfo, &final_quad_shader_values);
-                auto spMesh = Arc<SceneMesh>::make();
+                auto spMesh = SceneRef<SceneMesh>::make();
                 {
                     svData.effect_projection_node = Some(spImgNode.clone());
                     svData.effect_projection_size = { rstd::as_cast<float>(effect_extent[usize()]),
@@ -1152,8 +1152,8 @@ void ParseImageObjImpl(SceneLayerBuildContext& context, wpscene::ImageObject& im
                     else
                         passthrough_mat.textures[usize()] = effect_composite.clone();
 
-                    auto finalEffect = Arc<SceneImageEffect>::make();
-                    auto spFinalNode = Arc<SceneNode>::make();
+                    auto finalEffect = SceneRef<SceneImageEffect>::make();
+                    auto spFinalNode = SceneRef<SceneNode>::make();
                     context.TrackCreatedNode(spFinalNode);
 
                     ShaderInfo wpFinalShaderInfo;
@@ -1180,7 +1180,7 @@ void ParseImageObjImpl(SceneLayerBuildContext& context, wpscene::ImageObject& im
                         finalMaterial     = rstd::move(final_build.material);
                         wpFinalShaderInfo = rstd::move(final_build.shader_info);
                         LoadConstvalue(context, finalMaterial, passthrough_mat, wpFinalShaderInfo);
-                        auto spFinalMesh = Arc<SceneMesh>::make();
+                        auto spFinalMesh = SceneRef<SceneMesh>::make();
                         spFinalMesh->AddMaterial(rstd::move(finalMaterial));
                         RegisterMaterialBindings(
                             *context.scene,

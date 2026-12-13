@@ -81,7 +81,7 @@ void BuildBloomPostProcess(SceneParseContext& context, fs::VFS& vfs,
         ShaderInfo wpShaderInfo;
         wpShaderInfo.baseConstSvs = context.layer_resources->global_base_uniforms.clone();
 
-        auto                   pp_node = Arc<SceneNode>::make();
+        auto                   pp_node = SceneRef<SceneNode>::make();
         SceneMaterial          material;
         UniformNodeConfigDraft svData;
         auto material_result = BuildMaterial(vfs,
@@ -101,7 +101,7 @@ void BuildBloomPostProcess(SceneParseContext& context, fs::VFS& vfs,
         wpShaderInfo        = rstd::move(material_build.shader_info);
         LoadConstvalue(context, material, wpmat, wpShaderInfo);
 
-        auto pp_mesh = Arc<SceneMesh>::make();
+        auto pp_mesh = SceneRef<SceneMesh>::make();
         pp_mesh->ChangeMeshDataFrom(*scene.DefaultEffectMesh());
         pp_mesh->AddMaterial(rstd::move(material));
         RegisterMaterialBindings(

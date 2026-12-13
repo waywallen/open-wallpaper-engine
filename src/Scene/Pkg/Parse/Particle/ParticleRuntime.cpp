@@ -385,12 +385,11 @@ void ParticleSpawnPipeline::Initialize(ParticleSpawnColumns&          columns,
     columns.velocities.Set(index, (basis * columns.velocities[index].cast<double>()).cast<float>());
 }
 
-ParticleSubSystem::ParticleSubSystem(Scene& scene, Arc<SceneMesh> mesh, u32 max_count, f64 rate,
-                                     u32 max_instance_count, f64 probability, SpawnType spawn_type,
-                                     ParticleAnimationSpec animation_spec,
-                                     ParticleFollowAnchor follow_anchor, u32 trail_length,
-                                     f64 trail_duration, f64 start_time, bool world_space,
-                                     Option<Arc<ParticleTrailUniformState>> trail_uniform_state)
+ParticleSubSystem::ParticleSubSystem(
+    Scene& scene, owe::SceneRef<SceneMesh> mesh, u32 max_count, f64 rate, u32 max_instance_count,
+    f64 probability, SpawnType spawn_type, ParticleAnimationSpec animation_spec,
+    ParticleFollowAnchor follow_anchor, u32 trail_length, f64 trail_duration, f64 start_time,
+    bool world_space, Option<owe::SceneRef<ParticleTrailUniformState>> trail_uniform_state)
     : m_scene(scene),
       m_mesh(rstd::move(mesh)),
       m_attributes(ParticleAttributes::Register(m_schema_builder)),

@@ -16,7 +16,7 @@ using namespace rstd::literals;
 namespace tex = vrento::texture;
 
 struct TextureRuntimeProbe {
-    auto Pump(vrento::vulkan::TextureContext&, double)
+    auto Pump(vrento::vulkan::TextureContext&, double) const
         -> rstd::Result<rstd::empty, vrento::resource::ResourceError> {
         return rstd::Ok(rstd::empty {});
     }
@@ -28,7 +28,7 @@ namespace rstd
 template<>
 struct Impl<owe::resource_registry::TextureProducer, TextureRuntimeProbe>
     : ImplBase<TextureRuntimeProbe> {
-    auto Pump(vrento::vulkan::TextureContext& context, double seconds)
+    auto Pump(vrento::vulkan::TextureContext& context, double seconds) const
         -> Result<empty, vrento::resource::ResourceError> {
         return this->self().Pump(context, seconds);
     }
@@ -94,7 +94,7 @@ struct BufferBackend {
         return rstd::Ok(owe::vulkan::BufferAllocation {});
     }
 
-    auto QueueBufferWrite(rstd::mut_ref<owe::vulkan::BufferAllocation>, rstd::slice<rstd::u8> bytes,
+    auto QueueBufferWrite(rstd::ref<owe::vulkan::BufferAllocation>, rstd::slice<rstd::u8> bytes,
                           VkDeviceSize)
         -> rstd::Result<owe::vulkan::BufferUploadTicket, vrento::vulkan::BackendError> {
         ++writes;
@@ -105,7 +105,7 @@ struct BufferBackend {
         ++next_ticket;
         return rstd::Ok(owe::vulkan::BufferUploadTicket { .value = next_ticket });
     }
-    auto QueueBufferZero(rstd::mut_ref<owe::vulkan::BufferAllocation> allocation)
+    auto QueueBufferZero(rstd::ref<owe::vulkan::BufferAllocation> allocation)
         -> rstd::Result<owe::vulkan::BufferUploadTicket, vrento::vulkan::BackendError> {
         ++zeros;
         return QueueBufferWrite(allocation, {}, 0);
@@ -130,8 +130,8 @@ struct TextureLoader {
     auto LoadTexture(rstd::ref<rstd::str> key) const
         -> rstd::Result<rstd::sync::Arc<vrento::Image>, owe::resource::ResourceError> {
         loads->fetch_add(1, std::memory_order_relaxed);
-        auto image = rstd::sync::Arc<vrento::Image>::make();
-        image->key = rstd::into(key);
+        auto image                    = rstd::sync::Arc<vrento::Image>::make();
+        image.get_mut().unwrap()->key = rstd::into(key);
         return rstd::Ok(rstd::move(image));
     }
 };
@@ -314,26 +314,26 @@ struct TextureCommandLog {
 };
 
 struct TextureCommands {
-    rstd::sync::Arc<TextureCommandLog> log = rstd::sync::Arc<TextureCommandLog>::make();
+    TextureCommandLog                                           log;
     rstd::vec::Vec<rstd::boxed::Box<rstd::dyn<rstd::any::Any>>> retained;
 
     auto Upload(tex::TextureUpload upload) -> rstd::Result<rstd::empty, tex::Error> {
         auto checked = tex::validate_upload(upload);
         if (checked.is_err()) return rstd::Err(checked.unwrap_err());
-        log->uploads.push(rstd::move(upload));
+        log.uploads.push(rstd::move(upload));
         return rstd::Ok(rstd::empty {});
     }
     auto UseTexture(tex::TextureAccess access) -> rstd::Result<rstd::empty, tex::Error> {
         if (! access.view.valid() || ! access.view.permits(tex::writes(access.access)))
             return rstd::Err(tex::Error { tex::ErrorKind::Invalid });
-        log->accesses.push(rstd::move(access));
+        log.accesses.push(rstd::move(access));
         return rstd::Ok(rstd::empty {});
     }
     auto UseSampledView(tex::TextureViewRef view, tex::SamplerRef sampler, tex::Stages stages)
         -> rstd::Result<rstd::empty, tex::Error> {
         if (! sampler.valid()) return rstd::Err(tex::Error { tex::ErrorKind::Invalid });
         auto used = UseTexture({ rstd::move(view), tex::Access::Sampled, stages });
-        if (used.is_ok()) log->samplers.push(rstd::move(sampler));
+        if (used.is_ok()) log.samplers.push(rstd::move(sampler));
         return used;
     }
     void Retain(rstd::boxed::Box<rstd::dyn<rstd::any::Any>> owner) {
@@ -344,14 +344,14 @@ struct TextureCommands {
     }
     auto Wait(tex::SubmissionToken completion, tex::Stages)
         -> rstd::Result<rstd::empty, tex::Error> {
-        log->waits.push(rstd::move(completion));
+        log.waits.push(rstd::move(completion));
         return rstd::Ok(rstd::empty {});
     }
 };
 
 struct SubmissionProgress {
-    tex::Serial submitted {};
-    tex::Serial completed {};
+    mutable std::atomic<tex::Serial> submitted {};
+    mutable std::atomic<tex::Serial> completed {};
 };
 
 struct SubmissionDependency {
@@ -1101,7 +1101,7 @@ TEST(BufferRegistry, UpdatesDynamicContentWithoutReplacingItsPlannedCapacity) {
     EXPECT_EQ(upload_backend.writes, rstd::usize(2));
     auto physical = registry.Resolve(buffer.resource);
     ASSERT_TRUE(physical.is_some());
-    EXPECT_EQ((**physical).source_generation, rstd::u64(2));
+    EXPECT_EQ((**physical).content_state().source_generation, rstd::u64(2));
 
     request.content_version = rstd::u64(7);
     content[rstd::usize()]  = rstd::u8(4);
@@ -1115,7 +1115,7 @@ TEST(BufferRegistry, UpdatesDynamicContentWithoutReplacingItsPlannedCapacity) {
     EXPECT_EQ(upload_backend.writes, rstd::usize(3));
     physical = registry.Resolve(buffer.resource);
     ASSERT_TRUE(physical.is_some());
-    EXPECT_EQ((**physical).source_generation, rstd::u64(3));
+    EXPECT_EQ((**physical).content_state().source_generation, rstd::u64(3));
 }
 
 TEST(BufferRegistry, ReusesPhysicalAllocationAcrossPreparedContentVersions) {
@@ -1208,7 +1208,7 @@ TEST(BufferRegistry, UploadsReplacementSourceWithMatchingVersionAndCapacity) {
         ASSERT_TRUE(changed.is_ok());
         EXPECT_EQ(changed->resource, prepared.resource);
         EXPECT_EQ(changed->physical.as_ptr().as_raw_ptr(), prepared.physical.as_ptr().as_raw_ptr());
-        EXPECT_EQ(changed->physical->source_identity, request.content_identity);
+        EXPECT_EQ(changed->physical->content_state().source_identity, request.content_identity);
         auto writes = backend.writes;
         ASSERT_TRUE(
             registry.Ensure(request.clone(), content.as_slice(), buffer_backend.as_mut_ref())
@@ -1358,10 +1358,10 @@ TEST(BufferRegistry, LoadsOnlyMissingVersionsAndRetriesFailedUploads) {
     definition               = definition.with_definition(rstd::move(changed));
     backend.fail_write       = true;
     EXPECT_TRUE(prepare(definition).is_err());
-    EXPECT_EQ(first.physical->source_identity, rstd::u64(5));
+    EXPECT_EQ(first.physical->content_state().source_identity, rstd::u64(5));
     backend.fail_write = false;
     EXPECT_TRUE(prepare(definition).is_ok());
-    EXPECT_EQ(first.physical->source_identity, rstd::u64(6));
+    EXPECT_EQ(first.physical->content_state().source_identity, rstd::u64(6));
     EXPECT_EQ(backend.allocations, rstd::usize(1));
     EXPECT_EQ(provider.loads, rstd::usize(4));
     provider.fail = true;

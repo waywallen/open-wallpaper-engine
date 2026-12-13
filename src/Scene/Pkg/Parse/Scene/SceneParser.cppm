@@ -52,7 +52,7 @@ struct SceneParseOptions {
 
 struct ParsedScene {
     Box<Scene>               scene;
-    Arc<UniformRuntimeInput> runtime_input;
+    Box<UniformRuntimeInput> runtime_input;
 };
 
 class SceneParser {

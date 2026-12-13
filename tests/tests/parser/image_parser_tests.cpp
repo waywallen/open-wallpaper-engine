@@ -139,8 +139,8 @@ public:
         }
 
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        auto image          = Arc<owe::Image>::make();
-        image->content->key = rstd::into(name);
+        auto image                                                = Arc<owe::Image>::make();
+        image.get_mut().unwrap()->content.get_mut().unwrap()->key = rstd::into(name);
         m_active.fetch_sub(1);
         return Ok(rstd::move(image));
     }
@@ -175,8 +175,8 @@ public:
                 .message = String::make("bad image"_str),
             });
         }
-        auto image          = Arc<owe::Image>::make();
-        image->content->key = rstd::into(name);
+        auto image                                                = Arc<owe::Image>::make();
+        image.get_mut().unwrap()->content.get_mut().unwrap()->key = rstd::into(name);
         return Ok(rstd::move(image));
     }
 
@@ -405,11 +405,11 @@ struct TextureReadGate {
 
     explicit TextureReadGate(Vec<u8> data): bytes(rstd::move(data)) {}
 
-    void Arm(usize fail_on_read = usize()) {
+    void Arm(usize fail_on_read = usize()) const {
         auto state = fields.lock().unwrap();
         *state     = Fields { .armed = true, .fail_on_read = fail_on_read };
     }
-    bool WaitUntilEntered() {
+    bool WaitUntilEntered() const {
         auto state = fields.lock().unwrap();
         return ! changed
                      .wait_timeout_while(state,
@@ -419,7 +419,7 @@ struct TextureReadGate {
                                          })
                      .timed_out();
     }
-    void Release(bool fail = false) {
+    void Release(bool fail = false) const {
         auto state      = fields.lock().unwrap();
         state->fail     = fail;
         state->released = true;
@@ -1296,8 +1296,8 @@ TEST(ImageParser, TextureHeaderExposesFourthPackedComponent) {
 TEST(ImageParser, SceneBatchPreservesRuntimeParserAndErrorPositions) {
     owe::Scene scene;
     scene.SetImageParser(rstd::sync::Arc<dyn<owe::IImageParser>>::make(MixedImageParser {}));
-    auto runtime          = Arc<owe::Image>::make();
-    runtime->content->key = "runtime-value"_Str;
+    auto runtime                                                = Arc<owe::Image>::make();
+    runtime.get_mut().unwrap()->content.get_mut().unwrap()->key = "runtime-value"_Str;
     scene.RegisterRuntimeImage(String::make("runtime"_str), runtime.clone());
 
     Vec<String> names;
@@ -1319,8 +1319,8 @@ TEST(ImageParser, SceneBatchPreservesRuntimeParserAndErrorPositions) {
 
 TEST(ImageParser, CapturedSourceRetainsOldRuntimeImageAndParser) {
     Option<Arc<owe::SceneImageSource>> source;
-    auto                               original = Arc<owe::Image>::make();
-    original->content->key                      = "original"_Str;
+    auto                               original                  = Arc<owe::Image>::make();
+    original.get_mut().unwrap()->content.get_mut().unwrap()->key = "original"_Str;
     {
         owe::Scene scene;
         scene.SetImageParser(Arc<dyn<owe::IImageParser>>::make(MixedImageParser {}));

@@ -12,19 +12,19 @@ using rstd::sync::Arc;
 using rstd::sync::atomic::Atomic;
 using rstd::sync::atomic::Ordering;
 
-bool SceneSoundMountState::IsCanceled() {
+bool SceneSoundMountState::IsCanceled() const {
     auto state = m_state.lock().unwrap_unchecked();
     return state->canceled;
 }
 
-bool SceneSoundMountState::Attach(wavsen::audio::SoundStreamId id) {
+bool SceneSoundMountState::Attach(wavsen::audio::SoundStreamId id) const {
     auto state = m_state.lock().unwrap_unchecked();
     if (state->canceled || state->id.is_some()) return false;
     state->id = Some(id);
     return true;
 }
 
-auto SceneSoundMountState::Cancel() -> Option<wavsen::audio::SoundStreamId> {
+auto SceneSoundMountState::Cancel() const -> Option<wavsen::audio::SoundStreamId> {
     auto state      = m_state.lock().unwrap_unchecked();
     state->canceled = true;
     return state->id.take();
@@ -76,17 +76,17 @@ public:
     SoundControl(Arc<SoundState> state, Option<Arc<SoundLease>> lease)
         : m_state(rstd::move(state)), m_lease(rstd::move(lease)) {}
 
-    void Play() {
+    void Play() const {
         m_state->playing.store(true, Ordering::Release);
         m_state->play_seq.fetch_add(u32(1), Ordering::AcqRel);
     }
-    void Stop() {
+    void Stop() const {
         m_state->playing.store(false, Ordering::Release);
         m_state->stop_seq.fetch_add(u32(1), Ordering::AcqRel);
     }
-    void Pause() { m_state->playing.store(false, Ordering::Release); }
+    void Pause() const { m_state->playing.store(false, Ordering::Release); }
     bool IsPlaying() const { return m_state->playing.load(Ordering::Acquire); }
-    void SetVolume(float volume) {
+    void SetVolume(float volume) const {
         m_state->volume.store(f32(volume).clamp(f32(), f32(1.0f)), Ordering::Release);
     }
 

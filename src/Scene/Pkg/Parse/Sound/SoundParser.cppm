@@ -18,9 +18,9 @@ using SceneSoundPosition        = rstd::sync::Mutex<array<float, 3>>;
 
 class SceneSoundMountState {
 public:
-    bool IsCanceled();
-    bool Attach(wavsen::audio::SoundStreamId);
-    auto Cancel() -> rstd::Option<wavsen::audio::SoundStreamId>;
+    bool IsCanceled() const;
+    bool Attach(wavsen::audio::SoundStreamId) const;
+    auto Cancel() const -> rstd::Option<wavsen::audio::SoundStreamId>;
 
 private:
     struct State {

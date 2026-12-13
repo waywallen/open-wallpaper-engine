@@ -81,12 +81,13 @@ struct AnimationTexture {
 namespace rstd
 {
 template<>
-struct Impl<owe::video::MediaTextureProducer, owe::video::AnimationTexture>
-    : ImplBase<owe::video::AnimationTexture> {
-    auto Pump(TextureContext& context, double seconds) -> Result<bool, owe::video::MediaError> {
-        return self().Pump(context, seconds);
+struct Impl<owe::video::MediaTextureProducer, Box<sync::Mutex<owe::video::AnimationTexture>>>
+    : ImplBase<Box<sync::Mutex<owe::video::AnimationTexture>>> {
+    auto Pump(TextureContext& context, double seconds) const
+        -> Result<bool, owe::video::MediaError> {
+        return self()->lock().unwrap()->Pump(context, seconds);
     }
-    auto ContentRevision() const -> u64 { return self().revision; }
+    auto ContentRevision() const -> u64 { return self()->lock().unwrap()->revision; }
     auto SourceKind() const -> owe::video::MediaSourceKind {
         return owe::video::MediaSourceKind::Animation;
     }
@@ -116,8 +117,9 @@ auto PrepareAnimation(TextureContext& context, const vrento::Image& image,
     if (sampler.is_err()) return Err(MediaError::texture(sampler.unwrap_err()));
     Vec<tex::TextureUpload> uploads;
     uploads.push(rstd_try(FrameUpload(*view, rstd::move(*frame))));
-    auto producer = Arc<dyn<MediaTextureProducer>>::make(
-        AnimationTexture { rstd::move(animation), *view, *sampler });
+    auto producer =
+        Arc<dyn<MediaTextureProducer>>::make(Box<rstd::sync::Mutex<AnimationTexture>>::make(
+            AnimationTexture { rstd::move(animation), *view, *sampler }));
     rstd_debug("prepared RGBA animation {}", image.key);
     return Ok(PreparedMediaTexture { *view, *sampler, rstd::move(uploads), rstd::move(producer) });
 }

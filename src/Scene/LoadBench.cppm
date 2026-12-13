@@ -159,14 +159,13 @@ public:
     }
     auto output_path() const noexcept -> ref<rstd::path::Path> { return m_output_path.as_path(); }
 
-    void add_preload_batch(rstd::bench::probe::ProbeBatch batch) {
-        m_preload_batches.push(rstd::move(batch));
+    void add_preload_batch(rstd::bench::probe::ProbeBatch batch) const {
+        m_preload_batches.lock().unwrap()->push(rstd::move(batch));
     }
 
-    auto take_preload_batches() -> Vec<rstd::bench::probe::ProbeBatch> {
-        auto batches      = rstd::move(m_preload_batches);
-        m_preload_batches = Vec<rstd::bench::probe::ProbeBatch>::make();
-        return batches;
+    auto take_preload_batches() const -> Vec<rstd::bench::probe::ProbeBatch> {
+        auto batches = m_preload_batches.lock().unwrap();
+        return rstd::exchange(*batches, Vec<rstd::bench::probe::ProbeBatch>::make());
     }
 
 private:
@@ -183,12 +182,12 @@ public:
           m_run_id(run_id),
           m_preload_batches(Vec<rstd::bench::probe::ProbeBatch>::make()) {}
 
-    rstd::path::PathBuf                  m_output_path;
-    SceneLoadProbeIds                    m_ids;
-    Arc<rstd::bench::probe::ProbeSchema> m_schema;
-    rstd::bench::probe::ProbeSession     m_session;
-    u64                                  m_run_id;
-    Vec<rstd::bench::probe::ProbeBatch>  m_preload_batches;
+    rstd::path::PathBuf                                    m_output_path;
+    SceneLoadProbeIds                                      m_ids;
+    Arc<rstd::bench::probe::ProbeSchema>                   m_schema;
+    rstd::bench::probe::ProbeSession                       m_session;
+    u64                                                    m_run_id;
+    rstd::sync::Mutex<Vec<rstd::bench::probe::ProbeBatch>> m_preload_batches;
 };
 
 auto CreateSceneLoadBench(ref<str> output_path) -> Option<SceneLoadBenchHandle>;

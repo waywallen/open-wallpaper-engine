@@ -1,5 +1,6 @@
 #include <rstd/macro.hpp>
 #include <rstd/test/gtest.hpp>
+#include <atomic>
 #include <unistd.h>
 import rstd;
 import rstd.test;
@@ -25,10 +26,10 @@ namespace
 namespace vk  = vrento::vulkan;
 namespace tex = vrento::texture;
 struct OutputCounts {
-    unsigned                          acquired {}, submitted {}, aborted {};
-    unsigned                          width { 64 }, height { 64 };
-    bool                              reject_next {};
-    vrento::FrameSurfaceAcquireStatus acquire_status {
+    mutable std::atomic<unsigned>                          acquired {}, submitted {}, aborted {};
+    mutable std::atomic<unsigned>                          width { 64 }, height { 64 };
+    mutable std::atomic<bool>                              reject_next {};
+    mutable std::atomic<vrento::FrameSurfaceAcquireStatus> acquire_status {
         vrento::FrameSurfaceAcquireStatus::Acquired
     };
 };
@@ -86,8 +87,8 @@ public:
         lease.initial_layout       = defined_ ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_UNDEFINED;
         lease.initial_queue_family = lease.final_queue_family =
             session_.device().graphics_queue().family_index;
-        lease.final_layout = rstd::exchange(counts_->reject_next, false) ? VK_IMAGE_LAYOUT_UNDEFINED
-                                                                         : VK_IMAGE_LAYOUT_GENERAL;
+        lease.final_layout = counts_->reject_next.exchange(false) ? VK_IMAGE_LAYOUT_UNDEFINED
+                                                                  : VK_IMAGE_LAYOUT_GENERAL;
         return { .status     = vrento::FrameSurfaceAcquireStatus::Acquired,
                  .lease      = lease,
                  .completion = MakeCompletionCapability(identity) };
@@ -680,8 +681,8 @@ TEST(RenderOutput, IgnoresInactiveSamplerContentsAndFeedback) {
         EXPECT_EQ(data[center + usize(1)], u8());
         EXPECT_EQ(data[center + usize(2)], u8());
     }
-    EXPECT_EQ(counts->submitted, 3u);
-    EXPECT_EQ(counts->aborted, 0u);
+    EXPECT_EQ(counts->submitted.load(), 3u);
+    EXPECT_EQ(counts->aborted.load(), 0u);
     renderer.destroy();
     EXPECT_EQ(queue.session().validation_errors(), 0u);
 }

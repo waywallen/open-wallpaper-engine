@@ -97,9 +97,9 @@ struct EngineHostState {
     JSValue default_layer { JS_UNDEFINED };
     JSValue default_scene { JS_UNDEFINED };
     // Keep layer identity stable for thisLayer/getLayer/enumerateLayers comparisons.
-    HashMap<owe::SceneNode*, JSValue>               layer_objects;
-    HashMap<owe::SceneNode*, Arc<ScriptLayerState>> layer_states;
-    HashSet<owe::SceneNode*>                        script_layers;
+    HashMap<owe::SceneNode*, JSValue>                         layer_objects;
+    HashMap<owe::SceneNode*, owe::SceneRef<ScriptLayerState>> layer_states;
+    HashSet<owe::SceneNode*>                                  script_layers;
     // Keep registered queries enabled even when the scene has no wallpaper layers.
     bool registered_layer_queries { false };
     // engine.setTimeout / setInterval queue. Swept once per frame in
@@ -115,13 +115,13 @@ struct EngineHostState {
     PathBuf                         ls_path;
     // Set around every init/update/cursor invocation so host callbacks can
     // resolve the owning field binding.
-    FieldScript*                                       active_field_script { nullptr };
-    Option<Arc<owe::SceneAnimationPlayback>>           active_animation;
-    Vec<String>                                        pending_registered_assets;
-    Option<JsRuntime::LayerFactory>                    layer_factory;
-    Option<JsRuntime::LayerConfigFactory>              layer_config_factory;
-    Option<JsRuntime::ModelLayerFactory>               model_layer_factory;
-    HashMap<owe::SceneNode*, Arc<owe::SceneModelData>> layer_models;
+    FieldScript*                                                 active_field_script { nullptr };
+    Option<owe::SceneRef<owe::SceneAnimationPlayback>>           active_animation;
+    Vec<String>                                                  pending_registered_assets;
+    Option<JsRuntime::LayerFactory>                              layer_factory;
+    Option<JsRuntime::LayerConfigFactory>                        layer_config_factory;
+    Option<JsRuntime::ModelLayerFactory>                         model_layer_factory;
+    HashMap<owe::SceneNode*, owe::SceneRef<owe::SceneModelData>> layer_models;
     struct TextHooks {
         JsRuntime::TextGetter getter;
         JsRuntime::TextSetter setter;
@@ -183,14 +183,14 @@ public:
     }
 
 private:
-    JSContext*                               ctx { nullptr };
-    EngineHostState&                         host;
-    FieldScript*                             active_field_script { nullptr };
-    Option<Arc<owe::SceneAnimationPlayback>> active_animation;
-    JSValue                                  global { JS_UNDEFINED };
-    JSValue                                  this_layer { JS_UNDEFINED };
-    JSValue                                  this_object { JS_UNDEFINED };
-    JSValue                                  this_scene { JS_UNDEFINED };
+    JSContext*                                         ctx { nullptr };
+    EngineHostState&                                   host;
+    FieldScript*                                       active_field_script { nullptr };
+    Option<owe::SceneRef<owe::SceneAnimationPlayback>> active_animation;
+    JSValue                                            global { JS_UNDEFINED };
+    JSValue                                            this_layer { JS_UNDEFINED };
+    JSValue                                            this_object { JS_UNDEFINED };
+    JSValue                                            this_scene { JS_UNDEFINED };
 };
 
 rstd::uint32_t NormalizeAudioResolution(int32_t requested) {
@@ -218,17 +218,17 @@ bool HasAudioBuffers(const EngineHostState& host) {
 // ---------------------------------------------------------------------------
 
 struct VideoEndedCallback {
-    Arc<VideoPlaybackState>       playback;
-    Option<Arc<ScriptLayerState>> target;
-    VideoPlaybackEndState         seen;
-    JSValue                       function { JS_UNDEFINED };
+    Arc<VideoPlaybackState>                 playback;
+    Option<owe::SceneRef<ScriptLayerState>> target;
+    VideoPlaybackEndState                   seen;
+    JSValue                                 function { JS_UNDEFINED };
 };
 
 struct AnimationEndedCallback {
-    Arc<SceneAnimationPlayback>   playback;
-    Option<Arc<ScriptLayerState>> target;
-    u64                           seen;
-    JSValue                       function { JS_UNDEFINED };
+    owe::SceneRef<SceneAnimationPlayback>   playback;
+    Option<owe::SceneRef<ScriptLayerState>> target;
+    u64                                     seen;
+    JSValue                                 function { JS_UNDEFINED };
 };
 
 struct FieldScript::Impl {
@@ -258,23 +258,23 @@ struct FieldScript::Impl {
     // Layer-B: the SceneNode this script's `thisLayer` resolves to. Null →
     // fall back to the generic JS stub. `wrapped_layer` caches the JSValue
     // wrapper so per-frame swap doesn't reallocate.
-    owe::SceneNode*                          node { nullptr };
-    JSValue                                  wrapped_layer { JS_UNDEFINED };
-    JSValue                                  wrapped_object { JS_UNDEFINED };
-    String                                   property;
-    Option<CString>                          property_name;
-    ScriptPropertyObjectKind                 object_kind { ScriptPropertyObjectKind::Layer };
-    bool                                     has_cursor_events { false };
-    bool                                     cursor_inside { false };
-    rstd::uint32_t                           cursor_pressed_buttons { 0 };
-    Option<Arc<owe::SceneAnimationPlayback>> animation;
-    Option<Arc<owe::SceneAnimationLayer>>    animation_layer;
-    Vec<String>                              registered_assets;
-    String                                   workshop_id;
+    owe::SceneNode*          node { nullptr };
+    JSValue                  wrapped_layer { JS_UNDEFINED };
+    JSValue                  wrapped_object { JS_UNDEFINED };
+    String                   property;
+    Option<CString>          property_name;
+    ScriptPropertyObjectKind object_kind { ScriptPropertyObjectKind::Layer };
+    bool                     has_cursor_events { false };
+    bool                     cursor_inside { false };
+    rstd::uint32_t           cursor_pressed_buttons { 0 };
+    Option<owe::SceneRef<owe::SceneAnimationPlayback>> animation;
+    Option<owe::SceneRef<owe::SceneAnimationLayer>>    animation_layer;
+    Vec<String>                                        registered_assets;
+    String                                             workshop_id;
 };
 
 auto ScriptBindingContext::ForLayer(owe::SceneNode* layer, ref<str> property,
-                                    Option<Arc<owe::SceneAnimationPlayback>> animation)
+                                    Option<owe::SceneRef<owe::SceneAnimationPlayback>> animation)
     -> ScriptBindingContext {
     ScriptBindingContext context(layer);
     context.property  = String::make(property);
@@ -290,17 +290,17 @@ auto ScriptBindingContext::ForParticleInstance(owe::SceneNode* layer, ref<str> p
 }
 
 auto ScriptBindingContext::ForAnimationLayer(owe::SceneNode* layer, ref<str> property,
-                                             Arc<owe::SceneAnimationPlayback> animation)
+                                             owe::SceneRef<owe::SceneAnimationPlayback> animation)
     -> ScriptBindingContext {
     auto context        = ForLayer(layer, property, Some(rstd::move(animation)));
     context.object_kind = ScriptPropertyObjectKind::AnimationLayer;
     return context;
 }
 
-auto ScriptBindingContext::ForAnimationLayer(owe::SceneNode* layer, ref<str> property,
-                                             Arc<owe::SceneAnimationLayer> animation_layer,
-                                             Option<Arc<owe::SceneAnimationPlayback>> animation)
-    -> ScriptBindingContext {
+auto ScriptBindingContext::ForAnimationLayer(
+    owe::SceneNode* layer, ref<str> property,
+    owe::SceneRef<owe::SceneAnimationLayer>            animation_layer,
+    Option<owe::SceneRef<owe::SceneAnimationPlayback>> animation) -> ScriptBindingContext {
     auto context            = ForLayer(layer, property, rstd::move(animation));
     context.object_kind     = ScriptPropertyObjectKind::AnimationLayer;
     context.animation_layer = Some(rstd::move(animation_layer));
@@ -308,8 +308,8 @@ auto ScriptBindingContext::ForAnimationLayer(owe::SceneNode* layer, ref<str> pro
 }
 
 auto ScriptBindingContext::ForEffect(owe::SceneNode* layer, owe::SceneImageEffectRef effect,
-                                     ref<str>                                 property,
-                                     Option<Arc<owe::SceneAnimationPlayback>> animation)
+                                     ref<str>                                           property,
+                                     Option<owe::SceneRef<owe::SceneAnimationPlayback>> animation)
     -> ScriptBindingContext {
     auto context        = ForLayer(layer, property, rstd::move(animation));
     context.object_kind = ScriptPropertyObjectKind::Effect;
@@ -318,8 +318,8 @@ auto ScriptBindingContext::ForEffect(owe::SceneNode* layer, owe::SceneImageEffec
 }
 
 auto ScriptBindingContext::ForMaterial(owe::SceneNode* layer, owe::SceneMaterial* material,
-                                       ref<str>                                 property,
-                                       Option<Arc<owe::SceneAnimationPlayback>> animation)
+                                       ref<str>                                           property,
+                                       Option<owe::SceneRef<owe::SceneAnimationPlayback>> animation)
     -> ScriptBindingContext {
     auto context        = ForLayer(layer, property, rstd::move(animation));
     context.object_kind = ScriptPropertyObjectKind::Material;
@@ -1065,14 +1065,14 @@ static JSClassID s_material_class_id          = 0;
 static JSClassID s_particle_instance_class_id = 0;
 
 struct LayerHandle {
-    EngineHostState*              host { nullptr };
-    Option<Arc<ScriptLayerState>> state;
-    String                        name;
-    bool                          property_object { false };
+    EngineHostState*                        host { nullptr };
+    Option<owe::SceneRef<ScriptLayerState>> state;
+    String                                  name;
+    bool                                    property_object { false };
 };
 
 struct ParticleInstanceHandle {
-    Option<Arc<ScriptLayerState>> state;
+    Option<owe::SceneRef<ScriptLayerState>> state;
 };
 
 owe::SceneNode* ResolveLayerNode(LayerHandle* h) {
@@ -1092,16 +1092,16 @@ JSClassDef s_layer_class_def {
 };
 
 struct EffectHandle {
-    EngineHostState*              host { nullptr };
-    Option<SceneImageEffectRef>   ref;
-    Option<Arc<ScriptLayerState>> owner;
-    bool                          fallback_visible { true };
+    EngineHostState*                        host { nullptr };
+    Option<SceneImageEffectRef>             ref;
+    Option<owe::SceneRef<ScriptLayerState>> owner;
+    bool                                    fallback_visible { true };
 };
 
 struct MaterialHandle {
-    EngineHostState*              host { nullptr };
-    SceneMaterial*                material { nullptr };
-    Option<Arc<ScriptLayerState>> owner;
+    EngineHostState*                        host { nullptr };
+    SceneMaterial*                          material { nullptr };
+    Option<owe::SceneRef<ScriptLayerState>> owner;
 };
 
 int MaterialSetProperty(JSContext* ctx, JSValueConst obj, JSAtom atom, JSValueConst value,
@@ -1148,14 +1148,14 @@ inline owe::SceneNode* GetLayerNode(JSValueConst value) {
 }
 
 auto LayerStateForNode(EngineHostState* host, owe::SceneNode* node)
-    -> Option<Arc<ScriptLayerState>> {
-    Option<Arc<ScriptLayerState>> state;
+    -> Option<owe::SceneRef<ScriptLayerState>> {
+    Option<owe::SceneRef<ScriptLayerState>> state;
     if (host && node) {
         auto existing = host->layer_states.get(node);
         if (existing.is_some()) {
             state = Some((**existing).clone());
         } else {
-            auto created = Arc<ScriptLayerState>::make(ScriptLayerState { .node = node });
+            auto created = owe::SceneRef<ScriptLayerState>::make(ScriptLayerState { .node = node });
             state        = Some(created.clone());
             (void)host->layer_states.insert(node, rstd::move(created));
         }
@@ -2102,7 +2102,7 @@ bool TreeContains(owe::SceneNode* root, owe::SceneNode* needle) {
 }
 
 void PruneSceneLayerBindings(JSContext* ctx, EngineHostState& host, owe::SceneNode* root) {
-    host.layer_states.retain([&](owe::SceneNode* node, Arc<ScriptLayerState>& state) {
+    host.layer_states.retain([&](owe::SceneNode* node, owe::SceneRef<ScriptLayerState>& state) {
         if (TreeContains(root, node)) return true;
         state->node = nullptr;
         return false;
@@ -2269,8 +2269,8 @@ JSValue NodeSceneCreateLayer(JSContext* ctx, JSValueConst /*this_val*/, int argc
             JS_FreeCString(ctx, asset);
         }
     } else if (argc > 0 && JS_IsObject(argv[0]) && host->layer_config_factory.is_some()) {
-        Option<Json>                     config;
-        Option<Arc<owe::SceneModelData>> model;
+        Option<Json>                               config;
+        Option<owe::SceneRef<owe::SceneModelData>> model;
         if (auto* source_node = GetLayerNode(argv[0]); source_node != nullptr) {
             auto initial = host->initial_layer_configs.get(source_node);
             if (initial.is_some()) config = Some((**initial).clone());
@@ -2517,7 +2517,7 @@ JSValue MakeAnimationStub(JSContext* ctx) {
 static JSClassID s_animation_class_id = 0;
 
 struct AnimationHandle {
-    Arc<owe::SceneAnimationPlayback> playback;
+    owe::SceneRef<owe::SceneAnimationPlayback> playback;
 };
 
 void AnimationFinalizer(JSRuntime*, JSValue value) {
@@ -2632,9 +2632,9 @@ void InitAnimationClass(JSContext* ctx, JSRuntime* rt) {
 }
 
 auto ActivePropertyAnimation(JSContext* ctx, int argc, JSValueConst* argv)
-    -> Option<Arc<owe::SceneAnimationPlayback>> {
+    -> Option<owe::SceneRef<owe::SceneAnimationPlayback>> {
     auto* host = static_cast<EngineHostState*>(JS_GetContextOpaque(ctx));
-    Option<Arc<owe::SceneAnimationPlayback>> playback;
+    Option<owe::SceneRef<owe::SceneAnimationPlayback>> playback;
     if (host != nullptr && host->active_field_script != nullptr) {
         auto* script = host->active_field_script->m_impl.get();
         if (script->animation.is_some()) playback = Some((*script->animation).clone());
@@ -2653,7 +2653,7 @@ auto ActivePropertyAnimation(JSContext* ctx, int argc, JSValueConst* argv)
     return playback;
 }
 
-JSValue WrapAnimation(JSContext* ctx, Option<Arc<owe::SceneAnimationPlayback>> playback) {
+JSValue WrapAnimation(JSContext* ctx, Option<owe::SceneRef<owe::SceneAnimationPlayback>> playback) {
     if (playback.is_none()) return MakeAnimationStub(ctx);
     JSValue object = JS_NewObjectClass(ctx, s_animation_class_id);
     if (JS_IsException(object)) return object;
@@ -2665,7 +2665,8 @@ JSValue PropertyObjectGetAnimation(JSContext* ctx, JSValueConst, int argc, JSVal
     return WrapAnimation(ctx, ActivePropertyAnimation(ctx, argc, argv));
 }
 
-JSValue WrapAnimationLayer(JSContext* ctx, Option<Arc<owe::SceneAnimationPlayback>> playback) {
+JSValue WrapAnimationLayer(JSContext*                                         ctx,
+                           Option<owe::SceneRef<owe::SceneAnimationPlayback>> playback) {
     JSValue object    = JS_NewObject(ctx);
     JSValue animation = WrapAnimation(ctx, rstd::move(playback));
     JSValue getter    = JS_NewCFunctionData(
@@ -2685,8 +2686,8 @@ JSValue WrapAnimationLayer(JSContext* ctx, Option<Arc<owe::SceneAnimationPlaybac
 static JSClassID s_named_animation_layer_class_id = 0;
 
 struct NamedAnimationLayerHandle {
-    Arc<owe::SceneAnimationLayer> layer;
-    Option<Arc<ScriptLayerState>> owner;
+    owe::SceneRef<owe::SceneAnimationLayer> layer;
+    Option<owe::SceneRef<ScriptLayerState>> owner;
 };
 
 void NamedAnimationLayerFinalizer(JSRuntime*, JSValue value) {
@@ -2825,7 +2826,7 @@ JSValue NamedAnimationLayerGetAnimation(JSContext* ctx, JSValueConst value, int 
     return WrapAnimation(ctx, rstd::move(animation));
 }
 
-JSValue WrapNamedAnimationLayer(JSContext* ctx, Arc<owe::SceneAnimationLayer> layer,
+JSValue WrapNamedAnimationLayer(JSContext* ctx, owe::SceneRef<owe::SceneAnimationLayer> layer,
                                 owe::SceneNode* node) {
     JSValue object = JS_NewObjectClass(ctx, s_named_animation_layer_class_id);
     if (JS_IsException(object)) return object;
@@ -2905,8 +2906,8 @@ JSValue NodeGetAnimation(JSContext* ctx, JSValueConst this_val, int argc, JSValu
 static JSClassID s_video_texture_class_id = 0;
 
 struct VideoTextureHandle {
-    Arc<VideoPlaybackState>       playback;
-    Option<Arc<ScriptLayerState>> state;
+    Arc<VideoPlaybackState>                 playback;
+    Option<owe::SceneRef<ScriptLayerState>> state;
 };
 
 void VideoTextureFinalizer(JSRuntime*, JSValue value) {
@@ -3781,11 +3782,11 @@ namespace
 {
 void DispatchPlaybackEndedCallbacks(JSContext* ctx, JsRuntime::Impl& runtime) {
     struct Pending {
-        FieldScript*                  owner;
-        Option<Arc<ScriptLayerState>> target;
-        JSValue                       function;
-        u64                           count;
-        const char*                   error;
+        FieldScript*                            owner;
+        Option<owe::SceneRef<ScriptLayerState>> target;
+        JSValue                                 function;
+        u64                                     count;
+        const char*                             error;
     };
     Vec<Pending> pending;
     auto         keep_target = [ctx](const auto& callback) {
@@ -4234,10 +4235,11 @@ bool EvaluateFieldScriptModule(JSContext* ctx, JsRuntime::Impl* rt, FieldScript&
     BindFieldScriptContext(ctx, *I, rt->host.default_layer);
     if (! JS_IsUndefined(rt->wrapped_scene)) BindThisScene(ctx, rt->wrapped_scene);
     rt->host.active_field_script = &script;
-    rt->host.active_animation = I->animation.is_some() ? Some((*I->animation).clone())
-                                                       : None<Arc<owe::SceneAnimationPlayback>>();
-    JSModuleDef* module       = static_cast<JSModuleDef*>(JS_VALUE_GET_PTR(compiled));
-    JSValue      result       = AwaitModuleEvaluation(ctx, JS_EvalFunction(ctx, compiled));
+    rt->host.active_animation    = I->animation.is_some()
+                                       ? Some((*I->animation).clone())
+                                       : None<owe::SceneRef<owe::SceneAnimationPlayback>>();
+    JSModuleDef* module          = static_cast<JSModuleDef*>(JS_VALUE_GET_PTR(compiled));
+    JSValue      result          = AwaitModuleEvaluation(ctx, JS_EvalFunction(ctx, compiled));
     if (JS_IsException(result)) {
         rt->LogError(ctx, I->sha.as_str(), "module eval failed");
         JS_FreeValue(ctx, result);
@@ -4377,7 +4379,7 @@ FieldScript* JsRuntime::MakeFieldScript(ref<str> source, ref<str> script_sha,
                 : WrapAnimationLayer(ctx,
                                      context.animation.is_some()
                                          ? Some((*context.animation).clone())
-                                         : None<Arc<owe::SceneAnimationPlayback>>());
+                                         : None<owe::SceneRef<owe::SceneAnimationPlayback>>());
         break;
     }
     JSValueConst layer_value =
@@ -4386,7 +4388,7 @@ FieldScript* JsRuntime::MakeFieldScript(ref<str> source, ref<str> script_sha,
     BindThisContext(ctx, layer_value, object_value);
     m_impl->host.active_animation = context.animation.is_some()
                                         ? Some((*context.animation).clone())
-                                        : None<Arc<owe::SceneAnimationPlayback>>();
+                                        : None<owe::SceneRef<owe::SceneAnimationPlayback>>();
     I->property                   = rstd::move(context.property);
     if (! I->property.is_empty()) {
         auto name = CString::make(Vec<u8>::from(I->property.as_str().as_bytes()));

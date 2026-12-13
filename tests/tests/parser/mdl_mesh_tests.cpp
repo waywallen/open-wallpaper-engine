@@ -41,12 +41,13 @@ std::uint32_t CountUvSeamTriangles(const owe::Mdl::Mesh& mesh) {
 
 static auto MakeReplacementPuppet() -> Arc<owe::Puppet> {
     auto  puppet                      = Arc<owe::Puppet>::make();
-    auto& bone                        = puppet->bones.emplace_back();
+    auto  draft                       = puppet.get_mut().unwrap();
+    auto& bone                        = draft->bones.emplace_back();
     bone.local_bind.translation().x() = 100.0f;
     auto& reference             = bone.animation_reference.insert(Eigen::Affine3f::Identity());
     reference.translation().x() = 4.0f;
     for (int id : { 1, 2 }) {
-        auto& animation  = puppet->anims.emplace_back();
+        auto& animation  = draft->anims.emplace_back();
         animation.id     = id;
         animation.fps    = 1.0;
         animation.length = 1;
@@ -61,7 +62,7 @@ static auto MakeReplacementPuppet() -> Arc<owe::Puppet> {
             });
         }
     }
-    puppet->prepared();
+    draft->prepared();
     return puppet;
 }
 
@@ -70,11 +71,12 @@ TEST(Puppet, ZeroLengthClipsSampleTheirOnlyFrameInEveryMode) {
                        owe::Puppet::PlayMode::Mirror,
                        owe::Puppet::PlayMode::Single }) {
         auto  puppet     = MakeReplacementPuppet();
-        auto& animation  = puppet->anims[usize()];
+        auto  draft      = puppet.get_mut().unwrap();
+        auto& animation  = draft->anims[usize()];
         animation.mode   = mode;
         animation.length = 0;
         animation.bone_tracks[usize()].frames.truncate(usize(1));
-        puppet->prepared();
+        draft->prepared();
         for (double time : { -1.0, 0.0, 0.25, 10.0 }) {
             auto       current = time;
             const auto sample  = animation.getInterpolationInfo(&current);
@@ -83,19 +85,23 @@ TEST(Puppet, ZeroLengthClipsSampleTheirOnlyFrameInEveryMode) {
             EXPECT_DOUBLE_EQ(sample.t, 0.0);
             EXPECT_DOUBLE_EQ(current, 0.0);
         }
-        owe::PuppetLayer                 layer(puppet.clone());
-        owe::PuppetLayer::AnimationLayer authored { .id = 1 };
-        layer.prepared(
-            slice<owe::PuppetLayer::AnimationLayer>::from_raw_parts(&authored, usize(1)));
-        EXPECT_FLOAT_EQ(layer.boneTransform(1, 0.0)->translation().x(), 10.0f);
-        animation.bone_tracks.clear();
-        EXPECT_FLOAT_EQ(layer.boneTransform(1, 0.0)->translation().x(), 4.0f);
+        auto translation = [&] {
+            owe::PuppetLayer                 layer(puppet.clone());
+            owe::PuppetLayer::AnimationLayer authored { .id = 1 };
+            layer.prepared(
+                slice<owe::PuppetLayer::AnimationLayer>::from_raw_parts(&authored, usize(1)));
+            return layer.boneTransform(1, 0.0)->translation().x();
+        };
+        EXPECT_FLOAT_EQ(translation(), 10.0f);
+        puppet.get_mut().unwrap()->anims[usize()].bone_tracks.clear();
+        EXPECT_FLOAT_EQ(translation(), 4.0f);
     }
 }
 
 TEST(Puppet, NonzeroClipsKeepLoopMirrorAndSingleEndpoints) {
     auto  puppet    = MakeReplacementPuppet();
-    auto& animation = puppet->anims[usize()];
+    auto  draft     = puppet.get_mut().unwrap();
+    auto& animation = draft->anims[usize()];
     for (auto mode : { owe::Puppet::PlayMode::Loop,
                        owe::Puppet::PlayMode::Mirror,
                        owe::Puppet::PlayMode::Single }) {
@@ -198,7 +204,7 @@ TEST(Puppet, RuntimeLayerStateDrivesBoneBlendAndVisibility) {
     owe::PuppetLayer                 layer(puppet.clone());
     owe::PuppetLayer::AnimationLayer authored { .id = 1, .visible = true };
     layer.prepared(slice<owe::PuppetLayer::AnimationLayer>::from_raw_parts(&authored, usize(1)));
-    auto state = Arc<owe::SceneAnimationLayer>::make(String::make("test"_str));
+    auto state = owe::SceneRef<owe::SceneAnimationLayer>::make(String::make("test"_str));
     state->SetPlayback(layer.AnimationPlaybackAt(usize()));
     layer.SetRuntimeAnimationLayer(usize(), state.clone());
     state->SetBlend(0.5f);
@@ -251,10 +257,11 @@ TEST(Puppet, FirstLayerWeightAndVisibilityDoNotSelectAnAbsoluteAnchor) {
 TEST(Puppet, TransformFlagsPreserveMaskedTracksAndAcceptZeroPoses) {
     for (int flag : { 0, 1, 2, 3 }) {
         auto  puppet = MakeReplacementPuppet();
-        auto& track  = puppet->anims[usize()].bone_tracks[usize()];
+        auto  draft  = puppet.get_mut().unwrap();
+        auto& track  = draft->anims[usize()].bone_tracks[usize()];
         track.unk    = flag;
         for (auto& frame : track.frames) frame.position.setZero();
-        puppet->prepared();
+        draft->prepared();
         owe::PuppetLayer                 layer(puppet.clone());
         owe::PuppetLayer::AnimationLayer authored { .id = 1 };
         layer.prepared(
@@ -262,7 +269,8 @@ TEST(Puppet, TransformFlagsPreserveMaskedTracksAndAcceptZeroPoses) {
         EXPECT_FLOAT_EQ(layer.boneTransform(1, 0.0)->translation().x(), (flag & 1) ? 4.0f : 0.0f);
     }
     auto puppet = MakeReplacementPuppet();
-    puppet->anims[usize()].bone_tracks[usize()].frames.clear();
+    auto draft  = puppet.get_mut().unwrap();
+    draft->anims[usize()].bone_tracks[usize()].frames.clear();
     owe::PuppetLayer                 layer(puppet.clone());
     owe::PuppetLayer::AnimationLayer authored { .id = 1 };
     layer.prepared(slice<owe::PuppetLayer::AnimationLayer>::from_raw_parts(&authored, usize(1)));
@@ -280,8 +288,9 @@ TEST(Puppet, MixedLayersAndMaskedReplacementPreserveCurrentPose) {
         layer.prepared(slice<owe::PuppetLayer::AnimationLayer>::from_raw_parts(authored, usize(2)));
         EXPECT_FLOAT_EQ(layer.boneTransform(1, 0.0)->translation().x(), reverse ? 10.0f : 23.0f);
     }
-    auto puppet                                      = MakeReplacementPuppet();
-    puppet->anims[usize(1)].bone_tracks[usize()].unk = 1;
+    auto puppet                                     = MakeReplacementPuppet();
+    auto draft                                      = puppet.get_mut().unwrap();
+    draft->anims[usize(1)].bone_tracks[usize()].unk = 1;
     owe::PuppetLayer                 layer(puppet.clone());
     owe::PuppetLayer::AnimationLayer authored[] = { { .id = 1 }, { .id = 2 } };
     layer.prepared(slice<owe::PuppetLayer::AnimationLayer>::from_raw_parts(authored, usize(2)));
@@ -290,14 +299,15 @@ TEST(Puppet, MixedLayersAndMaskedReplacementPreserveCurrentPose) {
 
 TEST(Puppet, PartialReplacementInterpolatesRotationAndScaleFromReference) {
     auto  puppet    = MakeReplacementPuppet();
-    auto& reference = *puppet->bones[usize()].animation_reference;
+    auto  draft     = puppet.get_mut().unwrap();
+    auto& reference = *draft->bones[usize()].animation_reference;
     reference.rotate(Eigen::AngleAxisf(0.4f, Eigen::Vector3f::UnitZ()));
     reference.scale(Eigen::Vector3f(2.0f, 3.0f, 1.0f));
-    auto& track                                  = puppet->anims[usize()].bone_tracks[usize()];
+    auto& track                                  = draft->anims[usize()].bone_tracks[usize()];
     track.frames.first_mut().unwrap()->angle.x() = -1.6f;
     track.frames[usize(1)].angle.x()             = 1.2f;
     for (auto& frame : track.frames) frame.scale = Eigen::Vector3f(4.0f, 1.0f, 2.0f);
-    puppet->prepared();
+    draft->prepared();
     owe::PuppetLayer                 layer(puppet.clone());
     owe::PuppetLayer::AnimationLayer authored { .id = 1, .blend = 0.25 };
     layer.prepared(slice<owe::PuppetLayer::AnimationLayer>::from_raw_parts(&authored, usize(1)));
@@ -323,10 +333,11 @@ TEST(Puppet, PartialReplacementInterpolatesRotationAndScaleFromReference) {
 
 TEST(Puppet, ArcOwnedLayerExposesBorrowedTransforms) {
     auto              puppet = Arc<owe::Puppet>::make();
+    auto              draft  = puppet.get_mut().unwrap();
     owe::Puppet::Bone bone;
     bone.name = String::make("root"_str);
-    puppet->bones.push(rstd::move(bone));
-    puppet->prepared();
+    draft->bones.push(rstd::move(bone));
+    draft->prepared();
 
     owe::PuppetLayer layer(puppet.clone());
     layer.prepared(slice<owe::PuppetLayer::AnimationLayer> {});
@@ -341,15 +352,16 @@ TEST(Puppet, ArcOwnedLayerExposesBorrowedTransforms) {
 
 TEST(Puppet, ScriptedSpringPoseDrivesSkinningAndSettlesOncePerFrame) {
     auto  puppet                       = Arc<owe::Puppet>::make();
-    auto& spring                       = puppet->bones.emplace_back();
+    auto  draft                        = puppet.get_mut().unwrap();
+    auto& spring                       = draft->bones.emplace_back();
     spring.translation_spring          = Some(owe::Puppet::TranslationSpring {
         .max_distance = 20.0f,
         .axes         = Eigen::Vector3f::UnitX(),
     });
-    auto& child                        = puppet->bones.emplace_back();
+    auto& child                        = draft->bones.emplace_back();
     child.file_parent                  = 0;
     child.local_bind.translation().x() = 5.0f;
-    puppet->prepared();
+    draft->prepared();
 
     owe::PuppetLayer layer(puppet.clone());
     owe::PuppetLayer other(puppet.clone());
@@ -392,7 +404,8 @@ TEST(Puppet, ScriptedSpringPoseDrivesSkinningAndSettlesOncePerFrame) {
 
 TEST(Puppet, SamplesTextureChannelBlendMapFromAnimationPlayback) {
     auto  puppet     = Arc<owe::Puppet>::make();
-    auto& animation  = puppet->anims.emplace_back();
+    auto  draft      = puppet.get_mut().unwrap();
+    auto& animation  = draft->anims.emplace_back();
     animation.id     = 781;
     animation.name   = String::make("Arona Drool"_str);
     animation.mode   = owe::Puppet::PlayMode::Single;
@@ -406,7 +419,7 @@ TEST(Puppet, SamplesTextureChannelBlendMapFromAnimationPlayback) {
     second.push(1.0f);
     second.push(0.5f);
     second.push(0.0f);
-    puppet->prepared();
+    draft->prepared();
 
     owe::PuppetLayer                 layer(puppet.clone());
     owe::PuppetLayer::AnimationLayer authored {
@@ -429,11 +442,12 @@ TEST(Puppet, SamplesTextureChannelBlendMapFromAnimationPlayback) {
 
 TEST(Puppet, SharedModelKeepsInstanceTransformsIndependent) {
     auto puppet = Arc<owe::Puppet>::make();
-    puppet->bones.emplace_back();
-    auto& child                    = puppet->bones.emplace_back();
+    auto draft  = puppet.get_mut().unwrap();
+    draft->bones.emplace_back();
+    auto& child                    = draft->bones.emplace_back();
     child.file_parent              = 0;
     child.local_bind.translation() = Eigen::Vector3f(0.0f, 5.0f, 0.0f);
-    auto& animation                = puppet->anims.emplace_back();
+    auto& animation                = draft->anims.emplace_back();
     animation.id                   = 1;
     animation.fps                  = 1.0;
     animation.length               = 1;
@@ -446,7 +460,7 @@ TEST(Puppet, SharedModelKeepsInstanceTransformsIndependent) {
             .scale    = Eigen::Vector3f::Ones(),
         });
     }
-    puppet->prepared();
+    draft->prepared();
     owe::PuppetLayer                 first(puppet.clone());
     owe::PuppetLayer                 second(puppet.clone());
     owe::PuppetLayer::AnimationLayer authored { .id = 1 };
@@ -478,7 +492,8 @@ TEST(Puppet, SharedModelKeepsInstanceTransformsIndependent) {
 
 TEST(Puppet, AdditiveUsesSeparateAnimationReference) {
     auto  puppet                  = Arc<owe::Puppet>::make();
-    auto& bone                    = puppet->bones.emplace_back();
+    auto  draft                   = puppet.get_mut().unwrap();
+    auto& bone                    = draft->bones.emplace_back();
     bone.local_bind.translation() = Eigen::Vector3f(100.0f, 200.0f, 0.0f);
     Eigen::Affine3f reference     = Eigen::Affine3f::Identity();
     reference.translate(Eigen::Vector3f(10.0f, 20.0f, 0.0f));
@@ -486,7 +501,7 @@ TEST(Puppet, AdditiveUsesSeparateAnimationReference) {
     reference.scale(Eigen::Vector3f(2.0f, 3.0f, 1.0f));
     bone.animation_reference.insert(Eigen::Affine3f(reference));
     for (int id : { 1, 2 }) {
-        auto& animation  = puppet->anims.emplace_back();
+        auto& animation  = draft->anims.emplace_back();
         animation.id     = id;
         animation.fps    = 1.0f;
         animation.length = 1;
@@ -500,7 +515,7 @@ TEST(Puppet, AdditiveUsesSeparateAnimationReference) {
             });
         }
     }
-    puppet->prepared();
+    draft->prepared();
     owe::PuppetLayer                 layer(puppet.clone());
     owe::PuppetLayer::AnimationLayer authored[] = {
         { .id = 1, .blend = 1.0, .visible = true },
@@ -516,11 +531,12 @@ TEST(Puppet, AdditiveUsesSeparateAnimationReference) {
 }
 
 TEST(Puppet, LegacyAdditiveOnlyStackUsesEachClipsFirstFrame) {
-    auto puppet                                           = Arc<owe::Puppet>::make();
-    puppet->additive_uses_first_frame                     = true;
-    puppet->bones.emplace_back().local_bind.translation() = Eigen::Vector3f(100.0f, 0.0f, 0.0f);
+    auto puppet                                          = Arc<owe::Puppet>::make();
+    auto draft                                           = puppet.get_mut().unwrap();
+    draft->additive_uses_first_frame                     = true;
+    draft->bones.emplace_back().local_bind.translation() = Eigen::Vector3f(100.0f, 0.0f, 0.0f);
     for (int id : { 1, 2 }) {
-        auto& animation  = puppet->anims.emplace_back();
+        auto& animation  = draft->anims.emplace_back();
         animation.id     = id;
         animation.fps    = 1.0f;
         animation.length = 1;
@@ -534,7 +550,7 @@ TEST(Puppet, LegacyAdditiveOnlyStackUsesEachClipsFirstFrame) {
             });
         }
     }
-    puppet->prepared();
+    draft->prepared();
     owe::PuppetLayer                 layer(puppet.clone());
     owe::PuppetLayer::AnimationLayer authored[] = {
         { .id = 1, .blend = 1.0, .visible = true, .additive = true },
@@ -560,13 +576,14 @@ TEST(Puppet, ReferenceAdditiveUsesLocalRotationDeltaAndNormalizedLinearBlend) {
     ASSERT_LT(sample_a.dot(sample_b), 0.0);
 
     auto            puppet = Arc<owe::Puppet>::make();
-    auto&           bone   = puppet->bones.emplace_back();
+    auto            draft  = puppet.get_mut().unwrap();
+    auto&           bone   = draft->bones.emplace_back();
     Eigen::Affine3f rest   = Eigen::Affine3f::Identity();
     rest.rotate(reference.cast<float>());
     rest.scale(Eigen::Vector3f(2.0f, 3.0f, 1.0f));
     bone.animation_reference.insert(Eigen::Affine3f(rest));
     for (int id : { 1, 2 }) {
-        auto& animation  = puppet->anims.emplace_back();
+        auto& animation  = draft->anims.emplace_back();
         animation.id     = id;
         animation.fps    = 1.0;
         animation.length = 1;
@@ -583,7 +600,7 @@ TEST(Puppet, ReferenceAdditiveUsesLocalRotationDeltaAndNormalizedLinearBlend) {
             });
         }
     }
-    puppet->prepared();
+    draft->prepared();
     for (double weight : { 0.0, 0.25, 0.5, 1.0 }) {
         for (double t : { 0.0, 0.25, 1.0 }) {
             owe::PuppetLayer                 layer(puppet.clone());
@@ -624,12 +641,13 @@ TEST(Puppet, BoneScalarCurvesDoNotMaskTransformSamples) {
     for (bool additive : { false, true }) {
         for (double weight : { 0.0, 0.5, 1.0 }) {
             auto  puppet    = MakeReplacementPuppet();
-            auto& animation = puppet->anims[usize()];
+            auto  draft     = puppet.get_mut().unwrap();
+            auto& animation = draft->anims[usize()];
             auto& curve     = animation.blend_curves.emplace_back();
             curve.values.push(0.0f);
             curve.values.push(1.0f);
             for (auto& frame : animation.bone_tracks[usize()].frames) frame.scale.y() = 0.0f;
-            puppet->prepared();
+            draft->prepared();
             owe::PuppetLayer                 layer(puppet.clone());
             owe::PuppetLayer::AnimationLayer authored { .id       = 1,
                                                         .blend    = weight,
@@ -688,14 +706,15 @@ TEST(MdlMesh, ReadsLegacyAnimationReferenceWithoutReplacingMeshBind) {
 
 TEST(Puppet, FirstFrameRotationDeltasUseReferenceLocalSpace) {
     auto puppet = Arc<owe::Puppet>::make();
-    puppet->bones.emplace_back();
-    puppet->additive_uses_first_frame = true;
-    auto& animation                   = puppet->anims.emplace_back();
-    animation.id                      = 1;
-    animation.fps                     = 1.0;
-    animation.length                  = 1;
-    animation.mode                    = owe::Puppet::PlayMode::Single;
-    auto& track                       = animation.bone_tracks.emplace_back();
+    auto draft  = puppet.get_mut().unwrap();
+    draft->bones.emplace_back();
+    draft->additive_uses_first_frame = true;
+    auto& animation                  = draft->anims.emplace_back();
+    animation.id                     = 1;
+    animation.fps                    = 1.0;
+    animation.length                 = 1;
+    animation.mode                   = owe::Puppet::PlayMode::Single;
+    auto& track                      = animation.bone_tracks.emplace_back();
     track.frames.push(owe::Puppet::BoneFrame {
         .position = Eigen::Vector3f::Zero(),
         .angle    = Eigen::Vector3f(0.6f, -0.4f, 0.2f),
@@ -706,7 +725,7 @@ TEST(Puppet, FirstFrameRotationDeltasUseReferenceLocalSpace) {
         .angle    = Eigen::Vector3f(-0.3f, 0.7f, -0.5f),
         .scale    = Eigen::Vector3f::Ones(),
     });
-    puppet->prepared();
+    draft->prepared();
     const auto& base = track.frames.first().unwrap()->quaternion;
     const auto& end  = track.frames[usize(1)].quaternion;
     for (bool additive : { false, true }) {
@@ -791,8 +810,7 @@ TEST(MdlMesh, StaggeredBodyAnimationsReproduceCapturedPose) {
     owe::Mdl mdl;
     ASSERT_TRUE(owe::MdlParser::Parse("models/身体_puppet.mdl"_str, vfs, mdl));
     ASSERT_TRUE(mdl.puppet.is_some());
-    auto puppet = mdl.puppet->clone();
-    puppet->prepared();
+    auto                             puppet = mdl.puppet->clone();
     owe::PuppetLayer                 layer(puppet.clone());
     owe::PuppetLayer::AnimationLayer authored[] = { { .id = 729 },
                                                     { .id = 3835, .additive = true },
@@ -841,7 +859,6 @@ TEST(MdlMesh, RayquazaReplacementPreservesSampledBoneChain) {
     ASSERT_TRUE(mdl.puppet.is_some());
     auto puppet = mdl.puppet->clone();
     ASSERT_TRUE(puppet->additive_uses_first_frame);
-    puppet->prepared();
     int checked_animations = 0;
     for (const auto& animation : puppet->anims) {
         if (animation.id != 160 && animation.id != 161) continue;
@@ -883,8 +900,9 @@ TEST(MdlMesh, RayquazaReplacementPreservesSampledBoneChain) {
 TEST(Puppet, SortCurvesDoNotScaleBoneTransforms) {
     for (float scalar : { 0.0f, -6100.0f, 9500.0f }) {
         auto puppet = Arc<owe::Puppet>::make();
-        puppet->bones.emplace_back();
-        auto& animation  = puppet->anims.emplace_back();
+        auto draft  = puppet.get_mut().unwrap();
+        draft->bones.emplace_back();
+        auto& animation  = draft->anims.emplace_back();
         animation.id     = 688;
         animation.mode   = owe::Puppet::PlayMode::Single;
         animation.fps    = 1.0f;
@@ -903,7 +921,7 @@ TEST(Puppet, SortCurvesDoNotScaleBoneTransforms) {
         auto& curve = animation.scalar_curves.emplace_back();
         curve.values.emplace_back(scalar);
         curve.values.emplace_back(scalar);
-        puppet->prepared();
+        draft->prepared();
         owe::PuppetLayer                 layer(puppet.clone());
         owe::PuppetLayer::AnimationLayer authored {
             .id       = 688,
@@ -924,8 +942,9 @@ TEST(Puppet, SortCurvesDoNotScaleBoneTransforms) {
 
 TEST(Puppet, DrawOrderUsesPlaybackAndStableIntegerKeys) {
     auto puppet = Arc<owe::Puppet>::make();
-    for (int depth : { 100, 200, 300 }) puppet->bones.emplace_back().draw_order = depth;
-    auto& animation  = puppet->anims.emplace_back();
+    auto draft  = puppet.get_mut().unwrap();
+    for (int depth : { 100, 200, 300 }) draft->bones.emplace_back().draw_order = depth;
+    auto& animation  = draft->anims.emplace_back();
     animation.id     = 42;
     animation.mode   = owe::Puppet::PlayMode::Single;
     animation.fps    = 1.0f;
@@ -935,7 +954,7 @@ TEST(Puppet, DrawOrderUsesPlaybackAndStableIntegerKeys) {
         curve.values.push(0.0f);
         curve.values.emplace_back(target);
     }
-    puppet->prepared();
+    draft->prepared();
     owe::PuppetLayer                 layer(puppet.clone());
     owe::PuppetLayer::AnimationLayer authored { .id = 42, .blend = 0.5, .visible = true };
     layer.prepared(slice<owe::PuppetLayer::AnimationLayer>::from_raw_parts(&authored, usize(1)));
@@ -958,9 +977,10 @@ TEST(Puppet, DrawOrderUsesPlaybackAndStableIntegerKeys) {
 }
 
 TEST(Puppet, DrawOrderKeepsTiesAndAppliesPartOffsets) {
-    auto puppet                             = Arc<owe::Puppet>::make();
-    puppet->bones.emplace_back().draw_order = 100;
-    puppet->prepared();
+    auto puppet                            = Arc<owe::Puppet>::make();
+    auto draft                             = puppet.get_mut().unwrap();
+    draft->bones.emplace_back().draw_order = 100;
+    draft->prepared();
     owe::PuppetLayer layer(puppet.clone());
     layer.prepared(slice<owe::PuppetLayer::AnimationLayer> {});
     const owe::PuppetLayer::PartOrder parts[] = { { u32(0), i32(0) },
@@ -974,18 +994,19 @@ TEST(Puppet, DrawOrderKeepsTiesAndAppliesPartOffsets) {
 }
 
 TEST(Puppet, DrawOrderBoundsAdditiveAgainstCurrentAndSample) {
-    auto puppet                             = Arc<owe::Puppet>::make();
-    puppet->bones.emplace_back().draw_order = 100;
-    puppet->bones.emplace_back().draw_order = 100;
+    auto puppet                            = Arc<owe::Puppet>::make();
+    auto draft                             = puppet.get_mut().unwrap();
+    draft->bones.emplace_back().draw_order = 100;
+    draft->bones.emplace_back().draw_order = 100;
     for (int id : { 1, 2 }) {
-        auto& animation  = puppet->anims.emplace_back();
+        auto& animation  = draft->anims.emplace_back();
         animation.id     = id;
         animation.fps    = 1.0f;
         animation.length = 1;
         animation.scalar_curves.emplace_back().values.push(id == 1 ? 300.0f : 150.0f);
         animation.scalar_curves.emplace_back().values.push(id == 1 ? 200.0f : 325.0f);
     }
-    puppet->prepared();
+    draft->prepared();
     owe::PuppetLayer                 layer(puppet.clone());
     owe::PuppetLayer::AnimationLayer authored[] = {
         { .id = 1, .blend = 1.0, .visible = true },
@@ -1001,8 +1022,9 @@ TEST(Puppet, DrawOrderBoundsAdditiveAgainstCurrentAndSample) {
 
 TEST(MdlMesh, DrawOrderWithoutAnimationPreservesFileOrder) {
     auto puppet = Arc<owe::Puppet>::make();
-    puppet->prepared();
-    auto layer = Arc<owe::PuppetLayer>::make(puppet.clone());
+    auto draft  = puppet.get_mut().unwrap();
+    draft->prepared();
+    auto layer = owe::SceneRef<owe::PuppetLayer>::make(puppet.clone());
     layer->prepared(slice<owe::PuppetLayer::AnimationLayer> {});
     owe::Mdl::Mesh source;
     source.parts.push(owe::Mdl::Mesh::Part { 2, 0, 3 });
@@ -1014,10 +1036,11 @@ TEST(MdlMesh, DrawOrderWithoutAnimationPreservesFileOrder) {
 
 TEST(MdlMesh, DrawOrderOwnsFilteredPartMapping) {
     auto puppet = Arc<owe::Puppet>::make();
-    for (int depth : { 100, 200, 300 }) puppet->bones.emplace_back().draw_order = depth;
-    puppet->anims.emplace_back().scalar_curves.emplace_back();
-    puppet->prepared();
-    auto layer = Arc<owe::PuppetLayer>::make(puppet.clone());
+    auto draft  = puppet.get_mut().unwrap();
+    for (int depth : { 100, 200, 300 }) draft->bones.emplace_back().draw_order = depth;
+    draft->anims.emplace_back().scalar_curves.emplace_back();
+    draft->prepared();
+    auto layer = owe::SceneRef<owe::PuppetLayer>::make(puppet.clone());
     layer->prepared(slice<owe::PuppetLayer::AnimationLayer> {});
     owe::SceneMesh::Submesh submesh;
     {

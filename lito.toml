@@ -39,7 +39,7 @@ rstd-log = { version = "0.1.9" }
 rstd-argparse = { version = "0.1.9" }
 rstd-bench = { version = "0.1.9" }
 rstd-test = { version = "0.1.9" }
-licrypto = { version = "0.1.1" }
+licrypto = { version = "0.2.3" }
 liffto = { version = "0.1.0" }
 vvk = { version = "0.1.2" }
 spirvto = { version = "0.1.0" }

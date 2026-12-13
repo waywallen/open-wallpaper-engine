@@ -23,16 +23,17 @@ namespace
 {
 
 template<typename T>
-struct ArcUniformBindingLease {
-    Arc<T> state;
+struct SceneUniformBindingLease {
+    SceneRef<T> state;
 
     void KeepAlive() const {}
 };
 
 template<typename T>
-auto MakeArcUniformBindingLease(const Arc<T>& state) -> Option<Box<dyn<UniformBindingLease>>> {
-    return Some(
-        Box<dyn<UniformBindingLease>>::make(ArcUniformBindingLease<T> { .state = state.clone() }));
+auto MakeSceneUniformBindingLease(const SceneRef<T>& state)
+    -> Option<Box<dyn<UniformBindingLease>>> {
+    return Some(Box<dyn<UniformBindingLease>>::make(
+        SceneUniformBindingLease<T> { .state = state.clone() }));
 }
 
 auto UserScalar(const Json& property) -> Option<float> {
@@ -147,7 +148,7 @@ void UniformNodeConfigDraft::SetParallaxContract(wpscene::ParallaxDepthBinding b
     propagate_parallax_to_children = propagate_to_children;
 }
 
-void UniformCameraResolver::Add(String name, Arc<SceneCamera> camera) {
+void UniformCameraResolver::Add(String name, SceneRef<SceneCamera> camera) {
     (void)m_local_cameras.insert(rstd::move(name), rstd::move(camera));
 }
 
@@ -173,7 +174,7 @@ auto UniformCameraResolver::Resolve(const SceneNode& node) const -> Option<mut_r
     return m_cameras.is_some() ? (*m_cameras)->CameraMut(name) : None();
 }
 
-void UniformSceneState::SetNodeState(SceneNodeId id, Arc<UniformNodeState> state) {
+void UniformSceneState::SetNodeState(SceneNodeId id, SceneRef<UniformNodeState> state) {
     RegisterNodeParallaxContract(*state->node, state->object_id, state->parallax);
     (void)m_nodes_by_address.insert(rstd::addressof(*state->node), state.clone());
     if (state->object_id != i32()) {
@@ -183,7 +184,8 @@ void UniformSceneState::SetNodeState(SceneNodeId id, Arc<UniformNodeState> state
         }
         auto owners = m_nodes_by_object.get_mut(state->object_id);
         if (owners.is_none()) {
-            (void)m_nodes_by_object.insert(state->object_id, Vec<Arc<UniformNodeState>>::make());
+            (void)m_nodes_by_object.insert(state->object_id,
+                                           Vec<SceneRef<UniformNodeState>>::make());
             owners = m_nodes_by_object.get_mut(state->object_id);
         }
         (*owners)->push(state.clone());
@@ -245,7 +247,7 @@ bool UniformSceneState::RemoveNodeState(SceneNodeId id) {
     if ((*state)->object_id != i32()) {
         auto states = m_nodes_by_object.get_mut((*state)->object_id);
         if (states.is_some()) {
-            (*states)->retain([&](const Arc<UniformNodeState>& item) {
+            (*states)->retain([&](const SceneRef<UniformNodeState>& item) {
                 return item.as_ptr() != (*state).as_ptr();
             });
             if ((*states)->is_empty()) (void)m_nodes_by_object.remove((*state)->object_id);
@@ -811,7 +813,7 @@ auto AudioUniformSource::AcquireBindingLease() const -> Option<Box<dyn<UniformBi
 
 auto ParticleTrailUniformSource::AcquireBindingLease() const
     -> Option<Box<dyn<UniformBindingLease>>> {
-    return MakeArcUniformBindingLease(m_state);
+    return MakeSceneUniformBindingLease(m_state);
 }
 
 auto AudioUniformSource::Evaluate(ref<dyn<UniformUpdateContext>>,

@@ -238,8 +238,8 @@ TEST(RenderGraphOwnership, DerivesCopyResourcesAndOwnedDiagnosticsFromGraph) {
 TEST(RenderGraphOwnership, ContentReplacementKeepsGraphUntilSpecificationChanges) {
     owe::Scene scene;
     scene.RegisterTexture("asset"_Str, owe::SceneTexture { .url = "asset"_Str });
-    auto original     = Arc<owe::Image>::make();
-    original->content = MakeMissingTexturePlaceholder("asset"_str);
+    auto original                        = Arc<owe::Image>::make();
+    original.get_mut().unwrap()->content = MakeMissingTexturePlaceholder("asset"_str);
     scene.RegisterRuntimeImage("asset"_Str, original.clone());
     auto snapshot = owe::ExtractRenderSceneSnapshot(scene);
     auto definition =
@@ -259,16 +259,16 @@ TEST(RenderGraphOwnership, ContentReplacementKeepsGraphUntilSpecificationChanges
                     .install(SceneRenderStateInput { rstd::move(builder).finish().unwrap(),
                                                      rstd::move(textures) })
                     .is_ok());
-    auto replacement     = Arc<owe::Image>::make();
-    replacement->content = MakeMissingTexturePlaceholder("asset"_str);
+    auto replacement                        = Arc<owe::Image>::make();
+    replacement.get_mut().unwrap()->content = MakeMissingTexturePlaceholder("asset"_str);
     scene.RegisterRuntimeImage("asset"_Str, replacement.clone());
     snapshot = owe::ExtractRenderSceneSnapshot(scene);
     EXPECT_TRUE(state.acceptsTextureContent(scene, snapshot, scene.CaptureImageSource()));
     EXPECT_EQ(state.inputGraph().scope(), 77u);
     EXPECT_TRUE(state.inputGraph().find_version(version));
-    auto changed                           = Arc<owe::Image>::make();
-    changed->content                       = MakeMissingTexturePlaceholder("asset"_str);
-    changed->content->slots[usize()].width = 4;
+    auto changed                        = Arc<owe::Image>::make();
+    changed.get_mut().unwrap()->content = MakeMissingTexturePlaceholder("asset"_str);
+    changed.get_mut().unwrap()->content.get_mut().unwrap()->slots[usize()].width = 4;
     scene.RegisterRuntimeImage("asset"_Str, changed.clone());
     snapshot = owe::ExtractRenderSceneSnapshot(scene);
     EXPECT_FALSE(state.acceptsTextureContent(scene, snapshot, scene.CaptureImageSource()));
@@ -408,9 +408,9 @@ TEST(SceneRenderGraph, ReflectionSelectsSubmeshesByActiveMaterialInputs) {
         "_rt_default"_Str,
         owe::SceneRenderTarget { .width = i32(64), .height = i32(32), .withDepth = true });
     scene.EnablePlanarReflection();
-    auto node = Arc<owe::SceneNode>::make();
+    auto node = owe::SceneRef<owe::SceneNode>::make();
     node->SetReflected(true);
-    auto mesh = Arc<owe::SceneMesh>::make();
+    auto mesh = owe::SceneRef<owe::SceneMesh>::make();
     for (usize index {}; index < usize(3); ++index) {
         auto material = GraphMaterial(index == usize() ? usize(1) : usize());
         material.name = rstd::format("part-{}", index);
@@ -474,9 +474,9 @@ TEST(SceneRenderGraph, ClearsReflectionWhenNoCasterDraws) {
             "_rt_default"_Str,
             owe::SceneRenderTarget { .width = i32(64), .height = i32(32), .withDepth = true });
         scene.EnablePlanarReflection();
-        auto receiver = Arc<owe::SceneNode>::make();
+        auto receiver = owe::SceneRef<owe::SceneNode>::make();
         receiver->SetReflected(true);
-        auto receiver_mesh = Arc<owe::SceneMesh>::make();
+        auto receiver_mesh = owe::SceneRef<owe::SceneMesh>::make();
         auto material      = GraphMaterial(usize(1));
         material.name      = "receiver"_Str;
         material.textures.push("_rt_Reflection"_Str);
@@ -485,10 +485,10 @@ TEST(SceneRenderGraph, ClearsReflectionWhenNoCasterDraws) {
         receiver->AddMesh(rstd::move(receiver_mesh));
         scene.RootMut()->AppendChild(rstd::move(receiver));
         if (mode != 0) {
-            auto caster = Arc<owe::SceneNode>::make();
+            auto caster = owe::SceneRef<owe::SceneNode>::make();
             caster->SetVisible(mode != 1);
             caster->SetReflected(mode != 2);
-            auto mesh = Arc<owe::SceneMesh>::make();
+            auto mesh = owe::SceneRef<owe::SceneMesh>::make();
             mesh->AddMaterial(GraphMaterial());
             mesh->Submeshes().push(owe::SceneMesh::Submesh {});
             caster->AddMesh(rstd::move(mesh));
@@ -531,12 +531,12 @@ TEST(SceneRenderGraph, GroupsPerspectiveDepthDrawsWithoutCrossingOtherDraws) {
         "_rt_default"_Str,
         owe::SceneRenderTarget { .width = i32(1280), .height = i32(720), .withDepth = true });
     scene.RegisterCamera("perspective"_Str,
-                         Arc<owe::SceneCamera>::make(
+                         owe::SceneRef<owe::SceneCamera>::make(
                              owe::SceneCamera::MakePerspective(16.0 / 9.0, 0.1, 1000.0, 50.0)));
     ASSERT_TRUE(scene.SetActiveCamera("perspective"_str));
     auto add = [&](ref<str> name, bool depth_test, bool depth_write) {
-        auto node     = Arc<owe::SceneNode>::make();
-        auto mesh     = Arc<owe::SceneMesh>::make();
+        auto node     = owe::SceneRef<owe::SceneNode>::make();
+        auto mesh     = owe::SceneRef<owe::SceneMesh>::make();
         auto material = GraphMaterial();
         material.name = String::make(name);
         material.SetBlendMode(depth_write ? owe::BlendMode::Disable : owe::BlendMode::Translucent);
@@ -571,9 +571,9 @@ TEST(SceneRenderGraph, GroupsPerspectiveDepthDrawsWithoutCrossingOtherDraws) {
     EXPECT_EQ(names[usize(4)], "overlay"_str);
     EXPECT_EQ(names[usize(5)], "opaque-after-overlay"_str);
 
-    scene.RegisterCamera(
-        "orthographic"_Str,
-        Arc<owe::SceneCamera>::make(owe::SceneCamera::MakeOrthographic(1280, 720, -1, 1)));
+    scene.RegisterCamera("orthographic"_Str,
+                         owe::SceneRef<owe::SceneCamera>::make(
+                             owe::SceneCamera::MakeOrthographic(1280, 720, -1, 1)));
     (void)scene.ConsumeRenderGraphDirty();
     ASSERT_TRUE(scene.SetActiveCamera("orthographic"_str));
     EXPECT_TRUE(scene.ConsumeRenderGraphDirty());
@@ -597,15 +597,15 @@ TEST(SceneRenderGraph, SortsBlendedDepthDrawsBackToFrontAndTracksChanges) {
     scene.RegisterRenderTarget(
         "_rt_default"_Str,
         owe::SceneRenderTarget { .width = i32(1280), .height = i32(720), .withDepth = true });
-    auto camera = Arc<owe::SceneCamera>::make(
+    auto camera = owe::SceneRef<owe::SceneCamera>::make(
         owe::SceneCamera::MakePerspective(16.0 / 9.0, 0.1, 1000.0, 50.0));
     camera->SetLookAt({ 0.0, 0.0, 9.0 }, { 0.0, 0.0, 0.0 }, Eigen::Vector3d::UnitY());
     scene.RegisterCamera("perspective"_Str, camera.clone());
     ASSERT_TRUE(scene.SetActiveCamera("perspective"_str));
     auto add = [&](ref<str> name, float z) {
-        auto node = Arc<owe::SceneNode>::make();
+        auto node = owe::SceneRef<owe::SceneNode>::make();
         node->SetTranslate({ 0.0f, 0.0f, z });
-        auto mesh     = Arc<owe::SceneMesh>::make();
+        auto mesh     = owe::SceneRef<owe::SceneMesh>::make();
         auto material = GraphMaterial();
         material.name = String::make(name);
         material.SetBlendMode(owe::BlendMode::Translucent);
@@ -654,7 +654,7 @@ TEST(SceneRenderGraph, PreservesBlendedEffectOrderAfterDepthWriters) {
                                                         .height               = i32(64),
                                                         .force_clear          = true,
                                                         .clear_on_first_write = true });
-    auto camera = Arc<owe::SceneCamera>::make(
+    auto camera = owe::SceneRef<owe::SceneCamera>::make(
         owe::SceneCamera::MakePerspective(16.0 / 9.0, 0.1, 1000.0, 50.0));
     camera->SetLookAt({ 0.0, 0.0, 9.0 }, { 0.0, 0.0, 0.0 }, Eigen::Vector3d::UnitY());
     scene.RegisterCamera("perspective"_Str, rstd::move(camera));
@@ -665,9 +665,9 @@ TEST(SceneRenderGraph, PreservesBlendedEffectOrderAfterDepthWriters) {
     material.SetDepthTest(true);
     material.SetDepthWrite(false);
     auto add = [&](ref<str> name, float z, bool writes_depth) {
-        auto node = Arc<owe::SceneNode>::make();
+        auto node = owe::SceneRef<owe::SceneNode>::make();
         node->SetTranslate({ 0.0f, 0.0f, z });
-        auto mesh          = Arc<owe::SceneMesh>::make();
+        auto mesh          = owe::SceneRef<owe::SceneMesh>::make();
         auto draw_material = material;
         draw_material.name = String::make(name);
         if (writes_depth) draw_material.SetBlendMode(owe::BlendMode::Disable);
@@ -682,20 +682,20 @@ TEST(SceneRenderGraph, PreservesBlendedEffectOrderAfterDepthWriters) {
     auto layer_node = add("source"_str, -30.0f, false);
     (void)add("opaque"_str, 0.0f, true);
 
-    auto layer =
-        Arc<owe::SceneNodeLayer>::make(layer_node.as_ptr(), 64.0f, 64.0f, "_rt_effect"_str);
+    auto layer = owe::SceneRef<owe::SceneNodeLayer>::make(
+        layer_node.as_ptr(), 64.0f, 64.0f, "_rt_effect"_str);
     layer->SetIntermediateSourceBlend(owe::BlendMode::Normal);
     layer->SetFinalMaterialState(material);
     layer->FinalMesh().Submeshes().push(owe::SceneMesh::Submesh {});
-    auto effect_node     = Arc<owe::SceneNode>::make();
-    auto effect_mesh     = Arc<owe::SceneMesh>::make();
+    auto effect_node     = owe::SceneRef<owe::SceneNode>::make();
+    auto effect_mesh     = owe::SceneRef<owe::SceneMesh>::make();
     auto effect_material = GraphMaterial(usize(1));
     effect_material.name = "composite"_Str;
     effect_material.textures.push("_rt_effect"_Str);
     effect_mesh->AddMaterial(rstd::move(effect_material));
     effect_mesh->Submeshes().push(owe::SceneMesh::Submesh {});
     effect_node->AddMesh(rstd::move(effect_mesh));
-    auto effect = Arc<owe::SceneImageEffect>::make();
+    auto effect = owe::SceneRef<owe::SceneImageEffect>::make();
     effect->AddNode(
         { .output = owe::SceneEffectTarget::LayerNext(), .sceneNode = rstd::move(effect_node) });
     layer->AddEffect(effect);
@@ -722,12 +722,12 @@ TEST(SceneRenderGraph, DoesNotReorderAcrossFramebufferSampling) {
         "_rt_default"_Str,
         owe::SceneRenderTarget { .width = i32(1280), .height = i32(720), .withDepth = true });
     scene.RegisterCamera("perspective"_Str,
-                         Arc<owe::SceneCamera>::make(
+                         owe::SceneRef<owe::SceneCamera>::make(
                              owe::SceneCamera::MakePerspective(16.0 / 9.0, 0.1, 1000.0, 50.0)));
     ASSERT_TRUE(scene.SetActiveCamera("perspective"_str));
     auto add = [&](ref<str> name, bool writes, bool samples_framebuffer) {
-        auto node     = Arc<owe::SceneNode>::make();
-        auto mesh     = Arc<owe::SceneMesh>::make();
+        auto node     = owe::SceneRef<owe::SceneNode>::make();
+        auto mesh     = owe::SceneRef<owe::SceneMesh>::make();
         auto material = GraphMaterial(samples_framebuffer ? usize(1) : usize());
         material.name = String::make(name);
         material.SetDepthTest(true);
@@ -771,14 +771,14 @@ TEST(SceneRenderGraph, TransparentSortingDrawsOpaqueBackgroundBeforeFramebufferE
                                });
     scene.EnablePlanarReflection();
     scene.RegisterCamera("perspective"_Str,
-                         Arc<owe::SceneCamera>::make(
+                         owe::SceneRef<owe::SceneCamera>::make(
                              owe::SceneCamera::MakePerspective(16.0 / 9.0, 0.1, 1000.0, 50.0)));
     ASSERT_TRUE(scene.SetActiveCamera("perspective"_str));
     scene.SetTransparentSorting(true);
 
     auto add = [&](ref<str> name, bool writes_depth, Vec<String> textures) {
-        auto node         = Arc<owe::SceneNode>::make();
-        auto mesh         = Arc<owe::SceneMesh>::make();
+        auto node         = owe::SceneRef<owe::SceneNode>::make();
+        auto mesh         = owe::SceneRef<owe::SceneMesh>::make();
         auto material     = GraphMaterial(textures.len());
         material.name     = String::make(name);
         material.textures = rstd::move(textures);
@@ -824,7 +824,7 @@ TEST(SceneRenderGraph, TransparentSortingWaitsForOpaqueDrawsWithOffscreenInputs)
     scene.RegisterRenderTarget("_rt_offscreen"_Str,
                                owe::SceneRenderTarget { .width = i32(1280), .height = i32(720) });
     scene.RegisterCamera("perspective"_Str,
-                         Arc<owe::SceneCamera>::make(
+                         owe::SceneRef<owe::SceneCamera>::make(
                              owe::SceneCamera::MakePerspective(16.0 / 9.0, 0.1, 1000.0, 50.0)));
     ASSERT_TRUE(scene.SetActiveCamera("perspective"_str));
     scene.SetTransparentSorting(true);
@@ -835,8 +835,8 @@ TEST(SceneRenderGraph, TransparentSortingWaitsForOpaqueDrawsWithOffscreenInputs)
                    ref<str>
                             input_texture,
                    ref<str> output = ""_str) {
-        auto node     = Arc<owe::SceneNode>::make();
-        auto mesh     = Arc<owe::SceneMesh>::make();
+        auto node     = owe::SceneRef<owe::SceneNode>::make();
+        auto mesh     = owe::SceneRef<owe::SceneMesh>::make();
         auto material = GraphMaterial(input_texture.is_empty() ? usize() : usize(1));
         material.name = String::make(name);
         if (! input_texture.is_empty()) material.textures.push(String::make(input_texture));
@@ -894,20 +894,20 @@ TEST(SceneRenderGraph, OrdersShadowAtlasWriterBeforeReceiver) {
         .viewports = rstd::move(viewports),
     });
 
-    auto caster                             = Arc<owe::SceneNode>::make();
-    caster->shadow.cast                     = true;
-    auto caster_mesh                        = Arc<owe::SceneMesh>::make();
-    auto caster_material                    = GraphMaterial();
-    caster_material.name                    = "caster-main"_Str;
-    caster_material.shadow_variant          = Some(Arc<owe::SceneMaterial>::make(GraphMaterial()));
+    auto caster                    = owe::SceneRef<owe::SceneNode>::make();
+    caster->shadow.cast            = true;
+    auto caster_mesh               = owe::SceneRef<owe::SceneMesh>::make();
+    auto caster_material           = GraphMaterial();
+    caster_material.name           = "caster-main"_Str;
+    caster_material.shadow_variant = Some(owe::SceneRef<owe::SceneMaterial>::make(GraphMaterial()));
     (*caster_material.shadow_variant)->name = "caster-shadow"_Str;
     caster_mesh->AddMaterial(rstd::move(caster_material));
     caster_mesh->Submeshes().push(owe::SceneMesh::Submesh {});
     caster->AddMesh(rstd::move(caster_mesh));
     scene.RootMut()->AppendChild(caster.clone());
 
-    auto receiver          = Arc<owe::SceneNode>::make();
-    auto receiver_mesh     = Arc<owe::SceneMesh>::make();
+    auto receiver          = owe::SceneRef<owe::SceneNode>::make();
+    auto receiver_mesh     = owe::SceneRef<owe::SceneMesh>::make();
     auto receiver_material = GraphMaterial(usize(1));
     receiver_material.name = "receiver"_Str;
     receiver_material.textures.clear();
@@ -966,8 +966,8 @@ TEST(SceneRenderGraph, SamplesCurrentDepthAndSupportsDepthOnlyPostProcess) {
     pp->name                       = "depth-consumer"_Str;
     pp->single_sample_depth_target = Some("_rt_default"_Str);
     auto add                       = [&](owe::SceneMaterial material, ref<str> output) {
-        auto node = Arc<owe::SceneNode>::make();
-        auto mesh = Arc<owe::SceneMesh>::make();
+        auto node = owe::SceneRef<owe::SceneNode>::make();
+        auto mesh = owe::SceneRef<owe::SceneMesh>::make();
         mesh->AddMaterial(rstd::move(material));
         mesh->Submeshes().push(owe::SceneMesh::Submesh {});
         node->AddMesh(rstd::move(mesh));
@@ -1026,8 +1026,8 @@ TEST(SceneRenderGraph, InitializesOnlyThePreviousFrameInColorFeedback) {
             String::make(key),
             owe::SceneRenderTarget { .width = i32(32), .height = i32(32), .allowReuse = true });
     auto append = [&](ref<str> name, ref<str> input, ref<str> output) {
-        auto node     = Arc<owe::SceneNode>::make();
-        auto mesh     = Arc<owe::SceneMesh>::make();
+        auto node     = owe::SceneRef<owe::SceneNode>::make();
+        auto mesh     = owe::SceneRef<owe::SceneMesh>::make();
         auto material = GraphMaterial(usize(1));
         material.name = String::make(name);
         material.textures.push(String::make(input));
@@ -1074,8 +1074,8 @@ TEST(SceneRenderGraph, EmitsAllEffectCopiesBetweenAndAfterDraws) {
     scene.DefaultEffectMeshMut()->Submeshes().push(owe::SceneMesh::Submesh {});
 
     auto make_node = [](ref<str> name, Option<ref<str>> input = None()) {
-        auto node     = Arc<owe::SceneNode>::make();
-        auto mesh     = Arc<owe::SceneMesh>::make();
+        auto node     = owe::SceneRef<owe::SceneNode>::make();
+        auto mesh     = owe::SceneRef<owe::SceneMesh>::make();
         auto material = GraphMaterial(usize(bool(input)));
         material.name = String::make(name);
         if (input) material.textures.push(String::make(*input));
@@ -1085,9 +1085,10 @@ TEST(SceneRenderGraph, EmitsAllEffectCopiesBetweenAndAfterDraws) {
         return node;
     };
     auto source = make_node("source"_str);
-    auto layer  = Arc<owe::SceneNodeLayer>::make(source.as_ptr(), 32.0f, 32.0f, "_rt_effect"_str);
+    auto layer =
+        owe::SceneRef<owe::SceneNodeLayer>::make(source.as_ptr(), 32.0f, 32.0f, "_rt_effect"_str);
     layer->FinalMesh().Submeshes().push(owe::SceneMesh::Submesh {});
-    auto effect = Arc<owe::SceneImageEffect>::make();
+    auto effect = owe::SceneRef<owe::SceneImageEffect>::make();
     effect->AddNode({ .output    = owe::SceneEffectTarget::Named("_rt_painted"_str),
                       .sceneNode = make_node("paint"_str, Some("_rt_history"_str)) });
     effect->AddNode({ .output    = owe::SceneEffectTarget::LayerNext(),
@@ -1139,8 +1140,8 @@ TEST(SceneRenderGraph, SharesBackgroundCopyBetweenConsecutiveRefractingParticles
     scene.RegisterRenderTarget("_rt_default"_Str,
                                owe::SceneRenderTarget { .width = i32(32), .height = i32(32) });
     auto draw = [&](ref<str> name, bool refracts) {
-        auto node     = Arc<owe::SceneNode>::make();
-        auto mesh     = Arc<owe::SceneMesh>::make();
+        auto node     = owe::SceneRef<owe::SceneNode>::make();
+        auto mesh     = owe::SceneRef<owe::SceneMesh>::make();
         auto material = GraphMaterial(refracts ? usize(1) : usize());
         material.name = String::make(name);
         material.SetBlendMode(owe::BlendMode::Translucent);
@@ -1181,10 +1182,10 @@ TEST(SceneRenderGraph, SharesOneLinkTargetForMultipleConsumers) {
     scene.RegisterRenderTarget(String::make("_rt_default"_str),
                                owe::SceneRenderTarget { .width = i32(1920), .height = i32(1080) });
 
-    auto source  = rstd::sync::Arc<owe::SceneNode>::make();
+    auto source  = owe::SceneRef<owe::SceneNode>::make();
     source->ID() = rstd::i32(7);
     source->SetSize({ 64.0f, 32.0f });
-    auto source_mesh     = Arc<owe::SceneMesh>::make();
+    auto source_mesh     = owe::SceneRef<owe::SceneMesh>::make();
     auto source_material = GraphMaterial();
     source_material.name = "source"_Str;
     source_mesh->AddMaterial(std::move(source_material));
@@ -1194,9 +1195,9 @@ TEST(SceneRenderGraph, SharesOneLinkTargetForMultipleConsumers) {
     scene.RegisterLayerLinkSource(owe::WallpaperLayerId { .value = rstd::i32(7) }, *source);
     scene.MarkLayerStaticElidable(owe::WallpaperLayerId { .value = rstd::i32(7) });
 
-    auto consumer          = rstd::sync::Arc<owe::SceneNode>::make();
+    auto consumer          = owe::SceneRef<owe::SceneNode>::make();
     consumer->ID()         = rstd::i32(42);
-    auto consumer_mesh     = Arc<owe::SceneMesh>::make();
+    auto consumer_mesh     = owe::SceneRef<owe::SceneMesh>::make();
     auto consumer_material = GraphMaterial(usize(2));
     consumer_material.name = "consumer"_Str;
     consumer_material.textures.clear();
@@ -1240,8 +1241,8 @@ TEST(SceneRenderGraph, LinkedSurfaceReadsFollowSceneOrder) {
                                owe::SceneRenderTarget { .width = i32(1920), .height = i32(1080) });
 
     auto make_consumer = [](std::string name) {
-        auto node     = Arc<owe::SceneNode>::make();
-        auto mesh     = Arc<owe::SceneMesh>::make();
+        auto node     = owe::SceneRef<owe::SceneNode>::make();
+        auto mesh     = owe::SceneRef<owe::SceneMesh>::make();
         auto material = GraphMaterial(usize(1));
         material.name = rstd::into(rstd::cppstd::as_str(name).unwrap());
         material.textures.clear();
@@ -1255,9 +1256,9 @@ TEST(SceneRenderGraph, LinkedSurfaceReadsFollowSceneOrder) {
     auto before = make_consumer("before");
     scene.RootMut()->AppendChild(rstd::move(before));
 
-    auto source = Arc<owe::SceneNode>::make();
+    auto source = owe::SceneRef<owe::SceneNode>::make();
     source->SetSize({ 64.0f, 32.0f });
-    auto source_mesh     = Arc<owe::SceneMesh>::make();
+    auto source_mesh     = owe::SceneRef<owe::SceneMesh>::make();
     auto source_material = GraphMaterial();
     source_material.name = "source"_Str;
     source_mesh->AddMaterial(std::move(source_material));
@@ -1356,11 +1357,11 @@ TEST(SceneRenderGraph, ElidesSceneOwnedVisibilityHiddenSubtreeAndRestoresIt) {
     scene.RegisterRenderTarget(String::make("_rt_default"_str),
                                owe::SceneRenderTarget { .width = i32(1920), .height = i32(1080) });
 
-    auto parent   = Arc<owe::SceneNode>::make();
+    auto parent   = owe::SceneRef<owe::SceneNode>::make();
     parent->ID()  = rstd::i32(7);
-    auto child    = Arc<owe::SceneNode>::make();
+    auto child    = owe::SceneRef<owe::SceneNode>::make();
     child->ID()   = rstd::i32(8);
-    auto mesh     = Arc<owe::SceneMesh>::make();
+    auto mesh     = owe::SceneRef<owe::SceneMesh>::make();
     auto material = GraphMaterial();
     material.name = "child"_Str;
     mesh->AddMaterial(std::move(material));
@@ -1405,24 +1406,24 @@ TEST(SceneRenderGraph, PreservesLinkedSourceBelowVisibilityHiddenParent) {
     scene.RegisterRenderTarget(String::make("_rt_default"_str),
                                owe::SceneRenderTarget { .width = i32(1920), .height = i32(1080) });
 
-    auto parent          = Arc<owe::SceneNode>::make();
+    auto parent          = owe::SceneRef<owe::SceneNode>::make();
     parent->ID()         = rstd::i32(7);
-    auto parent_mesh     = Arc<owe::SceneMesh>::make();
+    auto parent_mesh     = owe::SceneRef<owe::SceneMesh>::make();
     auto parent_material = GraphMaterial();
     parent_material.name = "hidden-parent"_Str;
     parent_mesh->AddMaterial(std::move(parent_material));
     parent_mesh->Submeshes().push(owe::SceneMesh::Submesh {});
     parent->AddMesh(std::move(parent_mesh));
-    auto source          = Arc<owe::SceneNode>::make();
+    auto source          = owe::SceneRef<owe::SceneNode>::make();
     source->ID()         = rstd::i32(8);
-    auto source_mesh     = Arc<owe::SceneMesh>::make();
+    auto source_mesh     = owe::SceneRef<owe::SceneMesh>::make();
     auto source_material = GraphMaterial();
     source_material.name = "source"_Str;
     source_mesh->AddMaterial(std::move(source_material));
     source_mesh->Submeshes().push(owe::SceneMesh::Submesh {});
     source->AddMesh(std::move(source_mesh));
-    auto source_child          = Arc<owe::SceneNode>::make();
-    auto source_child_mesh     = Arc<owe::SceneMesh>::make();
+    auto source_child          = owe::SceneRef<owe::SceneNode>::make();
+    auto source_child_mesh     = owe::SceneRef<owe::SceneMesh>::make();
     auto source_child_material = GraphMaterial();
     source_child_material.name = "source-child"_Str;
     source_child_mesh->AddMaterial(std::move(source_child_material));
@@ -1435,9 +1436,9 @@ TEST(SceneRenderGraph, PreservesLinkedSourceBelowVisibilityHiddenParent) {
     scene.RegisterLayerLinkSource(owe::WallpaperLayerId { .value = rstd::i32(8) }, *source);
     scene.MarkLayerStaticElidable(owe::WallpaperLayerId { .value = rstd::i32(8) });
 
-    auto consumer          = Arc<owe::SceneNode>::make();
+    auto consumer          = owe::SceneRef<owe::SceneNode>::make();
     consumer->ID()         = rstd::i32(42);
-    auto consumer_mesh     = Arc<owe::SceneMesh>::make();
+    auto consumer_mesh     = owe::SceneRef<owe::SceneMesh>::make();
     auto consumer_material = GraphMaterial(usize(1));
     consumer_material.name = "consumer"_Str;
     consumer_material.textures.clear();
@@ -1482,7 +1483,7 @@ TEST(VulkanRenderDiagnostics, EmptyBeforeProgramBuild) {
 
 TEST(SceneRenderGraph, RejectsMissingOutputWithoutInstallingPartialProgram) {
     owe::Scene scene;
-    auto       mesh = Arc<owe::SceneMesh>::make();
+    auto       mesh = owe::SceneRef<owe::SceneMesh>::make();
     mesh->AddMaterial(owe::SceneMaterial {});
     mesh->Submeshes().push(owe::SceneMesh::Submesh {});
     scene.RootMut()->AddMesh(rstd::move(mesh));
@@ -1495,8 +1496,8 @@ TEST(SceneRenderGraph, ReusesDrawInterfacesWithoutRetainingGraphState) {
     owe::Scene scene;
     scene.RegisterRenderTarget("_rt_default"_Str,
                                owe::SceneRenderTarget { .width = i32(64), .height = i32(32) });
-    auto node = Arc<owe::SceneNode>::make();
-    auto mesh = Arc<owe::SceneMesh>::make();
+    auto node = owe::SceneRef<owe::SceneNode>::make();
+    auto mesh = owe::SceneRef<owe::SceneMesh>::make();
     mesh->AddMaterial(GraphMaterial());
     mesh->Submeshes().push(owe::SceneMesh::Submesh {});
     node->AddMesh(mesh.clone());
@@ -1602,19 +1603,20 @@ TEST(SceneRenderGraph, SharesTransientSlotsAcrossSequentialLayersAndPreservesHis
         owe::SceneRenderTarget { .width = i32(1024), .height = i32(512), .allowReuse = true });
 
     auto add_layer = [&](ref<str> composite_name, ref<str> label) {
-        auto node = Arc<owe::SceneNode>::make();
-        auto mesh = Arc<owe::SceneMesh>::make();
+        auto node = owe::SceneRef<owe::SceneNode>::make();
+        auto mesh = owe::SceneRef<owe::SceneMesh>::make();
         auto mat  = GraphMaterial();
         mat.name  = rstd::format("{}-src", label);
         mesh->AddMaterial(rstd::move(mat));
         mesh->Submeshes().push(owe::SceneMesh::Submesh {});
         node->AddMesh(rstd::move(mesh));
 
-        auto layer = Arc<owe::SceneNodeLayer>::make(node.as_ptr(), 1024.0f, 512.0f, composite_name);
-        auto eff   = Arc<owe::SceneImageEffect>::make();
-        eff->name  = rstd::format("{}-eff", label);
-        auto eff_node = Arc<owe::SceneNode>::make();
-        auto eff_mesh = Arc<owe::SceneMesh>::make();
+        auto layer = owe::SceneRef<owe::SceneNodeLayer>::make(
+            node.as_ptr(), 1024.0f, 512.0f, composite_name);
+        auto eff      = owe::SceneRef<owe::SceneImageEffect>::make();
+        eff->name     = rstd::format("{}-eff", label);
+        auto eff_node = owe::SceneRef<owe::SceneNode>::make();
+        auto eff_mesh = owe::SceneRef<owe::SceneMesh>::make();
         auto eff_mat  = GraphMaterial(usize(1));
         eff_mat.name  = rstd::format("{}-final", label);
         eff_mat.textures.clear();
@@ -1637,8 +1639,8 @@ TEST(SceneRenderGraph, SharesTransientSlotsAcrossSequentialLayersAndPreservesHis
     // Read _rt_history_fbo before writing it in the same frame; it must stay frame-preserved
     // and never join the shared transient allocation family.
     {
-        auto reader      = Arc<owe::SceneNode>::make();
-        auto reader_mesh = Arc<owe::SceneMesh>::make();
+        auto reader      = owe::SceneRef<owe::SceneNode>::make();
+        auto reader_mesh = owe::SceneRef<owe::SceneMesh>::make();
         auto reader_mat  = GraphMaterial(usize(1));
         reader_mat.name  = "history-reader"_Str;
         reader_mat.textures.clear();
@@ -1648,8 +1650,8 @@ TEST(SceneRenderGraph, SharesTransientSlotsAcrossSequentialLayersAndPreservesHis
         reader->AddMesh(rstd::move(reader_mesh));
         scene.RootMut()->AppendChild(rstd::move(reader));
 
-        auto writer      = Arc<owe::SceneNode>::make();
-        auto writer_mesh = Arc<owe::SceneMesh>::make();
+        auto writer      = owe::SceneRef<owe::SceneNode>::make();
+        auto writer_mesh = owe::SceneRef<owe::SceneMesh>::make();
         auto writer_mat  = GraphMaterial();
         writer_mat.name  = "history-writer"_Str;
         writer_mesh->AddMaterial(rstd::move(writer_mat));

@@ -28,7 +28,7 @@ namespace owe
 {
 
 struct PuppetPhysicsRuntime {
-    Arc<PuppetLayerRegistry> layers;
+    SceneRef<PuppetLayerRegistry> layers;
 
     void Update(ref<SceneFrame> frame) {
         if (! layers->has_translation_physics) return;
@@ -37,23 +37,24 @@ struct PuppetPhysicsRuntime {
 };
 
 template<typename T>
-struct CopyableArcHold {
-    Arc<T> value;
+struct CopyableSceneRef {
+    SceneRef<T> value;
 
-    explicit CopyableArcHold(Arc<T> owner): value(rstd::move(owner)) {}
-    CopyableArcHold(const CopyableArcHold& other): value(other.value.clone()) {}
-    CopyableArcHold(CopyableArcHold&&) noexcept            = default;
-    CopyableArcHold& operator=(CopyableArcHold&&) noexcept = default;
-    CopyableArcHold& operator=(const CopyableArcHold&)     = delete;
+    explicit CopyableSceneRef(SceneRef<T> owner): value(rstd::move(owner)) {}
+    CopyableSceneRef(const CopyableSceneRef& other): value(other.value.clone()) {}
+    CopyableSceneRef(CopyableSceneRef&&) noexcept            = default;
+    CopyableSceneRef& operator=(CopyableSceneRef&&) noexcept = default;
+    CopyableSceneRef& operator=(const CopyableSceneRef&)     = delete;
 };
 
-bool RegisterUniformNodeSources(Scene& scene, const Arc<UniformSceneState>& uniform_state,
-                                const Arc<UniformCameraResolver>& camera_resolver,
-                                const Arc<SceneNode>& node, const UniformNodeConfigDraft& config) {
+bool RegisterUniformNodeSources(Scene& scene, const SceneRef<UniformSceneState>& uniform_state,
+                                const SceneRef<UniformCameraResolver>& camera_resolver,
+                                const SceneRef<SceneNode>&             node,
+                                const UniformNodeConfigDraft&          config) {
     auto node_id = scene.ResourceIndex().nodeId(*node);
     if (node_id.is_none()) return false;
 
-    auto state       = Arc<UniformNodeState>::make(node.clone(), camera_resolver.clone());
+    auto state       = SceneRef<UniformNodeState>::make(node.clone(), camera_resolver.clone());
     state->object_id = config.object_id;
     state->parallax  = config.parallax;
     state->propagate_parallax_to_children = config.propagate_parallax_to_children;
@@ -81,8 +82,8 @@ bool RegisterUniformNodeSources(Scene& scene, const Arc<UniformSceneState>& unif
     return true;
 }
 
-bool RegisterParticleTrailUniformSource(Scene& scene, const Arc<SceneNode>& node,
-                                        const Arc<ParticleTrailUniformState>& state) {
+bool RegisterParticleTrailUniformSource(Scene& scene, const SceneRef<SceneNode>& node,
+                                        const SceneRef<ParticleTrailUniformState>& state) {
     auto node_id = scene.ResourceIndex().nodeId(*node);
     if (node_id.is_none()) return false;
     auto       registrar = dyn<UniformSourceRegistrar>::from_ref(scene);
@@ -93,16 +94,17 @@ bool RegisterParticleTrailUniformSource(Scene& scene, const Arc<SceneNode>& node
     return true;
 }
 
-void RegisterLayerUniformSources(Scene& scene, const Arc<UniformSceneState>& uniform_state,
-                                 const Arc<UniformCameraResolver>& camera_resolver,
-                                 const SceneLayerBuildResult&      result,
-                                 Arc<ShadowAtlasLayout>            shadows) {
+void RegisterLayerUniformSources(Scene& scene, const SceneRef<UniformSceneState>& uniform_state,
+                                 const SceneRef<UniformCameraResolver>& camera_resolver,
+                                 const SceneLayerBuildResult&           result,
+                                 SceneRef<ShadowAtlasLayout>            shadows) {
     auto active_camera = scene.ActiveCameraHandle();
 
-    auto camera_for = [&](const SceneNode& node) -> Option<Arc<SceneCamera>> {
+    auto camera_for = [&](const SceneNode& node) -> Option<SceneRef<SceneCamera>> {
         if (! node.Camera().is_empty()) return scene.CameraHandle(node.Camera());
         if (node.Perspective()) return scene.CameraHandle("global_perspective"_str);
-        return active_camera.is_some() ? Some((*active_camera).clone()) : None<Arc<SceneCamera>>();
+        return active_camera.is_some() ? Some((*active_camera).clone())
+                                       : None<SceneRef<SceneCamera>>();
     };
     auto registrar = dyn<UniformSourceRegistrar>::from_ref(scene);
     auto writer    = dyn<UniformAttachmentWriter>::from_ref(scene);
@@ -110,7 +112,8 @@ void RegisterLayerUniformSources(Scene& scene, const Arc<UniformSceneState>& uni
         if (active_camera.is_none()) continue;
         auto node_id = scene.ResourceIndex().nodeId(*draft.node);
         if (node_id.is_none()) continue;
-        auto state               = Arc<text::TextUniformState>::make(draft.node.clone());
+        auto owner               = Arc<text::TextUniformState>::make(draft.node.clone());
+        auto state               = owner.get_mut().unwrap();
         state->camera            = camera_for(*draft.node);
         state->active_camera     = Some((*active_camera).clone());
         state->effect_projection = draft.effect_projection.clone();
@@ -127,7 +130,7 @@ void RegisterLayerUniformSources(Scene& scene, const Arc<UniformSceneState>& uni
                 }));
         }
         const auto source = registrar->Register(
-            Box<dyn<UniformSource>>::make(text::TextUniformSource { rstd::move(state) }));
+            Box<dyn<UniformSource>>::make(text::TextUniformSource { rstd::move(owner) }));
         (void)writer->AttachNode(*node_id, source, i32());
     }
     for (const auto& entry : result.uniform_configs) {
@@ -152,7 +155,7 @@ void RegisterLayerUniformSources(Scene& scene, const Arc<UniformSceneState>& uni
 }
 
 bool RegisterRuntimePuppetUniformSources(Scene& scene, SceneLayerResources& resources,
-                                         slice<Arc<SceneNode>> nodes) {
+                                         slice<SceneRef<SceneNode>> nodes) {
     HashMap<PuppetLayer*, UniformSourceId> sources;
     for (const auto& node : nodes) {
         auto layer = resources.puppet_layers->by_node.get(node.as_ptr().as_raw_ptr());
@@ -181,7 +184,7 @@ void FinalizeUniformSources(SceneParseContext& context) {
     auto active_camera = scene.ActiveCameraHandle();
     if (active_camera.is_none()) return;
     auto camera_resolver =
-        Arc<UniformCameraResolver>::make((*active_camera).clone(), scene.CameraRegistry());
+        SceneRef<UniformCameraResolver>::make((*active_camera).clone(), scene.CameraRegistry());
 
     auto ortho = scene.Ortho();
     context.layer_resources->uniform_state->SetOrtho(
@@ -330,7 +333,7 @@ void FinalizeScene(SceneParseContext& context) {
                 };
                 if (ref.apply_attachment_offset.is_none() && parent_ref->puppet_layer.is_some()) {
                     SceneNode* node       = (*ref.node).as_ptr();
-                    auto       layer      = CopyableArcHold((*parent_ref->puppet_layer).clone());
+                    auto       layer      = CopyableSceneRef((*parent_ref->puppet_layer).clone());
                     auto       local_base = node->LocalFrame();
                     auto       update     = [node,
                                              layer,
@@ -383,10 +386,10 @@ void FinalizeScene(SceneParseContext& context) {
             if (node.is_none() || (**node).node.is_none() || config.is_none()) continue;
             runtime.RegisterInitialLayerConfig((*(**node).node).as_ptr(), (**config).clone());
         }
-        auto parallax_state = CopyableArcHold(context.layer_resources->uniform_state.clone());
+        auto parallax_state = CopyableSceneRef(context.layer_resources->uniform_state.clone());
         runtime.SetNodeParallaxDepthAccessors(
             script::JsRuntime::NodeParallaxDepthGetter::make(
-                [parallax_state](SceneNode* node) mutable -> Option<script::Vec2Value> {
+                [parallax_state](SceneNode* node) -> Option<script::Vec2Value> {
                     if (node == nullptr) return None();
                     auto depth = parallax_state.value->NodeParallaxDepth(*node);
                     if (depth.is_none()) return None();
@@ -394,27 +397,27 @@ void FinalizeScene(SceneParseContext& context) {
                         script::Vec2Value { .x = (*depth)[usize()], .y = (*depth)[usize(1)] });
                 }),
             script::JsRuntime::NodeParallaxDepthSetter::make(
-                [parallax_state](SceneNode* node, script::Vec2Value depth) mutable {
+                [parallax_state](SceneNode* node, script::Vec2Value depth) {
                     if (node == nullptr) return;
                     (void)parallax_state.value->SetNodeParallaxDepth(
                         *node, { static_cast<float>(depth.x), static_cast<float>(depth.y) });
                 }));
         runtime.SetLayerFactory(script::JsRuntime::LayerFactory::make(
             [&context](SceneNode*                  owner,
-                       script::LayerAssetReference request) -> Option<Arc<SceneNode>> {
+                       script::LayerAssetReference request) -> Option<SceneRef<SceneNode>> {
                 auto node = InstantiateRegisteredAsset(context, owner, request);
                 if (node.is_none())
                     rstd_error("layer asset '{}' is unsupported or unavailable", request.path);
                 return node;
             }));
         runtime.SetLayerConfigFactory(script::JsRuntime::LayerConfigFactory::make(
-            [&context](SceneNode* owner, Json config) -> Option<Arc<SceneNode>> {
+            [&context](SceneNode* owner, Json config) -> Option<SceneRef<SceneNode>> {
                 auto node = InstantiateLayerConfiguration(context, owner, config);
                 if (node.is_none()) rstd_error("layer configuration is unsupported or unavailable");
                 return node;
             }));
         runtime.SetModelLayerFactory(script::JsRuntime::ModelLayerFactory::make(
-            [&context](SceneNode* owner, Json config, Arc<SceneModelData> model) {
+            [&context](SceneNode* owner, Json config, SceneRef<SceneModelData> model) {
                 return InstantiateModelConfiguration(context, owner, config, model);
             }));
         runtime.SetSceneRoot(context.scene->RootMut().as_raw_ptr());
@@ -432,7 +435,7 @@ void FinalizeScene(SceneParseContext& context) {
         PuppetPhysicsRuntime { context.layer_resources->puppet_layers.clone() });
     context.layer_resources->shader_cache->ReleaseTransientEntries();
     context.scene->InstallExtension(
-        Box<Arc<ShaderCache>>::make(context.layer_resources->shader_cache.clone()));
+        Box<SceneRef<ShaderCache>>::make(context.layer_resources->shader_cache.clone()));
     FinalizeUniformSources(context);
 }
 

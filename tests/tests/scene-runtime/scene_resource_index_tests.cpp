@@ -17,8 +17,8 @@ using rstd::sync::Arc;
 namespace
 {
 
-Arc<owe::SceneMesh> MakeSingleSubmesh(std::string name) {
-    auto mesh = Arc<owe::SceneMesh>::make();
+owe::SceneRef<owe::SceneMesh> MakeSingleSubmesh(std::string name) {
+    auto mesh = owe::SceneRef<owe::SceneMesh>::make();
 
     owe::SceneMaterial material;
     material.name = rstd::into(rstd::cppstd::as_str(name).unwrap());
@@ -41,7 +41,17 @@ public:
     }
     bool content {};
     auto Parse(ref<str>) const -> Result<Arc<owe::Image>, owe::ImageParseError> {
-        if (content) return Ok(Arc<owe::Image>::make());
+        if (content) {
+            auto parsed          = Arc<owe::Image>::make();
+            auto target          = parsed.get_mut().unwrap();
+            target->header.width = 32;
+            vrento::Image::Slot parsed_slot;
+            parsed_slot.width  = 32;
+            parsed_slot.height = 16;
+            parsed_slot.mipmaps.push(owe::ImageData { .width = 32, .height = 16 });
+            target->content.get_mut().unwrap()->slots.push(rstd::move(parsed_slot));
+            return Ok(rstd::move(parsed));
+        }
         return Err(owe::ImageParseError {
             .kind    = owe::ImageParseErrorKind::MissingContent,
             .message = String::make("missing fake image"_str),
@@ -135,8 +145,8 @@ TEST(SceneMesh, CloneKeepsGeometryAfterSourceDestructionAndCanReplaceIt) {
 }
 
 TEST(SceneMesh, NodeReleasesReplacedMeshAndOwnsCurrentMesh) {
-    auto previous = rstd::sync::Weak<owe::SceneMesh>::make();
-    auto current  = rstd::sync::Weak<owe::SceneMesh>::make();
+    auto previous = owe::SceneRef<owe::SceneMesh>::Weak {};
+    auto current  = owe::SceneRef<owe::SceneMesh>::Weak {};
     {
         owe::SceneNode node;
         EXPECT_EQ(node.Mesh(), nullptr);
@@ -227,8 +237,8 @@ TEST(SceneResourceIndex, KeepsNamedIdentitiesWhenEarlierNamesAreAdded) {
                           owe::SceneTexture { .url = "z/texture"_Str });
     scene.RegisterRenderTarget(String::make("z/target"_str),
                                owe::SceneRenderTarget { .width = i32(37), .height = i32(19) });
-    auto camera =
-        Arc<owe::SceneCamera>::make(owe::SceneCamera::MakeOrthographic(37, 19, -1.0, 1.0));
+    auto camera = owe::SceneRef<owe::SceneCamera>::make(
+        owe::SceneCamera::MakeOrthographic(37, 19, -1.0, 1.0));
     scene.RegisterCamera(String::make("z/camera"_str), camera.clone());
     scene.RebuildResourceIndex();
     auto texture_id = scene.ResourceIndex().textureId("z/texture"_str).unwrap();
@@ -240,7 +250,7 @@ TEST(SceneResourceIndex, KeepsNamedIdentitiesWhenEarlierNamesAreAdded) {
                                owe::SceneRenderTarget { .width = i32(1), .height = i32(1) });
     scene.RegisterCamera(
         String::make("a/camera"_str),
-        Arc<owe::SceneCamera>::make(owe::SceneCamera::MakeOrthographic(1, 1, -1.0, 1.0)));
+        owe::SceneRef<owe::SceneCamera>::make(owe::SceneCamera::MakeOrthographic(1, 1, -1.0, 1.0)));
     scene.RebuildResourceIndex();
     EXPECT_EQ(scene.ResourceIndex().textureId("z/texture"_str).unwrap(), texture_id);
     EXPECT_EQ(scene.ResourceIndex().renderTargetId("z/target"_str).unwrap(), target_id);
@@ -260,17 +270,17 @@ TEST(SceneResourceIndex, ResolvesDrawItemsAndNamedResources) {
                           owe::SceneTexture { .url = "tex/main"_Str });
     scene.RegisterRenderTarget(String::make("_rt_default"_str),
                                owe::SceneRenderTarget { .width = i32(1920), .height = i32(1080) });
-    auto default_camera =
-        Arc<owe::SceneCamera>::make(owe::SceneCamera::MakeOrthographic(1920, 1080, -1.0, 1.0));
+    auto default_camera = owe::SceneRef<owe::SceneCamera>::make(
+        owe::SceneCamera::MakeOrthographic(1920, 1080, -1.0, 1.0));
     scene.RegisterCamera(String::make("default"_str), default_camera.clone());
 
-    auto child      = rstd::sync::Arc<owe::SceneNode>::make();
+    auto child      = owe::SceneRef<owe::SceneNode>::make();
     child->ID()     = rstd::i32(2);
     auto child_mesh = MakeSingleSubmesh("child-material");
     child->AddMesh(child_mesh.clone());
     scene.RootMut()->AppendChild(child.clone());
 
-    auto post_node  = rstd::sync::Arc<owe::SceneNode>::make();
+    auto post_node  = owe::SceneRef<owe::SceneNode>::make();
     post_node->ID() = rstd::i32(3);
     auto post_mesh  = MakeSingleSubmesh("post-material");
     post_node->AddMesh(post_mesh.clone());
@@ -343,7 +353,7 @@ TEST(SceneResourceIndex, RebuildPicksUpNewRenderTargets) {
 
 TEST(SceneResourceIndex, VisibilityKeepsDrawIndexAndTreeEditsRefreshIt) {
     owe::Scene scene;
-    auto       node = Arc<owe::SceneNode>::make();
+    auto       node = owe::SceneRef<owe::SceneNode>::make();
     node->AddMesh(MakeSingleSubmesh("first"));
     scene.RootMut()->AppendChild(node.clone());
     EXPECT_TRUE(scene.RefreshResourceIndex());
@@ -355,7 +365,7 @@ TEST(SceneResourceIndex, VisibilityKeepsDrawIndexAndTreeEditsRefreshIt) {
     EXPECT_TRUE(snapshot.renderItemFor(draw));
     EXPECT_FALSE(scene.RefreshResourceIndex());
 
-    auto second = Arc<owe::SceneNode>::make();
+    auto second = owe::SceneRef<owe::SceneNode>::make();
     second->AddMesh(MakeSingleSubmesh("second"));
     scene.RootMut()->AppendChild(second.clone());
     EXPECT_TRUE(scene.RefreshResourceIndex());
@@ -370,12 +380,13 @@ TEST(SceneResourceIndex, VisibilityKeepsDrawIndexAndTreeEditsRefreshIt) {
 TEST(SceneResourceIndex, RefreshesEffectDrawWhenResolutionChangesItsSubmeshes) {
     owe::Scene scene;
     auto       root = scene.RootMut();
-    auto layer = Arc<owe::SceneNodeLayer>::make(root.as_raw_ptr(), 16.0f, 16.0f, "_rt_effect"_str);
-    auto node  = Arc<owe::SceneNode>::make();
-    auto mesh  = MakeSingleSubmesh("effect");
+    auto       layer =
+        owe::SceneRef<owe::SceneNodeLayer>::make(root.as_raw_ptr(), 16.0f, 16.0f, "_rt_effect"_str);
+    auto node = owe::SceneRef<owe::SceneNode>::make();
+    auto mesh = MakeSingleSubmesh("effect");
     mesh->Submeshes().clear();
     node->AddMesh(mesh.clone());
-    auto effect = Arc<owe::SceneImageEffect>::make();
+    auto effect = owe::SceneRef<owe::SceneImageEffect>::make();
     effect->AddNode(owe::SceneImageEffectNode { .sceneNode = node.clone() });
     layer->AddEffect(effect);
     root->AttachLayer(layer.clone());
@@ -394,7 +405,7 @@ TEST(SceneResourceIndex, RefreshesEffectDrawWhenResolutionChangesItsSubmeshes) {
 
 TEST(SceneResourceIndex, DrawLookupKeepsSubmeshHolesAndStableIds) {
     owe::Scene scene;
-    auto       node                          = Arc<owe::SceneNode>::make();
+    auto       node                          = owe::SceneRef<owe::SceneNode>::make();
     auto       mesh                          = MakeSingleSubmesh("sparse");
     mesh->Submeshes()[usize()].material_slot = u32(1);
     mesh->Submeshes().push(owe::SceneMesh::Submesh {});
@@ -421,23 +432,24 @@ TEST(SceneResourceIndex, RuntimeAppendMatchesRebuildForSubtreeAndEffects) {
                           owe::SceneTexture { .url = "runtime/texture"_Str });
     scene.RegisterRenderTarget(String::make("runtime/target"_str),
                                owe::SceneRenderTarget { .width = i32(64), .height = i32(32) });
-    scene.RegisterCamera(
-        String::make("runtime/camera"_str),
-        Arc<owe::SceneCamera>::make(owe::SceneCamera::MakeOrthographic(64, 32, -1.0, 1.0)));
+    scene.RegisterCamera(String::make("runtime/camera"_str),
+                         owe::SceneRef<owe::SceneCamera>::make(
+                             owe::SceneCamera::MakeOrthographic(64, 32, -1.0, 1.0)));
 
-    auto root = Arc<owe::SceneNode>::make();
+    auto root = owe::SceneRef<owe::SceneNode>::make();
     auto mesh = MakeSingleSubmesh("runtime-root");
     root->AddMesh(mesh.clone());
-    auto child = Arc<owe::SceneNode>::make();
+    auto child = owe::SceneRef<owe::SceneNode>::make();
     child->AddMesh(mesh.clone());
     root->AppendChild(child.clone());
-    auto layer = Arc<owe::SceneNodeLayer>::make(root.as_ptr(), 64.0f, 32.0f, "runtime/target"_str);
-    auto prefill = Arc<owe::SceneNode>::make();
+    auto layer =
+        owe::SceneRef<owe::SceneNodeLayer>::make(root.as_ptr(), 64.0f, 32.0f, "runtime/target"_str);
+    auto prefill = owe::SceneRef<owe::SceneNode>::make();
     prefill->AddMesh(MakeSingleSubmesh("runtime-prefill"));
     layer->AddPrefillNode(owe::SceneImageEffectNode { .sceneNode = prefill.clone() });
-    auto effect_node = Arc<owe::SceneNode>::make();
+    auto effect_node = owe::SceneRef<owe::SceneNode>::make();
     effect_node->AddMesh(MakeSingleSubmesh("runtime-effect"));
-    auto effect = Arc<owe::SceneImageEffect>::make();
+    auto effect = owe::SceneRef<owe::SceneImageEffect>::make();
     effect->AddNode(owe::SceneImageEffectNode { .sceneNode = effect_node.clone() });
     layer->AddEffect(effect);
     root->AttachLayer(layer.clone());
@@ -480,14 +492,16 @@ TEST(SceneResourceIndex, RuntimeAppendMatchesRebuildForSubtreeAndEffects) {
 
 TEST(SceneIdentity, RemovesEffectsByOwnerWithoutRevivingOldHandles) {
     owe::Scene scene;
-    auto       first     = Arc<owe::SceneNode>::make();
-    auto       second    = Arc<owe::SceneNode>::make();
+    auto       first     = owe::SceneRef<owe::SceneNode>::make();
+    auto       second    = owe::SceneRef<owe::SceneNode>::make();
     auto       first_id  = scene.RegisterNode(*first);
     auto       second_id = scene.RegisterNode(*second);
-    auto first_layer  = Arc<owe::SceneNodeLayer>::make(first.as_ptr(), 64.0f, 32.0f, "first"_str);
-    auto second_layer = Arc<owe::SceneNodeLayer>::make(second.as_ptr(), 64.0f, 32.0f, "second"_str);
-    auto first_effect = Arc<owe::SceneImageEffect>::make();
-    auto second_effect  = Arc<owe::SceneImageEffect>::make();
+    auto       first_layer =
+        owe::SceneRef<owe::SceneNodeLayer>::make(first.as_ptr(), 64.0f, 32.0f, "first"_str);
+    auto second_layer =
+        owe::SceneRef<owe::SceneNodeLayer>::make(second.as_ptr(), 64.0f, 32.0f, "second"_str);
+    auto first_effect   = owe::SceneRef<owe::SceneImageEffect>::make();
+    auto second_effect  = owe::SceneRef<owe::SceneImageEffect>::make();
     first_effect->name  = "first"_Str;
     second_effect->name = "second"_Str;
     auto old_id         = scene.RegisterEffect(first_id, *first_layer, first_effect.clone());
@@ -511,13 +525,13 @@ TEST(SceneIdentity, RemovesEffectsByOwnerWithoutRevivingOldHandles) {
 TEST(SceneIdentity, DefersLayerDeletionAndRetainsNodesUntilGraphRetirement) {
     owe::Scene scene;
     scene.RebuildResourceIndex();
-    auto layer     = Arc<owe::SceneNode>::make();
-    auto child     = Arc<owe::SceneNode>::make();
-    auto companion = Arc<owe::SceneNode>::make();
+    auto layer     = owe::SceneRef<owe::SceneNode>::make();
+    auto child     = owe::SceneRef<owe::SceneNode>::make();
+    auto companion = owe::SceneRef<owe::SceneNode>::make();
     layer->AppendChild(child.clone());
     scene.AttachRuntimeNode(*scene.RootMut(), companion.clone());
     scene.AttachRuntimeNode(*scene.RootMut(), layer.clone());
-    array<Arc<owe::SceneNode>, 1> companions { companion.clone() };
+    array<owe::SceneRef<owe::SceneNode>, 1> companions { companion.clone() };
     scene.RegisterLayerCompanions(*layer, companions.as_slice());
     auto layer_id     = scene.ResourceIndex().nodeId(*layer);
     auto child_id     = scene.ResourceIndex().nodeId(*child);
@@ -545,7 +559,7 @@ TEST(SceneIdentity, DefersLayerDeletionAndRetainsNodesUntilGraphRetirement) {
     EXPECT_EQ(scene.ResourceIndex().node(*child_id), nullptr);
     EXPECT_EQ(scene.ResourceIndex().node(*companion_id), nullptr);
     auto weak = layer.downgrade();
-    layer     = Arc<owe::SceneNode>::make();
+    layer     = owe::SceneRef<owe::SceneNode>::make();
     EXPECT_TRUE(weak.upgrade());
     scene.ReleaseRetiredLayers();
     EXPECT_FALSE(weak.upgrade());
@@ -553,19 +567,19 @@ TEST(SceneIdentity, DefersLayerDeletionAndRetainsNodesUntilGraphRetirement) {
 
 TEST(SceneIdentity, RemovesLightAndCameraPathOwnedByDeletedLayer) {
     owe::Scene scene;
-    auto       layer = Arc<owe::SceneNode>::make();
+    auto       layer = owe::SceneRef<owe::SceneNode>::make();
     scene.AttachRuntimeNode(*scene.RootMut(), layer.clone());
     auto light = Box<owe::SceneLight>::make(owe::SceneLight::Desc {});
     light->setNode(layer.as_ptr());
     (void)scene.RegisterLight(rstd::move(light));
 
-    auto path         = Arc<owe::SceneCameraPath>::make();
+    auto path         = owe::SceneRef<owe::SceneCameraPath>::make();
     path->node        = layer.as_ptr();
     path->camera_name = "test"_Str;
     auto weak_path    = path.downgrade();
     scene.RegisterCameraPath(path.clone());
     scene.RegisterCameraPathUserBinding("camera"_Str, path.clone());
-    path = Arc<owe::SceneCameraPath>::make();
+    path = owe::SceneRef<owe::SceneCameraPath>::make();
 
     ASSERT_TRUE(scene.RequestLayerDeletion(*layer));
     scene.ProcessLayerDeletions();
@@ -576,16 +590,16 @@ TEST(SceneIdentity, RemovesLightAndCameraPathOwnedByDeletedLayer) {
 
 TEST(SceneIdentity, RemovesDetachedNodeRegistrationsWithoutTouchingLiveNodes) {
     owe::Scene scene;
-    auto       parent = Arc<owe::SceneNode>::make();
-    auto       child  = Arc<owe::SceneNode>::make();
-    auto       live   = Arc<owe::SceneNode>::make();
+    auto       parent = owe::SceneRef<owe::SceneNode>::make();
+    auto       child  = owe::SceneRef<owe::SceneNode>::make();
+    auto       live   = owe::SceneRef<owe::SceneNode>::make();
     ASSERT_TRUE(parent->AppendChild(child.clone()));
     ASSERT_TRUE(scene.RootMut()->AppendChild(live.clone()));
     auto layer_id  = owe::WallpaperLayerId { .value = i32(42) };
     auto parent_id = scene.RegisterNode(*parent, Some(layer_id));
     auto child_id  = scene.RegisterNode(*child);
     auto live_id   = scene.RegisterNode(*live);
-    auto material  = Arc<owe::SceneMaterial>::make();
+    auto material  = owe::SceneRef<owe::SceneMaterial>::make();
     scene.RegisterShaderUserBinding("value"_Str, material.clone(), "u_Value"_Str, parent_id);
     scene.RegisterShaderUserBinding("value"_Str, material.clone(), "u_Value"_Str, live_id);
     auto source = scene.Register(
@@ -594,21 +608,23 @@ TEST(SceneIdentity, RemovesDetachedNodeRegistrationsWithoutTouchingLiveNodes) {
     ASSERT_TRUE(scene.AttachNode(live_id, source));
     scene.MarkLayerVisibilityElidable(layer_id);
     scene.RegisterLayerLinkSource(layer_id, *child);
-    auto effect_layer = Arc<owe::SceneNodeLayer>::make(parent.as_ptr(), 8.0f, 8.0f, "test"_str);
-    auto effect       = Arc<owe::SceneImageEffect>::make();
-    effect->name      = "effect"_Str;
-    auto effect_id    = scene.RegisterEffect(parent_id, *effect_layer, effect.clone());
+    auto effect_layer =
+        owe::SceneRef<owe::SceneNodeLayer>::make(parent.as_ptr(), 8.0f, 8.0f, "test"_str);
+    auto effect    = owe::SceneRef<owe::SceneImageEffect>::make();
+    effect->name   = "effect"_Str;
+    auto effect_id = scene.RegisterEffect(parent_id, *effect_layer, effect.clone());
     ASSERT_TRUE(scene.RegisterNodeRenderTarget(
         parent_id,
         "private-target"_Str,
         owe::SceneRenderTarget { .width = i32(8), .height = i32(8) }));
     scene.RegisterRenderTarget("shared-target"_Str,
                                owe::SceneRenderTarget { .width = i32(8), .height = i32(8) });
-    auto camera = Arc<owe::SceneCamera>::make(owe::SceneCamera::MakeOrthographic(8, 8, -1.0, 1.0));
+    auto camera =
+        owe::SceneRef<owe::SceneCamera>::make(owe::SceneCamera::MakeOrthographic(8, 8, -1.0, 1.0));
     ASSERT_TRUE(scene.RegisterNodeCamera(parent_id, "private-camera"_Str, camera.clone()));
     scene.RegisterCamera("shared-camera"_Str, camera.clone());
 
-    Vec<Arc<owe::SceneNode>> nodes;
+    Vec<owe::SceneRef<owe::SceneNode>> nodes;
     nodes.push(parent.clone());
     nodes.push(child.clone());
     nodes.push(live.clone());
@@ -617,7 +633,7 @@ TEST(SceneIdentity, RemovesDetachedNodeRegistrationsWithoutTouchingLiveNodes) {
     EXPECT_EQ(parent->Identity(), parent_id);
     (void)nodes.pop();
     owe::Scene other_scene;
-    auto       other_node = Arc<owe::SceneNode>::make();
+    auto       other_node = owe::SceneRef<owe::SceneNode>::make();
     other_scene.RegisterNode(*other_node);
     nodes.push(other_node.clone());
     EXPECT_FALSE(scene.RemoveDetachedNodeRegistrations(nodes.as_slice()));
@@ -646,8 +662,8 @@ TEST(SceneIdentity, RemovesDetachedNodeRegistrationsWithoutTouchingLiveNodes) {
 
 TEST(SceneIdentity, RegistersStableNodeAndEffectOwners) {
     owe::Scene scene;
-    auto       first  = Arc<owe::SceneNode>::make();
-    auto       second = Arc<owe::SceneNode>::make();
+    auto       first  = owe::SceneRef<owe::SceneNode>::make();
+    auto       second = owe::SceneRef<owe::SceneNode>::make();
     auto       first_id =
         scene.RegisterNode(*first, Some(owe::WallpaperLayerId { .value = rstd::i32(7) }));
     auto second_id = scene.RegisterNode(*second);
@@ -657,15 +673,16 @@ TEST(SceneIdentity, RegistersStableNodeAndEffectOwners) {
     EXPECT_NE(first_id.index, second_id.index);
     EXPECT_EQ(scene.RegisterNode(*first), first_id);
     EXPECT_EQ(first->WallpaperIdentity()->value, rstd::i32(7));
-    auto duplicate = Arc<owe::SceneNode>::make();
+    auto duplicate = owe::SceneRef<owe::SceneNode>::make();
     auto duplicate_id =
         scene.RegisterNode(*duplicate, Some(owe::WallpaperLayerId { .value = rstd::i32(7) }));
     EXPECT_NE(duplicate_id, first_id);
     EXPECT_TRUE(duplicate->WallpaperIdentity().is_none());
 
-    auto layer = Arc<owe::SceneNodeLayer>::make(first.as_ptr(), 64.0f, 32.0f, "_rt_composite"_str);
-    auto effect_a    = Arc<owe::SceneImageEffect>::make();
-    auto effect_b    = Arc<owe::SceneImageEffect>::make();
+    auto layer =
+        owe::SceneRef<owe::SceneNodeLayer>::make(first.as_ptr(), 64.0f, 32.0f, "_rt_composite"_str);
+    auto effect_a    = owe::SceneRef<owe::SceneImageEffect>::make();
+    auto effect_b    = owe::SceneRef<owe::SceneImageEffect>::make();
     effect_a->name   = "duplicate"_Str;
     effect_b->name   = "duplicate"_Str;
     auto effect_a_id = scene.RegisterEffect(first_id, *layer, effect_a.clone());
@@ -673,8 +690,8 @@ TEST(SceneIdentity, RegistersStableNodeAndEffectOwners) {
     EXPECT_TRUE(effect_a_id.Valid());
     EXPECT_TRUE(effect_b_id.Valid());
     EXPECT_NE(effect_a_id.index, effect_b_id.index);
-    layer->SetPublishedEffect(Arc<owe::SceneImageEffect>::make());
-    layer->SetVisibleResolveEffect(Arc<owe::SceneImageEffect>::make());
+    layer->SetPublishedEffect(owe::SceneRef<owe::SceneImageEffect>::make());
+    layer->SetVisibleResolveEffect(owe::SceneRef<owe::SceneImageEffect>::make());
     first->AttachLayer(layer.clone());
     first->SetBaseColor({ 1.0f, 1.0f, 1.0f }, 0.5f);
     EXPECT_TRUE(layer->VisibleOutputEnabled());
@@ -741,24 +758,24 @@ TEST(SceneIdentity, RegistersStableNodeAndEffectOwners) {
 
 TEST(SceneResourceIndex, IncludesAllNodeLayerEffectDrawItems) {
     owe::Scene scene;
-    auto       camera =
-        Arc<owe::SceneCamera>::make(owe::SceneCamera::MakeOrthographic(1920, 1080, -1.0, 1.0));
-    auto layer = Arc<owe::SceneNodeLayer>::make(
+    auto       camera = owe::SceneRef<owe::SceneCamera>::make(
+        owe::SceneCamera::MakeOrthographic(1920, 1080, -1.0, 1.0));
+    auto layer = owe::SceneRef<owe::SceneNodeLayer>::make(
         scene.RootMut().as_raw_ptr(), 1920.0f, 1080.0f, "_rt_composite"_str);
 
-    auto prefill = rstd::sync::Arc<owe::SceneNode>::make();
+    auto prefill = owe::SceneRef<owe::SceneNode>::make();
     prefill->AddMesh(MakeSingleSubmesh("prefill"));
     layer->AddPrefillNode(owe::SceneImageEffectNode { .sceneNode = prefill.clone() });
 
-    auto effect_node = rstd::sync::Arc<owe::SceneNode>::make();
+    auto effect_node = owe::SceneRef<owe::SceneNode>::make();
     effect_node->AddMesh(MakeSingleSubmesh("effect"));
-    auto effect = Arc<owe::SceneImageEffect>::make();
+    auto effect = owe::SceneRef<owe::SceneImageEffect>::make();
     effect->AddNode(owe::SceneImageEffectNode { .sceneNode = effect_node.clone() });
     layer->AddEffect(effect);
 
-    auto final_node = rstd::sync::Arc<owe::SceneNode>::make();
+    auto final_node = owe::SceneRef<owe::SceneNode>::make();
     final_node->AddMesh(MakeSingleSubmesh("final"));
-    auto final_effect = Arc<owe::SceneImageEffect>::make();
+    auto final_effect = owe::SceneRef<owe::SceneImageEffect>::make();
     final_effect->AddNode(owe::SceneImageEffectNode { .sceneNode = final_node.clone() });
     layer->SetFinalResolveEffect(final_effect.clone());
 
@@ -774,11 +791,12 @@ TEST(SceneResourceIndex, IncludesAllNodeLayerEffectDrawItems) {
 }
 
 TEST(SceneNodeLayer, SourceGeometryTracksDrawModeAndUpdates) {
-    auto node = Arc<owe::SceneNode>::make();
+    auto node = owe::SceneRef<owe::SceneNode>::make();
     auto mesh = MakeSingleSubmesh("source");
     node->AddMesh(mesh.clone());
     node->SetCamera("local"_str);
-    auto layer = Arc<owe::SceneNodeLayer>::make(node.as_ptr(), 296.0f, 118.0f, "_rt_source"_str);
+    auto layer =
+        owe::SceneRef<owe::SceneNodeLayer>::make(node.as_ptr(), 296.0f, 118.0f, "_rt_source"_str);
     Eigen::Matrix4d intermediate = Eigen::Matrix4d::Identity();
     Eigen::Matrix4d direct       = Eigen::Matrix4d::Identity();
     intermediate(0, 3)           = 7.0;
@@ -799,22 +817,22 @@ TEST(SceneNodeLayer, SourceGeometryTracksDrawModeAndUpdates) {
 
 TEST(SceneNodeLayer, FinalResolveTargetsFinalOutputBeforePublish) {
     owe::Scene scene;
-    auto       layer = Arc<owe::SceneNodeLayer>::make(
+    auto       layer = owe::SceneRef<owe::SceneNodeLayer>::make(
         scene.RootMut().as_raw_ptr(), 1920.0f, 1080.0f, "_rt_composite"_str);
     layer->SetFinalTarget("_rt_final"_str);
 
-    auto final_node = Arc<owe::SceneNode>::make();
+    auto final_node = owe::SceneRef<owe::SceneNode>::make();
     final_node->AddMesh(MakeSingleSubmesh("final"));
-    auto final_effect = Arc<owe::SceneImageEffect>::make();
+    auto final_effect = owe::SceneRef<owe::SceneImageEffect>::make();
     final_effect->AddNode(owe::SceneImageEffectNode {
         .output    = owe::SceneEffectTarget::LayerNext(),
         .sceneNode = final_node.clone(),
     });
     layer->SetFinalResolveEffect(final_effect.clone());
 
-    auto publish_node = Arc<owe::SceneNode>::make();
+    auto publish_node = owe::SceneRef<owe::SceneNode>::make();
     publish_node->AddMesh(MakeSingleSubmesh("publish"));
-    auto publish_effect = Arc<owe::SceneImageEffect>::make();
+    auto publish_effect = owe::SceneRef<owe::SceneImageEffect>::make();
     publish_effect->AddNode(owe::SceneImageEffectNode {
         .output    = owe::SceneEffectTarget::Named("_rt_link"_str),
         .sceneNode = publish_node.clone(),
@@ -838,15 +856,15 @@ TEST(SceneNodeLayer, EffectReturnsToLocalSpaceWhenAnotherEffectTakesFinalOutput)
     owner->SetTranslate({ 1920.0f, 1080.0f, 0.0f });
     owner->SetPerspective(true);
     owner->SetUserAlpha(0.5f);
-    auto layer =
-        Arc<owe::SceneNodeLayer>::make(owner.as_raw_ptr(), 16.0f, 16.0f, "_rt_composite"_str);
+    auto layer = owe::SceneRef<owe::SceneNodeLayer>::make(
+        owner.as_raw_ptr(), 16.0f, 16.0f, "_rt_composite"_str);
 
-    auto first  = Arc<owe::SceneImageEffect>::make();
-    auto second = Arc<owe::SceneImageEffect>::make();
-    auto pass   = Arc<owe::SceneNode>::make();
+    auto first  = owe::SceneRef<owe::SceneImageEffect>::make();
+    auto second = owe::SceneRef<owe::SceneImageEffect>::make();
+    auto pass   = owe::SceneRef<owe::SceneNode>::make();
     pass->AddMesh(MakeSingleSubmesh("first"));
     first->AddNode({ .output = owe::SceneEffectTarget::LayerNext(), .sceneNode = pass.clone() });
-    auto next = Arc<owe::SceneNode>::make();
+    auto next = owe::SceneRef<owe::SceneNode>::make();
     next->AddMesh(MakeSingleSubmesh("second"));
     second->AddNode({ .output = owe::SceneEffectTarget::LayerNext(), .sceneNode = next.clone() });
     second->runtime_visible = false;
@@ -892,24 +910,24 @@ TEST(SceneResourceIndex, PreservesTypedLayerPreviousSourceAcrossResolution) {
 
 TEST(SceneResourceIndex, RebuildPreservesNodeAndDrawIdsAfterLayerBindingChanges) {
     owe::Scene scene;
-    auto       camera =
-        Arc<owe::SceneCamera>::make(owe::SceneCamera::MakeOrthographic(1920, 1080, -1.0, 1.0));
-    auto layer = Arc<owe::SceneNodeLayer>::make(
+    auto       camera = owe::SceneRef<owe::SceneCamera>::make(
+        owe::SceneCamera::MakeOrthographic(1920, 1080, -1.0, 1.0));
+    auto layer = owe::SceneRef<owe::SceneNodeLayer>::make(
         scene.RootMut().as_raw_ptr(), 1920.0f, 1080.0f, "_rt_composite"_str);
 
-    auto effect_node = rstd::sync::Arc<owe::SceneNode>::make();
+    auto effect_node = owe::SceneRef<owe::SceneNode>::make();
     effect_node->AddMesh(MakeSingleSubmesh("effect"));
-    auto effect = Arc<owe::SceneImageEffect>::make();
+    auto effect = owe::SceneRef<owe::SceneImageEffect>::make();
     effect->AddNode(owe::SceneImageEffectNode { .sceneNode = effect_node.clone() });
     layer->AddEffect(effect);
     scene.RootMut()->AttachLayer(layer.clone());
     scene.RegisterCamera(String::make("effect"_str), rstd::move(camera));
 
-    auto source_node = rstd::sync::Arc<owe::SceneNode>::make();
+    auto source_node = owe::SceneRef<owe::SceneNode>::make();
     source_node->AddMesh(MakeSingleSubmesh("source"));
     scene.RootMut()->AppendChild(source_node.clone());
 
-    auto sibling_node = rstd::sync::Arc<owe::SceneNode>::make();
+    auto sibling_node = owe::SceneRef<owe::SceneNode>::make();
     sibling_node->AddMesh(MakeSingleSubmesh("sibling"));
     scene.RootMut()->AppendChild(sibling_node.clone());
 
@@ -946,11 +964,11 @@ TEST(SceneResourceIndex, RebuildPreservesNodeAndDrawIdsAfterLayerBindingChanges)
 TEST(SceneResourceIndex, RebuildAppendsNewDrawsWithoutRenumberingExistingDraws) {
     owe::Scene scene;
 
-    auto existing_node = rstd::sync::Arc<owe::SceneNode>::make();
+    auto existing_node = owe::SceneRef<owe::SceneNode>::make();
     existing_node->AddMesh(MakeSingleSubmesh("existing"));
     scene.RootMut()->AppendChild(existing_node.clone());
 
-    auto pending_node = rstd::sync::Arc<owe::SceneNode>::make();
+    auto pending_node = owe::SceneRef<owe::SceneNode>::make();
     auto pending_mesh = MakeSingleSubmesh("pending");
     pending_mesh->Submeshes().clear();
     pending_node->AddMesh(pending_mesh.clone());
@@ -994,11 +1012,11 @@ TEST(SceneResourceIndex, RebuildAppendsNewDrawsWithoutRenumberingExistingDraws) 
 TEST(SceneResourceIndex, RebuildInvalidatesRemovedNodesWithoutRenumberingRemainingDraws) {
     owe::Scene scene;
 
-    auto removed_node = rstd::sync::Arc<owe::SceneNode>::make();
+    auto removed_node = owe::SceneRef<owe::SceneNode>::make();
     removed_node->AddMesh(MakeSingleSubmesh("removed"));
     scene.RootMut()->AppendChild(removed_node.clone());
 
-    auto remaining_node = rstd::sync::Arc<owe::SceneNode>::make();
+    auto remaining_node = owe::SceneRef<owe::SceneNode>::make();
     remaining_node->AddMesh(MakeSingleSubmesh("remaining"));
     scene.RootMut()->AppendChild(remaining_node.clone());
 
@@ -1051,12 +1069,12 @@ TEST(SceneResourceIndex, RebuildInvalidatesRemovedNodesWithoutRenumberingRemaini
 
 TEST(SceneTextureAnimation, AdvancesOncePerRuntimeFrame) {
     owe::Scene scene;
-    auto       node = rstd::sync::Arc<owe::SceneNode>::make();
+    auto       node = owe::SceneRef<owe::SceneNode>::make();
     auto       mesh = MakeSingleSubmesh("sprite-a");
     mesh->MaterialSlots()[usize()]->textures.push("tex/sprite"_Str);
     node->AddMesh(mesh.clone());
     scene.RootMut()->AppendChild(node.clone());
-    auto second_node = rstd::sync::Arc<owe::SceneNode>::make();
+    auto second_node = owe::SceneRef<owe::SceneNode>::make();
     auto second_mesh = MakeSingleSubmesh("sprite-b");
     second_mesh->MaterialSlots()[usize()]->textures.push("tex/sprite"_Str);
     second_node->AddMesh(second_mesh.clone());
@@ -1119,12 +1137,12 @@ TEST(SceneTextureAnimation, AdvancesOncePerRuntimeFrame) {
     EXPECT_FLOAT_EQ(paused->translation[rstd::usize()], 0.5f);
     EXPECT_FLOAT_EQ(playing->translation[rstd::usize()], 0.0f);
 
-    auto added = rstd::sync::Arc<owe::SceneNode>::make();
+    auto added = owe::SceneRef<owe::SceneNode>::make();
     scene.AttachRuntimeNode(*scene.RootMut(), added.clone());
     auto paused_after_attach = scene.TextureFrame(*rebuilt_draw_id, rstd::usize());
     ASSERT_TRUE(paused_after_attach.is_some());
     EXPECT_FLOAT_EQ(paused_after_attach->translation[rstd::usize()], 0.5f);
-    auto third_node = rstd::sync::Arc<owe::SceneNode>::make();
+    auto third_node = owe::SceneRef<owe::SceneNode>::make();
     auto third_mesh = MakeSingleSubmesh("sprite-c");
     third_mesh->MaterialSlots()[usize()]->textures.push("tex/sprite"_Str);
     third_node->AddMesh(third_mesh.clone());
@@ -1204,9 +1222,9 @@ TEST(SceneTextures, SnapshotSeparatesLocatorGenerationFromContentRevision) {
 TEST(SceneTextures, RuntimeImageOverridesParserContent) {
     owe::Scene scene;
     scene.SetImageParser(rstd::sync::Arc<dyn<owe::IImageParser>>::make(FakeImageParser {}));
-    auto image           = Arc<owe::Image>::make();
-    image->header.width  = 128;
-    image->header.height = 64;
+    auto image                              = Arc<owe::Image>::make();
+    image.get_mut().unwrap()->header.width  = 128;
+    image.get_mut().unwrap()->header.height = 64;
     scene.RegisterRuntimeImage(String::make("runtime/atlas"_str), image.clone());
 
     auto parsed = scene.ParseImage("runtime/atlas"_str);
@@ -1256,7 +1274,7 @@ TEST(SceneMaterialRuntimeMutation, UpdatesShaderValuesAndTextureSlotsThroughScen
     scene.RootMut()->ID() = rstd::i32(1);
     scene.SetImageParser(rstd::sync::Arc<dyn<owe::IImageParser>>::make(FakeImageParser {}));
 
-    auto node  = rstd::sync::Arc<owe::SceneNode>::make();
+    auto node  = owe::SceneRef<owe::SceneNode>::make();
     node->ID() = rstd::i32(2);
     auto mesh  = MakeSingleSubmesh("material");
     node->AddMesh(mesh.clone());
@@ -1270,7 +1288,8 @@ TEST(SceneMaterialRuntimeMutation, UpdatesShaderValuesAndTextureSlotsThroughScen
     (void)defaults.insert(
         "u_Color"_Str,
         owe::ShaderValue(owe::ShaderValue(std::array<float, 4> { 0.0f, 0.0f, 0.0f, 0.0f })));
-    shader->default_uniforms      = owe::SceneShaderDefaults::from(rstd::move(defaults));
+    shader.get_mut().unwrap()->default_uniforms =
+        owe::SceneShaderDefaults::from(rstd::move(defaults));
     material->customShader.shader = Some(rstd::move(shader));
 
     const auto value_version = material->customShader.value_version;
@@ -1314,7 +1333,8 @@ TEST(SceneMaterialRuntimeMutation, ZeroFillsShortShaderVectorsToDeclaredShape) {
     (void)defaults.insert(
         "g_CloudSpeeds"_Str,
         owe::ShaderValue(owe::ShaderValue(rstd::array<float, 4> { 0.01f, 0.01f, -0.02f, -0.02f })));
-    shader->default_uniforms     = owe::SceneShaderDefaults::from(rstd::move(defaults));
+    shader.get_mut().unwrap()->default_uniforms =
+        owe::SceneShaderDefaults::from(rstd::move(defaults));
     material.customShader.shader = Some(rstd::move(shader));
 
     ASSERT_TRUE(material.SetShaderValue("g_CloudSpeeds"_str,
@@ -1329,7 +1349,7 @@ TEST(SceneMaterialRuntimeMutation, ZeroFillsShortShaderVectorsToDeclaredShape) {
 }
 
 TEST(SceneMaterialRuntimeMutation, MirrorsShaderValuesToShadowVariant) {
-    auto                        shadow = Arc<owe::SceneMaterial>::make();
+    auto                        shadow = owe::SceneRef<owe::SceneMaterial>::make();
     owe::SceneShaderVariantDesc shadow_variant;
     shadow_variant.shader_name = "shadowcaster"_Str;
     shadow_variant.stages.push(owe::SceneShaderVariantStage {});
@@ -1340,7 +1360,8 @@ TEST(SceneMaterialRuntimeMutation, MirrorsShaderValuesToShadowVariant) {
     auto               shader = Arc<owe::SceneShader>::make();
     owe::ShaderValues  defaults;
     (void)defaults.insert("g_StrengthBase"_Str, owe::ShaderValue(0.04f));
-    shader->default_uniforms     = owe::SceneShaderDefaults::from(rstd::move(defaults));
+    shader.get_mut().unwrap()->default_uniforms =
+        owe::SceneShaderDefaults::from(rstd::move(defaults));
     material.customShader.shader = Some(rstd::move(shader));
     material.SetShadowVariant(shadow.clone());
 
@@ -1381,7 +1402,7 @@ TEST(SceneMaterialShaderVariant, CarriesCompileDescriptorThroughMaterialMove) {
     });
     material.customShader.variant = Some(owe::SceneShaderVariant::from(rstd::move(variant)));
 
-    auto mesh = Arc<owe::SceneMesh>::make();
+    auto mesh = owe::SceneRef<owe::SceneMesh>::make();
     mesh->AddMaterial(std::move(material));
     auto* moved = mesh->MaterialSlots()[usize()].as_ptr().as_raw_ptr();
     ASSERT_NE(moved, nullptr);
@@ -1413,10 +1434,10 @@ TEST(SceneMaterial, PreservesOwnedStateAcrossCopyAndMove) {
         .sample_extent = { 960.0f, 540.0f },
     });
     auto curve = Arc<owe::SceneAnimationCurve>::make();
-    curve->c0.push({ .frame = i32(), .value = 0.25f });
+    curve.get_mut().unwrap()->c0.push({ .frame = i32(), .value = 0.25f });
     auto clip = Arc<owe::SceneAnimationClip>::make(
         owe::SceneAnimationClipSpec { .name = String::make("shared"_str) });
-    auto playback = Arc<owe::SceneAnimationPlayback>::make(rstd::move(clip));
+    auto playback = owe::SceneRef<owe::SceneAnimationPlayback>::make(rstd::move(clip));
     auto track    = Arc<owe::SceneAnimationTrack>::make(
         owe::SceneAnimationTrack { .curve = curve.clone(), .playback = playback.clone() });
     (void)material.customShader.valueAnimations.insert(String::make("u_Alpha"_str),
@@ -1460,7 +1481,7 @@ TEST(SceneMaterial, PreservesOwnedStateAcrossCopyAndMove) {
     EXPECT_EQ((*copied_named).as_ptr().as_raw_ptr(),
               (**(**copied_animation).track).playback.as_ptr().as_raw_ptr());
 
-    auto mesh = Arc<owe::SceneMesh>::make();
+    auto mesh = owe::SceneRef<owe::SceneMesh>::make();
     mesh->AddMaterial(std::move(material));
     const auto* moved = mesh->MaterialSlots()[usize()].as_ptr().as_raw_ptr();
     ASSERT_NE(moved, nullptr);
@@ -1651,7 +1672,7 @@ TEST(SceneMaterialShaderVariant, RefreshesDefaultValuesWithoutRebuildingPipeline
     owe::SceneMaterial material;
     material.customShader.variant = Some(owe::SceneShaderVariant::from(rstd::move(current)));
     auto shader                   = Arc<owe::SceneShader>::make();
-    shader->default_uniforms      = next.default_uniforms.clone();
+    shader.get_mut().unwrap()->default_uniforms = next.default_uniforms.clone();
     EXPECT_TRUE(material.SetShaderVariant(Some(shader.clone()),
                                           owe::SceneShaderVariant::from(rstd::move(next))));
     EXPECT_EQ(material.ConsumeDirtyFlags(), owe::SceneMaterialDirtyResources);
@@ -1665,7 +1686,7 @@ TEST(SceneMaterialShaderVariant, AppliesCompiledVariantThroughSceneOwner) {
     owe::Scene scene;
     scene.RootMut()->ID() = rstd::i32(1);
 
-    auto node  = rstd::sync::Arc<owe::SceneNode>::make();
+    auto node  = owe::SceneRef<owe::SceneNode>::make();
     node->ID() = rstd::i32(2);
     auto mesh  = MakeSingleSubmesh("variant");
     node->AddMesh(mesh.clone());
@@ -1722,7 +1743,7 @@ TEST(SceneMaterialShaderVariant, ClassifiesVariantImpactAndAppliesActiveTextureS
     owe::Scene scene;
     scene.RootMut()->ID() = rstd::i32(1);
 
-    auto node  = rstd::sync::Arc<owe::SceneNode>::make();
+    auto node  = owe::SceneRef<owe::SceneNode>::make();
     node->ID() = rstd::i32(2);
     auto mesh  = MakeSingleSubmesh("variant");
     node->AddMesh(mesh.clone());
@@ -1842,7 +1863,7 @@ TEST(SceneMaterialShaderVariant, ClassifiesVariantImpactAndAppliesActiveTextureS
 
 TEST(SceneVisibility, VisibleRuntimeChangeClearsOnlyVisibilityElideReason) {
     owe::Scene scene;
-    auto       node = rstd::sync::Arc<owe::SceneNode>::make();
+    auto       node = owe::SceneRef<owe::SceneNode>::make();
     node->ID()      = rstd::i32(7);
     node->SetVisible(false);
     scene.RegisterNode(*node, Some(owe::WallpaperLayerId { .value = rstd::i32(7) }));
@@ -1866,7 +1887,7 @@ TEST(SceneVisibility, VisibleRuntimeChangeClearsOnlyVisibilityElideReason) {
 
 TEST(SceneVisibility, UserBindingVisibilityChangesRequireGraphRebuild) {
     owe::Scene scene;
-    auto       node = rstd::sync::Arc<owe::SceneNode>::make();
+    auto       node = owe::SceneRef<owe::SceneNode>::make();
     node->ID()      = rstd::i32(7);
     node->SetVisible(false);
     scene.RegisterNode(*node, Some(owe::WallpaperLayerId { .value = rstd::i32(7) }));
@@ -1889,7 +1910,7 @@ TEST(SceneVisibility, UserBindingVisibilityChangesRequireGraphRebuild) {
 
 TEST(SceneVisibility, TransientWritesDoNotDirtyTheFinalGraphState) {
     owe::Scene scene;
-    auto       node = rstd::sync::Arc<owe::SceneNode>::make();
+    auto       node = owe::SceneRef<owe::SceneNode>::make();
     node->ID()      = rstd::i32(7);
     scene.RegisterNode(*node, Some(owe::WallpaperLayerId { .value = rstd::i32(7) }));
     scene.RootMut()->AppendChild(node.clone());
@@ -1957,8 +1978,8 @@ TEST(SceneRenderTargets, ResizeLayerLinkSourceKeepsIdentityAndEmitsExtentChanges
 
 TEST(SceneRenderTargets, RemovesNodeTargetsWithoutRemovingSharedTargets) {
     owe::Scene scene;
-    auto       first      = Arc<owe::SceneNode>::make();
-    auto       second     = Arc<owe::SceneNode>::make();
+    auto       first      = owe::SceneRef<owe::SceneNode>::make();
+    auto       second     = owe::SceneRef<owe::SceneNode>::make();
     auto       first_id   = scene.RegisterNode(*first);
     auto       second_id  = scene.RegisterNode(*second);
     auto       first_key  = scene.NodeResourceKey(first_id, "composite"_str);
@@ -2077,7 +2098,7 @@ TEST(RenderSceneSnapshot, ExtractsDescriptorsAndRenderItems) {
     scene.RegisterRenderTarget(String::make("_rt_mask"_str),
                                owe::SceneRenderTarget { .width = i32(256), .height = i32(256) });
 
-    auto child                                  = rstd::sync::Arc<owe::SceneNode>::make();
+    auto child                                  = owe::SceneRef<owe::SceneNode>::make();
     child->ID()                                 = rstd::i32(42);
     auto mesh                                   = MakeSingleSubmesh("child-material");
     mesh->Submeshes()[usize(0)].output_override = "_rt_mask"_Str;
@@ -2151,14 +2172,14 @@ TEST(RenderSceneSnapshot, PlansLinkRenderTargetForElidableLinkedSource) {
     scene.RootMut()->ID() = rstd::i32(1);
     scene.MarkLayerStaticElidable(owe::WallpaperLayerId { .value = i32(7) });
 
-    auto source  = rstd::sync::Arc<owe::SceneNode>::make();
+    auto source  = owe::SceneRef<owe::SceneNode>::make();
     source->ID() = rstd::i32(7);
     source->SetSize({ 64.0f, 32.0f });
     source->AddMesh(MakeSingleSubmesh("source-material"));
     scene.RootMut()->AppendChild(source.clone());
     scene.RegisterLayerLinkSource(owe::WallpaperLayerId { .value = rstd::i32(7) }, *source);
 
-    auto consumer      = rstd::sync::Arc<owe::SceneNode>::make();
+    auto consumer      = owe::SceneRef<owe::SceneNode>::make();
     consumer->ID()     = rstd::i32(42);
     auto consumer_mesh = MakeSingleSubmesh("consumer-material");
     consumer_mesh->MaterialSlots()[usize()]->textures.push("_rt_link_7"_Str);
@@ -2191,12 +2212,12 @@ TEST(RenderSceneSnapshot, UsesRegisteredLayerLinkSource) {
     scene.RootMut()->ID() = rstd::i32(1);
     scene.MarkLayerVisibilityElidable(owe::WallpaperLayerId { .value = rstd::i32(7) });
 
-    auto producer = rstd::sync::Arc<owe::SceneNode>::make();
+    auto producer = owe::SceneRef<owe::SceneNode>::make();
     producer->SetSize({ 64.0f, 32.0f });
     producer->AddMesh(MakeSingleSubmesh("producer-material"));
     scene.RootMut()->AppendChild(producer.clone());
 
-    auto public_node  = rstd::sync::Arc<owe::SceneNode>::make();
+    auto public_node  = owe::SceneRef<owe::SceneNode>::make();
     public_node->ID() = rstd::i32(7);
     public_node->SetSize({ 320.0f, 180.0f });
     public_node->AddMesh(MakeSingleSubmesh("public-material"));
@@ -2205,7 +2226,7 @@ TEST(RenderSceneSnapshot, UsesRegisteredLayerLinkSource) {
     scene.RegisterLayerLinkSource(owe::WallpaperLayerId { .value = rstd::i32(7) },
                                   *producer.as_ptr());
 
-    auto consumer      = rstd::sync::Arc<owe::SceneNode>::make();
+    auto consumer      = owe::SceneRef<owe::SceneNode>::make();
     consumer->ID()     = rstd::i32(42);
     auto consumer_mesh = MakeSingleSubmesh("consumer-material");
     consumer_mesh->MaterialSlots()[usize()]->textures.push("_rt_link_7"_Str);
@@ -2242,12 +2263,12 @@ TEST(SceneRenderGroups, ReplacesCameraByLayerId) {
 
 TEST(SceneLinkedCameras, UpdatesRegisteredTargets) {
     owe::Scene scene;
-    scene.RegisterCamera(
-        String::make("source"_str),
-        Arc<owe::SceneCamera>::make(owe::SceneCamera::MakeOrthographic(100.0, 50.0, -1.0, 1.0)));
-    scene.RegisterCamera(
-        String::make("linked"_str),
-        Arc<owe::SceneCamera>::make(owe::SceneCamera::MakeOrthographic(1.0, 1.0, -1.0, 1.0)));
+    scene.RegisterCamera(String::make("source"_str),
+                         owe::SceneRef<owe::SceneCamera>::make(
+                             owe::SceneCamera::MakeOrthographic(100.0, 50.0, -1.0, 1.0)));
+    scene.RegisterCamera(String::make("linked"_str),
+                         owe::SceneRef<owe::SceneCamera>::make(
+                             owe::SceneCamera::MakeOrthographic(1.0, 1.0, -1.0, 1.0)));
     scene.RegisterLinkedCamera(String::make("source"_str), String::make("linked"_str));
 
     scene.UpdateLinkedCamera("source"_str);
@@ -2260,13 +2281,13 @@ TEST(SceneLinkedCameras, UpdatesRegisteredTargets) {
 
 TEST(SceneCameras, ActiveCameraTracksRegisteredReplacement) {
     owe::Scene scene;
-    scene.RegisterCamera(
-        String::make("main"_str),
-        Arc<owe::SceneCamera>::make(owe::SceneCamera::MakeOrthographic(100.0, 50.0, -1.0, 1.0)));
+    scene.RegisterCamera(String::make("main"_str),
+                         owe::SceneRef<owe::SceneCamera>::make(
+                             owe::SceneCamera::MakeOrthographic(100.0, 50.0, -1.0, 1.0)));
     ASSERT_TRUE(scene.SetActiveCamera("main"_str));
-    scene.RegisterCamera(
-        String::make("main"_str),
-        Arc<owe::SceneCamera>::make(owe::SceneCamera::MakeOrthographic(200.0, 80.0, -1.0, 1.0)));
+    scene.RegisterCamera(String::make("main"_str),
+                         owe::SceneRef<owe::SceneCamera>::make(
+                             owe::SceneCamera::MakeOrthographic(200.0, 80.0, -1.0, 1.0)));
 
     auto active = scene.ActiveCamera();
     ASSERT_TRUE(active.is_some());
@@ -2276,15 +2297,15 @@ TEST(SceneCameras, ActiveCameraTracksRegisteredReplacement) {
 
 TEST(SceneLinkedCameras, ViewDeltaKeepsRelativeFrameAndPropagatesToClones) {
     owe::Scene scene;
-    auto       source =
-        Arc<owe::SceneCamera>::make(owe::SceneCamera::MakeOrthographic(3840, 2160, 2000, -2000));
-    auto node = Arc<owe::SceneNode>::make();
+    auto       source = owe::SceneRef<owe::SceneCamera>::make(
+        owe::SceneCamera::MakeOrthographic(3840, 2160, 2000, -2000));
+    auto node = owe::SceneRef<owe::SceneNode>::make();
     node->SetTranslate({ 1920, 1080, 0 });
     source->AttachOwnedNode(node.clone());
-    auto target =
-        Arc<owe::SceneCamera>::make(owe::SceneCamera::MakePerspective(16.0 / 9.0, 15000, 5, 90));
+    auto target = owe::SceneRef<owe::SceneCamera>::make(
+        owe::SceneCamera::MakePerspective(16.0 / 9.0, 15000, 5, 90));
     target->SetLookAt({ 1920, 1080, 1080 }, { 1920, 1080, 0 }, Eigen::Vector3d::UnitY());
-    auto clone = Arc<owe::SceneCamera>::make(*target);
+    auto clone = owe::SceneRef<owe::SceneCamera>::make(*target);
     scene.RegisterCamera("source"_Str, source.clone());
     scene.RegisterCamera("target"_Str, target.clone());
     scene.RegisterCamera("clone"_Str, clone.clone());
@@ -2326,11 +2347,11 @@ TEST(SceneLinkedCameras, ViewDeltaKeepsRelativeFrameAndPropagatesToClones) {
 
 TEST(SceneCameras, ActiveTransformsUpdateLinkedCamera) {
     owe::Scene scene;
-    auto       source =
-        Arc<owe::SceneCamera>::make(owe::SceneCamera::MakePerspective(1.0, 0.01, 1000.0, 53.0));
+    auto       source = owe::SceneRef<owe::SceneCamera>::make(
+        owe::SceneCamera::MakePerspective(1.0, 0.01, 1000.0, 53.0));
     source->SetLookAt({ 0.0, 0.0, 10.0 }, Eigen::Vector3d::Zero(), Eigen::Vector3d::UnitY());
-    auto linked =
-        Arc<owe::SceneCamera>::make(owe::SceneCamera::MakePerspective(1.0, 0.01, 1000.0, 53.0));
+    auto linked = owe::SceneRef<owe::SceneCamera>::make(
+        owe::SceneCamera::MakePerspective(1.0, 0.01, 1000.0, 53.0));
     scene.RegisterCamera(String::make("main"_str), rstd::move(source));
     scene.RegisterCamera(String::make("linked"_str), rstd::move(linked));
     scene.RegisterLinkedCamera(String::make("main"_str), String::make("linked"_str));
@@ -2511,19 +2532,19 @@ TEST(SceneVertexArray, AddVertexAppendsAndMoveKeepsOwnedState) {
 
 TEST(SceneNodeFieldAnimation, AlphaAnimationTicksThroughScene) {
     owe::Scene scene;
-    auto       node = rstd::sync::Arc<owe::SceneNode>::make();
+    auto       node = owe::SceneRef<owe::SceneNode>::make();
     node->SetBaseColor({ 1.0f, 1.0f, 1.0f }, 0.3f);
 
     auto curve = Arc<owe::SceneAnimationCurve>::make();
-    curve->c0.push({ .frame = i32(), .value = 0.0f });
-    curve->c0.push({ .frame = i32(60), .value = 0.5f });
-    curve->c0.push({ .frame = i32(100), .value = 0.0f });
+    curve.get_mut().unwrap()->c0.push({ .frame = i32(), .value = 0.0f });
+    curve.get_mut().unwrap()->c0.push({ .frame = i32(60), .value = 0.5f });
+    curve.get_mut().unwrap()->c0.push({ .frame = i32(100), .value = 0.0f });
     auto clip     = Arc<owe::SceneAnimationClip>::make(owe::SceneAnimationClipSpec {
         .mode = String::make("single"_str),
         .fps  = 30.0f,
         .end  = i32(180),
     });
-    auto playback = Arc<owe::SceneAnimationPlayback>::make(rstd::move(clip));
+    auto playback = owe::SceneRef<owe::SceneAnimationPlayback>::make(rstd::move(clip));
     node->SetAlphaAnimation({ .curve = rstd::move(curve), .playback = rstd::move(playback) });
     scene.RootMut()->AppendChild(node.clone());
 
@@ -2593,15 +2614,15 @@ TEST(SceneMeshDirtyEvents, RoutesDataAndLayoutDirtyByOwner) {
     owe::Scene scene;
     scene.RootMut()->ID() = rstd::i32(1);
 
-    auto static_node  = rstd::sync::Arc<owe::SceneNode>::make();
+    auto static_node  = owe::SceneRef<owe::SceneNode>::make();
     static_node->ID() = rstd::i32(2);
     auto static_mesh  = MakeSingleSubmesh("static");
     static_node->AddMesh(static_mesh.clone());
     scene.RootMut()->AppendChild(static_node.clone());
 
-    auto dynamic_node  = rstd::sync::Arc<owe::SceneNode>::make();
+    auto dynamic_node  = owe::SceneRef<owe::SceneNode>::make();
     dynamic_node->ID() = rstd::i32(3);
-    auto dynamic_mesh  = Arc<owe::SceneMesh>::make(true);
+    auto dynamic_mesh  = owe::SceneRef<owe::SceneMesh>::make(true);
     dynamic_mesh->Submeshes().push(owe::SceneMesh::Submesh {});
     dynamic_mesh->AddMaterial(owe::SceneMaterial {});
     dynamic_node->AddMesh(dynamic_mesh.clone());
@@ -2712,7 +2733,7 @@ TEST(SceneMaterialDirtyEvents, RoutesMaterialDirtyByOwner) {
     owe::Scene scene;
     scene.RootMut()->ID() = rstd::i32(1);
 
-    auto node  = rstd::sync::Arc<owe::SceneNode>::make();
+    auto node  = owe::SceneRef<owe::SceneNode>::make();
     node->ID() = rstd::i32(2);
     auto mesh  = MakeSingleSubmesh("material");
     node->AddMesh(mesh.clone());
@@ -2756,9 +2777,10 @@ TEST(SceneMaterialDirtyEvents, RoutesMaterialDirtyByOwner) {
 
 TEST(SceneImageEffect, RetainsNodeAddressesAcrossGrowth) {
     owe::SceneImageEffect effect;
-    effect.AddNode({ .sceneNode = Arc<owe::SceneNode>::make() });
+    effect.AddNode({ .sceneNode = owe::SceneRef<owe::SceneNode>::make() });
     auto* first = effect.Nodes()[usize()].get();
-    for (int i = 0; i < 128; ++i) effect.AddNode({ .sceneNode = Arc<owe::SceneNode>::make() });
+    for (int i = 0; i < 128; ++i)
+        effect.AddNode({ .sceneNode = owe::SceneRef<owe::SceneNode>::make() });
     EXPECT_EQ(first, effect.Nodes()[usize()].get());
     EXPECT_EQ(effect.Nodes().len(), usize(129));
 }
@@ -2807,23 +2829,17 @@ TEST(SceneTextures, CapturedImageSourcesReuseParsedContentAndPreserveOldRuntimeI
     owe::Scene scene;
     scene.SetImageParser(Arc<dyn<owe::IImageParser>>::make(FakeImageParser { true }));
     scene.RegisterTexture("asset"_Str, { .url = "asset"_Str });
-    auto before          = scene.CaptureImageSource();
-    auto parsed          = before->Parse("asset"_str).unwrap();
-    parsed->header.width = 32;
-    vrento::Image::Slot parsed_slot;
-    parsed_slot.width  = 32;
-    parsed_slot.height = 16;
-    parsed_slot.mipmaps.push(owe::ImageData { .width = 32, .height = 16 });
-    parsed->content->slots.push(rstd::move(parsed_slot));
-    auto next = scene.CaptureImageSource();
+    auto before = scene.CaptureImageSource();
+    auto parsed = before->Parse("asset"_str).unwrap();
+    auto next   = scene.CaptureImageSource();
     EXPECT_TRUE(Arc<owe::Image>::ptr_eq(parsed, next->Parse("asset"_str).unwrap()));
     auto description = next->Describe("asset"_str).unwrap();
     EXPECT_EQ(description.header.width, 32);
     ASSERT_EQ(description.slots.len(), usize(1));
     EXPECT_EQ(description.slots[usize()].width, 32);
     EXPECT_EQ(description.slots[usize()].height, 16);
-    auto image          = Arc<owe::Image>::make();
-    image->header.width = 128;
+    auto image                             = Arc<owe::Image>::make();
+    image.get_mut().unwrap()->header.width = 128;
     scene.RegisterRuntimeImage("asset"_Str, image.clone());
     auto replaced = scene.CaptureImageSource();
     EXPECT_TRUE(Arc<owe::Image>::ptr_eq(image, replaced->Parse("asset"_str).unwrap()));

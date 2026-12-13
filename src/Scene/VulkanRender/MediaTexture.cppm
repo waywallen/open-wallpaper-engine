@@ -26,7 +26,7 @@ struct MediaTextureProducer {
     template<typename Self, typename = void>
     struct Api {
         using Trait = MediaTextureProducer;
-        auto Pump(TextureContext& context, double seconds) -> Result<bool, MediaError> {
+        auto Pump(TextureContext& context, double seconds) const -> Result<bool, MediaError> {
             return rstd::trait_call<0>(this, context, seconds);
         }
         auto ContentRevision() const -> u64 { return rstd::trait_call<1>(this); }

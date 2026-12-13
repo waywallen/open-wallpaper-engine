@@ -743,7 +743,7 @@ void NormalizeEffectPositionCurve(SceneAnimationCurve& curve) {
 //       the GLSL uniform name.
 //   (3) Legacy material `usershadervalues` bindings: project key to shader
 //       material key.
-void RegisterShaderUserVarIndexImpl(Scene* pScene, const Arc<SceneMaterial>& stable_mat,
+void RegisterShaderUserVarIndexImpl(Scene* pScene, const SceneRef<SceneMaterial>& stable_mat,
                                     const wpscene::Material& wpmat, const ShaderInfo& info,
                                     SceneNodeId owner) {
     if (! pScene || ! stable_mat) return;
@@ -835,10 +835,10 @@ String ResolveMaterialTextureFallback(Scene& scene, const wpscene::Material& fal
     return fallback;
 }
 
-void RegisterMaterialUserTextureIndex(Scene* pScene, const Arc<SceneMaterial>& stable_mat,
+void RegisterMaterialUserTextureIndex(Scene* pScene, const SceneRef<SceneMaterial>& stable_mat,
                                       const wpscene::Material& fallback_material,
                                       const ShaderInfo& shader_info, SceneNodeId owner,
-                                      Option<Arc<SceneNode>> solid_color_node) {
+                                      Option<SceneRef<SceneNode>> solid_color_node) {
     if (! pScene || ! stable_mat) return;
     for (usize i {}; i < fallback_material.usertextures.len(); ++i) {
         auto key = UserTexturePropertyKey(fallback_material.usertextures[i]);
@@ -1057,9 +1057,9 @@ void LoadConstvalueImpl(SceneLayerBuildContext& context, SceneMaterial& material
                 if (final_quad_value)
                     final_quad_value->track = Some(Arc<SceneAnimationTrack>::make(track.Share()));
                 if (normalize_position) {
-                    auto curve = Arc<SceneAnimationCurve>::make(ToSceneAnimationCurve(authored));
-                    NormalizeEffectPositionCurve(*curve);
-                    track.curve = rstd::move(curve);
+                    auto curve = ToSceneAnimationCurve(authored);
+                    NormalizeEffectPositionCurve(curve);
+                    track.curve = Arc<SceneAnimationCurve>::make(rstd::move(curve));
                 }
                 material.SetShaderValueAnimation(String::make(glname.as_str()),
                                                  Arc<SceneAnimationTrack>::make(rstd::move(track)));
@@ -1106,8 +1106,9 @@ auto ScriptValueAsShaderValue(const script::ScriptValue& value) -> Option<Shader
     return None();
 }
 
-void WireMaterialShaderValueScripts(SceneLayerBuildContext& context, const Arc<SceneNode>& owner,
-                                    const Arc<SceneMaterial>& material,
+void WireMaterialShaderValueScripts(SceneLayerBuildContext&        context,
+                                    const SceneRef<SceneNode>&     owner,
+                                    const SceneRef<SceneMaterial>& material,
                                     const wpscene::Material& wpmat, const ShaderInfo& info) {
     if (! material) return;
     material->RegisterAnimations(*owner);
@@ -1153,10 +1154,10 @@ void WireMaterialShaderValueScripts(SceneLayerBuildContext& context, const Arc<S
     }
 }
 
-void RegisterMaterialBindings(Scene& scene, const Arc<SceneMaterial>& material,
+void RegisterMaterialBindings(Scene& scene, const SceneRef<SceneMaterial>& material,
                               const wpscene::Material& authored, const ShaderInfo& shader_info,
                               Option<ref<wpscene::Material>> user_texture_fallback,
-                              SceneNodeId owner, Option<Arc<SceneNode>> solid_color_node) {
+                              SceneNodeId owner, Option<SceneRef<SceneNode>> solid_color_node) {
     RegisterShaderUserVarIndexImpl(&scene, material, authored, shader_info, owner);
     if (user_texture_fallback.is_some()) {
         RegisterMaterialUserTextureIndex(&scene,

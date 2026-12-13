@@ -92,6 +92,7 @@ sources = [
   "src/Scene/Resource/Resource.cppm",
   "src/Scene/Scene/Id.cppm",
   "src/Scene/Scene/Runtime.cppm",
+  "src/Scene/Scene/SceneRef.cppm",
   "src/Scene/Scene/Scene.cppm",
   "src/Scene/Scene/Scene.cpp",
   "src/Scene/Scene/SceneModelData.cppm",

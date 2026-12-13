@@ -5,6 +5,7 @@ module;
 module wescene.scene_user_property;
 
 import eigen;
+import wescene.scene_ref;
 import rstd;
 import rstd.log;
 import wescene.fs;
@@ -303,7 +304,7 @@ bool ApplyShaderCombos(Scene& scene, ref<str> key, const Json& property) {
     scene.ClearUserPropertyDiagnostics(key);
 
     ShaderCache* shader_cache = nullptr;
-    if (auto cache = scene.ExtensionMut<Arc<ShaderCache>>(); cache.is_some()) {
+    if (auto cache = scene.ExtensionMut<SceneRef<ShaderCache>>(); cache.is_some()) {
         shader_cache = (**cache).as_ptr();
     }
     auto vfs = scene.ExtensionMut<fs::VFS>();

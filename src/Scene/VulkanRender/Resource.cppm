@@ -208,25 +208,26 @@ inline Option<String> ResolveImportedTextureName(const RenderSceneSnapshot& rend
 
 inline Arc<vrento::Image> MakeMissingTexturePlaceholder(ref<str> key) {
     constexpr rstd::int32_t size = 2;
-    auto                    img  = Arc<Image>::make();
-    img->content->key            = rstd::into(key);
-    auto& header                 = img->header;
-    header.width                 = size;
-    header.height                = size;
-    header.mapWidth              = size;
-    header.mapHeight             = size;
-    header.format                = TextureFormat::RGBA8;
-    header.type                  = ImageType::PNG;
-    header.count                 = 1;
-    header.sample                = TextureSample { TextureWrap::CLAMP_TO_EDGE,
-                                                   TextureWrap::CLAMP_TO_EDGE,
-                                                   TextureFilter::LINEAR,
-                                                   TextureFilter::LINEAR };
+    Image                   img;
+    auto                    content = img.content.get_mut().unwrap();
+    content->key                    = rstd::into(key);
+    auto& header                    = img.header;
+    header.width                    = size;
+    header.height                   = size;
+    header.mapWidth                 = size;
+    header.mapHeight                = size;
+    header.format                   = TextureFormat::RGBA8;
+    header.type                     = ImageType::PNG;
+    header.count                    = 1;
+    header.sample                   = TextureSample { TextureWrap::CLAMP_TO_EDGE,
+                                                      TextureWrap::CLAMP_TO_EDGE,
+                                                      TextureFilter::LINEAR,
+                                                      TextureFilter::LINEAR };
     // 2x2 is pow2, so no mipmap downsampling constraints apply.
     header.mipmap_pow2   = true;
     header.mipmap_larger = false;
-    img->content->slots.push(vrento::Image::Slot {});
-    auto& slot  = img->content->slots[usize(0)];
+    content->slots.push(vrento::Image::Slot {});
+    auto& slot  = content->slots[usize(0)];
     slot.width  = size;
     slot.height = size;
     slot.mipmaps.push(ImageData {});
@@ -245,8 +246,8 @@ inline Arc<vrento::Image> MakeMissingTexturePlaceholder(ref<str> key) {
     mipmap.data = ImageDataPtr(pixels, [](uint8_t* data) {
         delete[] data;
     });
-    img->FinalizeContent();
-    return img->content.clone();
+    img.FinalizeContent();
+    return rstd::move(img.content);
 }
 
 class SnapshotImportedTextureLoader {
@@ -404,10 +405,10 @@ struct RenderingResources {
         Arc<vrento::vulkan::GraphicsScopeCache>::make()
     };
 
-    Arc<resource_registry::RenderResourceSystem> resource_owner {
-        Arc<resource_registry::RenderResourceSystem>::make()
+    Arc<rstd::sync::Mutex<resource_registry::RenderResourceSystem>> resource_owner {
+        Arc<rstd::sync::Mutex<resource_registry::RenderResourceSystem>>::make()
     };
-    resource_registry::RenderResourceSystem& resources { *resource_owner };
+    auto Resources() const { return resource_owner->lock().unwrap(); }
 };
 
 } // namespace owe::vulkan

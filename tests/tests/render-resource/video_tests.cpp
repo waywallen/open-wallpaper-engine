@@ -249,7 +249,7 @@ TEST(MediaRegistry, ContinuousPlaybackKeepsStableTexture) {
     auto                 size          = file.metadata().unwrap().len();
     auto                 source        = rstd::io::SharedReadAt::make(rstd::move(file));
     auto                 owned_image   = Arc<vrento::Image>::make();
-    auto&                image         = *owned_image;
+    auto&                image         = *owned_image.get_mut().unwrap();
     image.header.kind                  = vrento::ImageKind::Video;
     image.key                          = "playback"_Str;
     vrento::Image::Slot slot;

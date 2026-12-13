@@ -54,13 +54,13 @@ public:
         auto stats = m_statistics->lock().unwrap_unchecked();
         --stats->current_count;
     }
-    void Acquire(u64 bytes) {
+    void Acquire(u64 bytes) const {
         auto stats = m_statistics->lock().unwrap_unchecked();
         stats->current_bytes += bytes;
         stats->total_bytes += bytes;
         stats->peak_bytes = rstd::cmp::max(stats->peak_bytes, stats->current_bytes);
     }
-    void Release(u64 bytes) {
+    void Release(u64 bytes) const {
         auto stats = m_statistics->lock().unwrap_unchecked();
         stats->current_bytes -= bytes;
     }
@@ -560,9 +560,9 @@ auto TexImageParser::PrepareExternal(ref<str> name, const CString& path, bool co
             return Ok(rstd::move(image));
         }
     }
-    auto owner = rstd::io::SharedReadAt::try_make(rstd::move(file).unwrap());
-    if (owner.is_err()) return Err(ImageAllocationError(name));
-    auto range = rstd::io::ReadRange::make(rstd::move(owner).unwrap(), u64(), metadata->len());
+    auto file_owner = rstd::io::SharedReadAt::try_make(rstd::move(file).unwrap());
+    if (file_owner.is_err()) return Err(ImageAllocationError(name));
+    auto range = rstd::io::ReadRange::make(rstd::move(file_owner).unwrap(), u64(), metadata->len());
     if (range.is_err()) return Err(ImageDecoderError(name, wavsen::image::Error::InvalidInput));
     PreparedMip      mip { .source = rstd::move(range).unwrap() };
     fs::BinaryReader reader(mip.source.clone());
@@ -597,16 +597,16 @@ auto TexImageParser::PrepareExternal(ref<str> name, const CString& path, bool co
         (mip.width <= 0 || mip.height <= 0 || mip.width > 16384 || mip.height > 16384))
         return Err(InvalidTextureData(name, "media extent"_str));
 
-    auto prepared                = Arc<PreparedImage>::make();
+    auto owner                   = Arc<PreparedImage>::make();
+    auto prepared                = owner.get_mut().unwrap();
     prepared->description.header = MakeExternalImageHeader(mip.width, mip.height, mip.type);
     prepared->description.slots.push({ mip.width, mip.height, usize(1) });
     Vec<PreparedMip> mips;
     mips.push(rstd::move(mip));
     prepared->slots.push(rstd::move(mips));
     if (revision && ! consume)
-        (void)cache->insert(String::make(name),
-                            PreparedExternalImage { *revision, prepared.clone() });
-    return Ok(rstd::move(prepared));
+        (void)cache->insert(String::make(name), PreparedExternalImage { *revision, owner.clone() });
+    return Ok(rstd::move(owner));
 }
 
 auto TexImageParser::Retention(ref<str> name) const -> ImageRetention {
@@ -642,11 +642,12 @@ auto TexImageParser::Parse(ref<str> name) const -> Result<Arc<Image>, ImageParse
         auto image  = cached->image.upgrade();
         if (! image) {
             if (auto content = cached->content.upgrade()) {
-                auto prepared  = rstd_try(Prepare(name));
-                image          = Arc<Image>::make();
-                image->header  = prepared->description.header.clone();
-                image->content = rstd::move(content);
-                cached->image  = image.downgrade();
+                auto prepared   = rstd_try(Prepare(name));
+                image           = Arc<Image>::make();
+                auto target     = image.get_mut().unwrap();
+                target->header  = prepared->description.header.clone();
+                target->content = rstd::move(content);
+                cached->image   = image.downgrade();
             }
         }
         if (image) {
@@ -702,13 +703,15 @@ auto TexImageParser::Parse(ref<str> name) const -> Result<Arc<Image>, ImageParse
 
 auto TexImageParser::Decode(ref<str> name) const -> Result<Arc<Image>, ImageParseError> {
     auto                           prepared = rstd_try(Prepare(name, true));
-    auto                           image    = Arc<Image>::make();
+    auto                           owner    = Arc<Image>::make();
+    auto                           image    = owner.get_mut().unwrap();
+    auto                           content  = image->content.get_mut().unwrap();
     Option<Arc<DecodedImageLease>> lease;
-    image->content->key = String::make(name);
-    image->header       = prepared->description.header.clone();
+    content->key  = String::make(name);
+    image->header = prepared->description.header.clone();
     if (prepared->unsupported_conditions)
         rstd_warn("texture {}: unsupported conditional patches were skipped", name);
-    image->content->slots.reserve(prepared->slots.len());
+    content->slots.reserve(prepared->slots.len());
     for (const auto& source_slot : prepared->slots) {
         vrento::Image::Slot slot;
         slot.mipmaps.reserve(source_slot.len());
@@ -717,7 +720,7 @@ auto TexImageParser::Decode(ref<str> name) const -> Result<Arc<Image>, ImagePars
             if (source.type == ImageType::VIDEO) {
                 mip.video_source = Some(source.source.clone());
             } else if (image->header.isAnimatedImage) {
-                image->content->producer_source = Some(Box<dyn<rstd::any::Any>>::make(
+                content->producer_source = Some(Box<dyn<rstd::any::Any>>::make(
                     AnimationSource { source.image->clone(), m_memory.clone() }));
             } else if (source.image) {
                 auto pixels = rstd_try(DecodePixels(*source.image, name, m_memory));
@@ -745,10 +748,10 @@ auto TexImageParser::Decode(ref<str> name) const -> Result<Arc<Image>, ImagePars
             slot.width  = source_slot[usize()].width;
             slot.height = source_slot[usize()].height;
         }
-        image->content->slots.push(rstd::move(slot));
+        content->slots.push(rstd::move(slot));
     }
     image->FinalizeContent();
-    return Ok(rstd::move(image));
+    return Ok(rstd::move(owner));
 }
 
 auto owe::ParseImages(ref<dyn<IImageParser>> parser, slice<String> names, usize max_workers)
@@ -826,7 +829,8 @@ auto TexImageParser::Prepare(ref<str> name, bool consume_external) const
         });
     auto             input = rstd::move(source).unwrap();
     fs::BinaryReader file(input.clone());
-    auto             prepared        = Arc<PreparedImage>::make();
+    auto             owner           = Arc<PreparedImage>::make();
+    auto             prepared        = owner.get_mut().unwrap();
     auto&            header          = prepared->description.header;
     auto             body            = rstd_try(LoadHeader(file, header, name, m_properties));
     prepared->unsupported_conditions = body.unsupported_conditions;
@@ -999,6 +1003,6 @@ auto TexImageParser::Prepare(ref<str> name, bool consume_external) const
             });
         }
     }
-    (void)cache->insert(String::make(name), prepared.clone());
-    return Ok(rstd::move(prepared));
+    (void)cache->insert(String::make(name), owner.clone());
+    return Ok(rstd::move(owner));
 }

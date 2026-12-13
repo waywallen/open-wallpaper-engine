@@ -215,8 +215,8 @@ private:
 namespace
 {
 
-Vec<u8> Bytes(std::initializer_list<unsigned char> values) {
-    Vec<u8> bytes;
+vrento::vulkan::CacheKeyBytes Bytes(std::initializer_list<unsigned char> values) {
+    vrento::vulkan::CacheKeyBytes bytes;
     bytes.reserve(usize(values.size()));
     for (auto value : values) bytes.push(u8(value));
     return bytes;
@@ -240,8 +240,8 @@ owe::vulkan::FramebufferAttachmentDesc Attachment(std::uintptr_t view, std::size
     };
 }
 
-Arc<owe::SceneMesh> MakeUniformMesh(Arc<owe::SceneShader> shader) {
-    auto               mesh = Arc<owe::SceneMesh>::make();
+owe::SceneRef<owe::SceneMesh> MakeUniformMesh(Arc<owe::SceneShader> shader) {
+    auto               mesh = owe::SceneRef<owe::SceneMesh>::make();
     owe::SceneMaterial material;
     material.customShader.shader = Some(rstd::move(shader));
     mesh->AddMaterial(std::move(material));
@@ -632,9 +632,9 @@ TEST(UniformBufferSerializer, ExplicitZeroExtensionClearsMissingArrayComponents)
 
 TEST(UniformBufferBinding, UpdatesGenericSceneThroughBufferWriterTrait) {
     owe::Scene scene;
-    auto       camera_node = Arc<owe::SceneNode>::make();
-    auto       camera =
-        Arc<owe::SceneCamera>::make(owe::SceneCamera::MakeOrthographic(1920, 1080, -1.0, 1.0));
+    auto       camera_node = owe::SceneRef<owe::SceneNode>::make();
+    auto       camera      = owe::SceneRef<owe::SceneCamera>::make(
+        owe::SceneCamera::MakeOrthographic(1920, 1080, -1.0, 1.0));
     camera->AttatchNode(camera_node.as_ptr());
     scene.RegisterCamera(String::make("default"_str), camera.clone());
     ASSERT_TRUE(scene.SetActiveCamera("default"_str));
@@ -646,7 +646,7 @@ TEST(UniformBufferBinding, UpdatesGenericSceneThroughBufferWriterTrait) {
     ASSERT_TRUE(attachments->AttachGlobal(source));
 
     auto shader = Arc<owe::SceneShader>::make();
-    auto node   = rstd::sync::Arc<owe::SceneNode>::make();
+    auto node   = owe::SceneRef<owe::SceneNode>::make();
     node->ID()  = rstd::i32(1);
     node->AddMesh(MakeUniformMesh(std::move(shader)));
     scene.RootMut()->AppendChild(node.clone());
@@ -706,9 +706,9 @@ TEST(UniformBufferBinding, RetainsDefaultVersionAndAppliesLiveOverridesAfterRetr
             (void)defaults.insert(String::make(name), owe::ShaderValue(value));
         return owe::SceneShaderDefaults::from(rstd::move(defaults));
     };
-    auto shader              = Arc<owe::SceneShader>::make();
-    shader->default_uniforms = publish(0.25f);
-    auto node                = Arc<owe::SceneNode>::make();
+    auto shader                                 = Arc<owe::SceneShader>::make();
+    shader.get_mut().unwrap()->default_uniforms = publish(0.25f);
+    auto node                                   = owe::SceneRef<owe::SceneNode>::make();
     node->AddMesh(MakeUniformMesh(shader.clone()));
     scene.RootMut()->AppendChild(node.clone());
     scene.RebuildResourceIndex();
@@ -730,8 +730,10 @@ TEST(UniformBufferBinding, RetainsDefaultVersionAndAppliesLiveOverridesAfterRetr
     auto same_version = MakeUniformBufferBinding(prepare.as_ref(), *draw, buffer, block);
     ASSERT_TRUE(old_binding.is_ok());
     ASSERT_TRUE(same_version.is_ok());
-    shader->default_uniforms = publish(0.75f);
-    auto new_binding         = MakeUniformBufferBinding(prepare.as_ref(), *draw, buffer, block);
+    auto replacement                                 = Arc<owe::SceneShader>::make();
+    replacement.get_mut().unwrap()->default_uniforms = publish(0.75f);
+    material.customShader.shader                     = Some(rstd::move(replacement));
+    auto new_binding = MakeUniformBufferBinding(prepare.as_ref(), *draw, buffer, block);
     ASSERT_TRUE(new_binding.is_ok());
     auto override_material = material;
     ASSERT_TRUE(override_material.SetShaderValue("instance"_str, owe::ShaderValue(3.0f)));
@@ -783,7 +785,7 @@ TEST(UniformBufferBinding, HoldsDemandOnlyForAReflectedLiveOutput) {
         uniform_test::StaticSource("audio_signal", 0.0f, demand.clone())));
     ASSERT_TRUE(attachments->AttachGlobal(source));
 
-    auto node = rstd::sync::Arc<owe::SceneNode>::make();
+    auto node = owe::SceneRef<owe::SceneNode>::make();
     node->AddMesh(MakeUniformMesh(Arc<owe::SceneShader>::make()));
     scene.RootMut()->AppendChild(node.clone());
     scene.RebuildResourceIndex();
@@ -844,7 +846,7 @@ TEST(UniformBufferBinding, ReusesPreparationButRebindsGraphResourcesAndLeases) {
     ASSERT_TRUE(scene.AttachGlobal(signal));
     ASSERT_TRUE(scene.AttachGlobal(texture));
 
-    auto node = Arc<owe::SceneNode>::make();
+    auto node = owe::SceneRef<owe::SceneNode>::make();
     node->AddMesh(MakeUniformMesh(Arc<owe::SceneShader>::make()));
     scene.RootMut()->AppendChild(node.clone());
     scene.RebuildResourceIndex();
@@ -961,7 +963,7 @@ TEST(UniformBufferBinding, ProvidesPreparedTextureMetadataToGenericSource) {
     ASSERT_TRUE(attachments->AttachGlobal(source));
 
     auto shader = Arc<owe::SceneShader>::make();
-    auto node   = rstd::sync::Arc<owe::SceneNode>::make();
+    auto node   = owe::SceneRef<owe::SceneNode>::make();
     node->AddMesh(MakeUniformMesh(std::move(shader)));
     scene.RootMut()->AppendChild(node.clone());
     scene.RebuildResourceIndex();
@@ -1015,9 +1017,9 @@ TEST(UniformBufferBinding, ProvidesPreparedTextureMetadataToGenericSource) {
 
 TEST(UniformBufferBinding, OrdersSourcesAndSkipsUnchangedVersions) {
     owe::Scene scene;
-    auto       camera_node = Arc<owe::SceneNode>::make();
-    auto       camera =
-        Arc<owe::SceneCamera>::make(owe::SceneCamera::MakeOrthographic(1920, 1080, -1.0, 1.0));
+    auto       camera_node = owe::SceneRef<owe::SceneNode>::make();
+    auto       camera      = owe::SceneRef<owe::SceneCamera>::make(
+        owe::SceneCamera::MakeOrthographic(1920, 1080, -1.0, 1.0));
     camera->AttatchNode(camera_node.as_ptr());
     scene.RegisterCamera(String::make("default"_str), camera.clone());
     ASSERT_TRUE(scene.SetActiveCamera("default"_str));
@@ -1031,7 +1033,7 @@ TEST(UniformBufferBinding, OrdersSourcesAndSkipsUnchangedVersions) {
     auto low_priority  = registrar->Register(rstd::boxed::Box<rstd::dyn<owe::UniformSource>>::make(
         uniform_test::StaticSource("static_value", low_state)));
     auto shader        = Arc<owe::SceneShader>::make();
-    auto node          = rstd::sync::Arc<owe::SceneNode>::make();
+    auto node          = owe::SceneRef<owe::SceneNode>::make();
     node->ID()         = rstd::i32(1);
     node->AddMesh(MakeUniformMesh(std::move(shader)));
     scene.RootMut()->AppendChild(node.clone());
@@ -1706,13 +1708,13 @@ TEST(TextureLoader, DeclarationAndMissingPlaceholderHaveMatchingDescriptions) {
 }
 
 TEST(TextureLoader, RetainsCapturedRuntimeContentAfterSceneReplacement) {
-    auto original          = sync::Arc<owe::Image>::make();
-    original->content->key = "original"_Str;
+    auto original                                                = sync::Arc<owe::Image>::make();
+    original.get_mut().unwrap()->content.get_mut().unwrap()->key = "original"_Str;
     vrento::Image::Slot slot;
     slot.width  = 32;
     slot.height = 16;
     slot.mipmaps.push(owe::ImageData { .width = 32, .height = 16 });
-    original->content->slots.push(rstd::move(slot));
+    original.get_mut().unwrap()->content.get_mut().unwrap()->slots.push(rstd::move(slot));
     Option<sync::Arc<dyn<owe::resource::TextureLoader>>> loader;
     {
         owe::Scene scene;
@@ -1775,7 +1777,7 @@ TEST(SceneDraw, TextureReadsFollowSamplerReflection) {
     shader_desc.sampler_bindings.push({ 2, "geometryTexture"_Str });
     shader_desc.sampler_bindings.push({ 3, "sharedTexture"_Str });
     auto shader = Arc<owe::SceneShader>::make(rstd::move(shader_desc));
-    auto node   = Arc<owe::SceneNode>::make();
+    auto node   = owe::SceneRef<owe::SceneNode>::make();
     node->AddMesh(MakeUniformMesh(shader.clone()));
 
     fg::FrameGraphBuilder builder(7);
@@ -1855,13 +1857,13 @@ TEST(SceneDraw, StaticRecipeSurvivesSceneAndDeclarationDestruction) {
         owe::SceneShaderDesc desc;
         desc.codes.push(compiled[usize()]->spirv.clone());
         auto shader = Arc<owe::SceneShader>::make(rstd::move(desc));
-        auto node   = Arc<owe::SceneNode>::make();
+        auto node   = owe::SceneRef<owe::SceneNode>::make();
         node->AddMesh(MakeUniformMesh(shader.clone()));
         auto& material = *node->Mesh()->MaterialSlots()[usize()];
         material.SetBlendMode(owe::BlendMode::Translucent);
         SceneDraw draw(SceneDraw::Desc {},
                        { .node = Some(mut_ref<owe::SceneNode>::from_raw_parts(node.as_ptr())) });
-        auto      override_material = Arc<owe::SceneMaterial>::make(material);
+        auto      override_material = owe::SceneRef<owe::SceneMaterial>::make(material);
         override_material->SetBlendMode(owe::BlendMode::Additive);
         SceneDraw override_draw(
             SceneDraw::Desc { .graph_pass_index = usize(1) },
@@ -2012,7 +2014,7 @@ TEST(SceneDraw, RefreshesImportedTextureOnStableUse) {
     scene.RegisterTexture(String::make("texture-new"_str),
                           owe::SceneTexture { .url = "texture-new"_Str });
 
-    auto node  = Arc<owe::SceneNode>::make();
+    auto node  = owe::SceneRef<owe::SceneNode>::make();
     node->ID() = rstd::i32(2);
     auto mesh  = MakeUniformMesh(Arc<owe::SceneShader>::make());
     mesh->MaterialSlots()[usize()]->textures.push("texture-old"_Str);
@@ -2063,7 +2065,7 @@ TEST(SceneDraw, RebuildsForImportedTextureMissingFromSnapshot) {
     scene.RegisterTexture(String::make("texture-old"_str),
                           owe::SceneTexture { .url = "texture-old"_Str });
 
-    auto node  = Arc<owe::SceneNode>::make();
+    auto node  = owe::SceneRef<owe::SceneNode>::make();
     node->ID() = rstd::i32(2);
     auto mesh  = MakeUniformMesh(Arc<owe::SceneShader>::make());
     mesh->MaterialSlots()[usize()]->textures.push("texture-old"_Str);

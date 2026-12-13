@@ -1,5 +1,6 @@
 #include <rstd/test/gtest.hpp>
 import rstd;
+import wescene.scene_ref;
 import wescene.scene_render_pipeline;
 import wescene.shader_compile;
 
@@ -67,7 +68,7 @@ TEST(PrepareError, PipelineOwnsFailureAcrossRetryAndDestruction) {
     {
         owe::Scene               scene;
         owe::UniformRuntimeInput input(
-            Arc<owe::UniformSceneState>::make(scene.AudioDemandHandle()));
+            owe::SceneRef<owe::UniformSceneState>::make(scene.AudioDemandHandle()));
         owe::vulkan::VulkanRender renderer;
         owe::SceneRenderPipeline  pipeline(scene, input, renderer);
         auto                      failed = pipeline.rebuild();

@@ -51,7 +51,7 @@ class RenderMsg final {
               (Init, (Box<RenderInitInfo> info; Option<SceneLoadBenchHandle> load_bench;)),
               (BeginSceneLoad, (Arc<SceneLoadState> load;)),
               (SetScene,
-               (Arc<SceneLoadState> load; Box<Scene> scene; Arc<UniformRuntimeInput> uniform_input;
+               (Arc<SceneLoadState> load; Box<Scene> scene; Box<UniformRuntimeInput> uniform_input;
                 Option<SceneLoadBenchHandle> load_bench; Option<u64> random_seed;)),
               (SetFillMode, (FillMode mode;)), (SetSpeed, (f32 speed;)),
               (SetMouseParallax, (bool enabled;)), (SetUserProperty, (String key; Json property;)),
@@ -97,10 +97,6 @@ class MainMsg final {
 
 namespace
 {
-
-auto BenchContext(Option<SceneLoadBenchHandle>& handle) -> SceneLoadBenchContext& {
-    return **handle;
-}
 
 auto BenchContext(const Option<SceneLoadBenchHandle>& handle) -> const SceneLoadBenchContext& {
     return **handle;
@@ -337,7 +333,7 @@ private:
     Option<Box<Scene>>                        m_scene_owner;
     Option<RenderMsg::SetScene_payload>       m_pending_scene;
     Scene*                                    m_scene { nullptr };
-    Option<Arc<UniformRuntimeInput>>          m_uniform_input_owner;
+    Option<Box<UniformRuntimeInput>>          m_uniform_input_owner;
     UniformRuntimeInput*                      m_uniform_input { nullptr };
     Option<Box<SceneRenderPipeline>>          m_pipeline;
     f32                                       m_speed { 1.0f };
@@ -393,7 +389,7 @@ auto SceneRenderController::loadBenchView() -> SceneLoadBenchRecorderView {
 
 void SceneRenderController::detachSceneAudioResponseDemandCallback() {
     if (! m_scene) return;
-    m_scene->AudioDemandMut()->SetCallback(None<AudioResponseDemandCallback>());
+    m_scene->AudioDemand()->SetCallback(None<AudioResponseDemandCallback>());
 }
 
 void SceneRenderController::start() {
@@ -647,13 +643,13 @@ void SceneRenderController::on(RenderMsg::SetScene_payload&& m) {
     m_scene_owner         = Some(rstd::move(m.scene));
     m_uniform_input_owner = Some(rstd::move(m.uniform_input));
     m_scene               = m_scene_owner->get();
-    m_uniform_input       = m_uniform_input_owner->as_ptr().as_raw_ptr();
+    m_uniform_input       = m_uniform_input_owner->get();
     m_uniform_input->SetMouseParallax(m_mouse_parallax);
     m_scene_audio_response.end();
     m_first_frame_ok = false;
     if (m_scene) {
-        m_scene->AudioDemandMut()->SetEnabled(m_audio_response_enabled);
-        m_scene->AudioDemandMut()->SetCallback(
+        m_scene->AudioDemand()->SetEnabled(m_audio_response_enabled);
+        m_scene->AudioDemand()->SetCallback(
             CloneAudioResponseDemandCallback(m_audio_response_demand_callback));
     }
     m_media_status_pending = m_media_status.is_some();
@@ -752,14 +748,14 @@ void SceneRenderController::applyMediaStatus() {
 void SceneRenderController::on(RenderMsg::SetAudioResponseDemandCallback_payload&& m) {
     m_audio_response_demand_callback = Some(rstd::move(m.callback));
     if (m_scene) {
-        m_scene->AudioDemandMut()->SetCallback(
+        m_scene->AudioDemand()->SetCallback(
             CloneAudioResponseDemandCallback(m_audio_response_demand_callback));
     }
 }
 
 void SceneRenderController::on(RenderMsg::SetAudioResponseEnabled_payload&& m) {
     m_audio_response_enabled = m.enabled;
-    if (m_scene) m_scene->AudioDemandMut()->SetEnabled(m.enabled);
+    if (m_scene) m_scene->AudioDemand()->SetEnabled(m.enabled);
     if (! m.enabled) {
         m_audio_response_engine.end();
         m_scene_audio_response.end();
