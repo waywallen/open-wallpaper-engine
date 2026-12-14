@@ -9,6 +9,11 @@ enables = ["owe-cli-common/waywallen"]
 name = "owe-scene"
 module = "owe.cli.scene"
 
+# rstd and vui-host use pthread directly. With a conda sysroot those symbols
+# live in libpthread, so the link needs an explicit -pthread.
+[usage]
+threads = true
+
 [[when]]
 condition = 'target.os == "macos"'
 
