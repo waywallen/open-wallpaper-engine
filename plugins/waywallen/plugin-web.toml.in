@@ -1,6 +1,22 @@
+# Wallpaper Engine — CEF (web) renderer.
+#
+# GENERATED from plugin-web.toml.in. Edit the template, not the installed copy.
+# Every plugin must ship a sibling `files.txt` with one path per line.
+#
+# This is the second of two packages built from the same tree. Browsing,
+# downloading and subscribing moved to the built-in
+# org.waywallen.wallpaper-engine source plugin, so this package only draws the
+# web wallpapers that source produces.
 
-# CEF (Wallpaper Engine *web*) renderer. web wp_type entries come from the
-# Lua entry above.
+[plugin]
+id = "@OWE_WAYWALLEN_PLUGIN_ID@"
+name = "Wallpaper Engine — Web"
+version = "@OWE_PLUGIN_VERSION@"
+update = "@OWE_WAYWALLEN_PLUGIN_UPDATE_URL@"
+
+[plugin.i18n]
+directory = "i18n"
+
 [web_helpers.chromium]
 bin = "@OWE_WEWEB_BIN@"
 args = ["--web-helper"]
