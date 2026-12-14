@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import sys
 import tomllib
 from pathlib import Path
@@ -269,6 +270,105 @@ def prepare_manifest(args, release: dict, version: str, package: str) -> tuple[P
     return update_path, manifest
 
 
+def hidden_temporary(path: Path, suffix: str) -> Path:
+    """Return a hidden sibling name; the caller records it before creating it."""
+    return path.parent / f".{path.name}.{os.getpid()}.{os.urandom(8).hex()}{suffix}"
+
+
+def write_manifests(manifests: list[tuple[Path, dict]]) -> None:
+    """Write every manifest, restoring the previous files if a replace fails."""
+    staged: list[tuple[Path, Path]] = []
+    # Each backup is (path, backup file, link target). An old symlink is
+    # restored from its target instead of being copied as a regular file.
+    backups: list[tuple[Path, Path | None, str | None]] = []
+    replaced: set[Path] = set()
+    kept_backups: set[Path] = set()
+    # The hidden files are created 0600; a new manifest should follow the umask.
+    mask = os.umask(0)
+    os.umask(mask)
+    default_mode = 0o666 & ~mask
+    try:
+        for path, manifest in manifests:
+            temporary = hidden_temporary(path, ".new")
+            # Record it before creating it: a signal in between must still
+            # clean up the hidden file.
+            staged.append((temporary, path))
+            try:
+                descriptor = os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            except FileExistsError:
+                # The name was already taken; it is not ours to clean up.
+                staged.pop()
+                raise
+            os.close(descriptor)
+            temporary.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+            if path.is_symlink():
+                # copymode follows links; a dangling link has no mode to copy.
+                if path.exists():
+                    shutil.copymode(path, temporary)
+                else:
+                    os.chmod(temporary, default_mode)
+            elif os.path.lexists(path):
+                shutil.copymode(path, temporary)
+            else:
+                os.chmod(temporary, default_mode)
+        # Keep the old file beside the new one: replacing the manifests one by
+        # one would otherwise leave the first new and the second old if a
+        # later replace fails.
+        for path, _ in manifests:
+            if path.is_symlink():
+                backups.append((path, None, os.readlink(path)))
+            elif os.path.lexists(path):
+                backup = hidden_temporary(path, ".bak")
+                # Record it before creating it, for the same reason as above.
+                backups.append((path, backup, None))
+                try:
+                    descriptor = os.open(backup, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+                except FileExistsError:
+                    backups.pop()
+                    raise
+                os.close(descriptor)
+                shutil.copy2(path, backup)
+            else:
+                backups.append((path, None, None))
+        for temporary, path in staged:
+            # Record the path before replacing: a SIGINT right after
+            # os.replace must roll this file back too.
+            replaced.add(path)
+            try:
+                os.replace(temporary, path)
+            except OSError:
+                # The replace definitely did not happen, so leave the old
+                # file alone.
+                replaced.discard(path)
+                raise
+    except BaseException:
+        for path, backup, link_target in reversed(backups):
+            if path not in replaced:
+                continue
+            try:
+                if link_target is not None:
+                    if path.is_symlink() and os.readlink(path) == link_target:
+                        continue
+                    path.unlink(missing_ok=True)
+                    os.symlink(link_target, path)
+                elif backup is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    os.replace(backup, path)
+            except OSError:
+                # Keep a backup that could not restore its manifest for a
+                # manual recovery instead of deleting the only old copy.
+                if backup is not None:
+                    kept_backups.add(backup)
+        raise
+    finally:
+        for temporary, _ in staged:
+            temporary.unlink(missing_ok=True)
+        for _, backup, _ in backups:
+            if backup is not None and backup not in kept_backups:
+                backup.unlink(missing_ok=True)
+
+
 def main() -> int:
     args = parse_args()
     version = args.version or read_plugin_version(args.lito_manifest)
@@ -312,22 +412,9 @@ def main() -> int:
         )
         sys.stdout.write(json.dumps(output, indent=2) + "\n")
     else:
-        # Stage both files first, then replace them: a failure on the second
-        # write must not leave the release with one new manifest and one old.
-        staged: list[tuple[Path, Path]] = []
-        try:
-            for path, manifest in manifests.values():
-                temporary = path.with_suffix(path.suffix + ".new")
-                # Record it first: a failed write must still clean up.
-                staged.append((temporary, path))
-                temporary.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-            for temporary, path in staged:
-                os.replace(temporary, path)
-                print(f"updated {path} from {args.repo} {release.get('tag_name', tag)}", file=sys.stderr)
-        except BaseException:
-            for temporary, _ in staged:
-                temporary.unlink(missing_ok=True)
-            raise
+        write_manifests(list(manifests.values()))
+        for path, _ in manifests.values():
+            print(f"updated {path} from {args.repo} {release.get('tag_name', tag)}", file=sys.stderr)
 
     return 0
 
