@@ -125,6 +125,12 @@ local PROPERTY_KEY_MAP = {
     schemecolor = "waywallen.scheme_color"
 }
 
+local DISPLAY_TYPES = { text = true, group = true, groupend = true, divider = true, image = true }
+local IMAGE_EXTS = {
+    png = true, jpg = true, jpeg = true, webp = true, gif = true,
+    bmp = true, tif = true, tiff = true, avif = true,
+}
+
 local ENABLE_AUDIO_PROPERTY = {
     text = tr("Enable audio"),
     type = "bool",
@@ -170,24 +176,38 @@ local function color_wire_value(value)
     return table.concat(components, " ")
 end
 
-local function preset_attachment(ctx, dir, value, property_type)
-    if type(value) ~= "string" then return nil end
-    if value == "" then return value end
-    local relative = value:gsub("\\", "/")
-    if not relative:match("^files/.+") or relative:find("%z") or
+local function project_path(ctx, dir, folder, relative, exists)
+    if relative:sub(1, #folder + 1) ~= folder .. "/" or relative:find("%z") or
         ("/" .. relative .. "/"):find("/../", 1, true) then
         return nil
     end
     local root = ctx.fs.canonicalize(dir)
-    local files = ctx.fs.canonicalize(dir .. "/files")
+    local base = ctx.fs.canonicalize(dir .. "/" .. folder)
     local path = ctx.fs.canonicalize(dir .. "/" .. relative)
-    if not root or not files or not path or
-        files:sub(1, #root + 1) ~= root .. "/" or
-        path:sub(1, #files + 1) ~= files .. "/" then
+    if not root or not base or not path or
+        base:sub(1, #root + 1) ~= root .. "/" or
+        path:sub(1, #base + 1) ~= base .. "/" then
         return nil
     end
-    local exists = property_type == "directory" and ctx.fs.is_dir or ctx.fs.is_file
     return exists(path) and path or nil
+end
+
+local function preset_attachment(ctx, dir, value, property_type)
+    if type(value) ~= "string" then return nil end
+    if value == "" then return value end
+    local exists = property_type == "directory" and ctx.fs.is_dir or ctx.fs.is_file
+    return project_path(ctx, dir, "files", value:gsub("\\", "/"), exists)
+end
+
+local function property_image(ctx, dir, value)
+    if type(value) ~= "string" then return nil end
+    local relative = value:gsub("\\", "/")
+    local extension = ctx.fs.extension(relative)
+    if not extension or not IMAGE_EXTS[extension:lower()] or relative:find(":", 1, true) or
+        relative:find("//", 1, true) or relative:find("/./", 1, true) then
+        return nil
+    end
+    return project_path(ctx, dir, "assets", relative, ctx.fs.is_file)
 end
 
 local function apply_preset_defaults(ctx, resolved, props, report)
@@ -197,7 +217,7 @@ local function apply_preset_defaults(ctx, resolved, props, report)
         local property = props[key]
         local wire
         if type(property) == "table" and type(property.type) == "string" and
-            property.type ~= "text" and property.type ~= "group" and
+            not DISPLAY_TYPES[property.type:lower()] and
             (resolved.wp_type ~= "video" or key == "waywallen.scheme_color") then
             if property.type == "color" then
                 wire = color_wire_value(value)
@@ -241,10 +261,15 @@ local function resolve_properties(entry, ctx, report)
     return resolved, props, defaults
 end
 
-local function prefix_property_titles(props)
-    for _, v in pairs(props) do
-        if type(v) == "table" and type(v.text) == "string" then
-            v.text = PROPERTY_TITLE_PREFIX .. v.text
+local function prepare_property_display(ctx, dir, props)
+    for key, property in pairs(props) do
+        if type(property) == "table" then
+            if type(property.type) == "string" and property.type:lower() == "image" then
+                property.image = property_image(ctx, dir, property.image)
+                if not property.image then props[key] = nil end
+            elseif type(property.text) == "string" then
+                property.text = PROPERTY_TITLE_PREFIX .. property.text
+            end
         end
     end
 end
@@ -286,7 +311,7 @@ function M.properties(entry, ctx)
         end
     end
 
-    prefix_property_titles(props)
+    prepare_property_display(ctx, resolved.project_dir, props)
     add_predefined_properties(entry, props)
 
     return props

@@ -105,7 +105,8 @@ function M.resolver(ctx)
         local wp_type, resource = classify(ctx, dir, manifest)
         if wp_type then
             return {
-                wp_type = wp_type, resource = resource, manifest = manifest, library_root = root,
+                wp_type = wp_type, resource = resource, manifest = manifest, project_dir = dir,
+                library_root = root,
             }
         end
     end
@@ -165,7 +166,10 @@ function M.resolver(ctx)
                 return base, err
             end
             dir = entry.wp_type == "web" and entry.resource or ctx.fs.parent(entry.resource)
-            return { resource = entry.resource, manifest = dir and read(dir), library_root = root }
+            return {
+                resource = entry.resource, manifest = dir and read(dir), project_dir = dir,
+                library_root = root,
+            }
         end,
     }
 end
