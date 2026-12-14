@@ -452,3 +452,7 @@ msgstr "Веб"
 #: main.lua:29
 msgid "Workshop"
 msgstr "Мастерская"
+
+#: plugin-web.toml.in:24
+msgid "Chromium / owe-web"
+msgstr "Chromium / owe-web"

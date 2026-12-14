@@ -1,6 +1,7 @@
 name: Build Waywallen Plugin
 
 on:
+  pull_request:
   push:
     tags:
       - "v*"
@@ -15,7 +16,7 @@ on:
         default: main
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   BUILD_TYPE: RelWithDebInfo
@@ -76,6 +77,7 @@ jobs:
             libpulse-dev \
             libspa-0.2-dev \
             libxkbcommon0 \
+            patchelf \
             pkg-config \
             xz-utils
 
@@ -92,6 +94,13 @@ jobs:
           path: ${{ env.OWE_CONDA_PREFIX }}
           key: owe-plugin-conda-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('environment.yml', 'scripts/build_waywallen_plugin.sh') }}
 
+      # lito downloads CEF (~150 MB), Eigen, glslang and several git sources
+      # on a cold run. Caching them keeps the build inside the job timeout.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.local/share/lito
+          key: owe-plugin-lito-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('**/lito.toml', 'lito.lock') }}
+
       - name: Build plugin package
         id: package
         run: bash ./scripts/build_waywallen_plugin.sh
@@ -102,10 +111,14 @@ jobs:
           name: waywallen-plugin-open-wallpaper-engine-${{ matrix.arch }}
           path: |
             ${{ steps.package.outputs.zip }}
+            ${{ steps.package.outputs.web_zip }}
             ${{ steps.package.outputs.symbols }}
+          if-no-files-found: error
 
   release:
     name: Release
+    permissions:
+      contents: write
     runs-on: ubuntu-24.04
     needs: plugin
     if: github.event_name == 'push' || startsWith(inputs.tag || '', 'v')

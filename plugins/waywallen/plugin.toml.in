@@ -1,24 +1,18 @@
-# Wallpaper Engine — scene (.pkg) and CEF web renderers plus the Workshop
-# subscription source.
+# Wallpaper Engine — scene (.pkg) renderer.
 #
 # GENERATED from plugin.toml.in. Edit the template, not the installed copy.
 # Every plugin must ship a sibling `files.txt` with one path per line.
 #
-# The Lua entry advertises scene/video/web source and subscription capabilities;
-# video routes to the image/video plugin's renderer purely by wallpaper type.
+# Browsing, downloading and subscribing moved to the built-in
+# org.waywallen.wallpaper-engine source plugin, so this package only draws
+# wallpapers that source produces. The web renderer is a separate package,
+# built with `--features web`.
 
 [plugin]
 id = "@OWE_WAYWALLEN_PLUGIN_ID@"
-name = "Wallpaper Engine"
+name = "Wallpaper Engine — Scene"
 version = "@OWE_PLUGIN_VERSION@"
 update = "@OWE_WAYWALLEN_PLUGIN_UPDATE_URL@"
-entry = "main.lua"
-entry_version = 5
-
-[plugin.probe]
-entry = "probe.lua"
-version = 1
-types = ["scene"]
 
 [plugin.i18n]
 directory = "i18n"
@@ -43,4 +37,3 @@ fast_refraction = { type = "bool", default = false, identity = true, label = { m
 # -2 = auto, -1 = custom, 0 = authored canvas, 1–4 = 720/1080/1440/2160p.
 resolution = { type = "i32", default = -2, choices = ["-2", "-1", "0", "1", "2", "3", "4"], identity = true, label = { msgid = "Resolution" }, group = "render", group_label = { msgid = "Rendering" }, order = 22 }
 custom_extent = { type = "u32", default = 1080, min = 1, max = 8192, step = 1, identity = true, label = { msgid = "Custom resolution" }, group = "render", group_label = { msgid = "Rendering" }, order = 23 }
-@OWE_WEWEB_BLOCK@
