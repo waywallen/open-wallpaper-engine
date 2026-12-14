@@ -13,18 +13,26 @@ CEF-based host for web wallpapers.
 ## How to use
 
 ### Waywallen plugin
-For Waywallen's Flatpak and AppImage builds, download the
-`open-wallpaper-engine-*.zip` for your architecture from the
+Scene and web wallpapers are rendered by two separate packages, because the web
+one carries a Chromium runtime that is far larger than everything else:
+
+- `open-wallpaper-engine-<version>-linux-<arch>.zip` — scene (.pkg) wallpapers.
+- `open-wallpaper-engine-web-<version>-linux-<arch>.zip` — web wallpapers.
+
+Download the one you need from the
 [Releases page](https://github.com/waywallen/open-wallpaper-engine/releases) and
-install it from Waywallen's Plugins page.
+install it from Waywallen's Plugins page. A Waywallen build that ships the
+built-in Workshop source also offers to install a missing renderer when you
+apply such a wallpaper.
 
 If you built Waywallen yourself, [build and install the plugin](BUILD.md#plugin-bundle).
 If you use a Linux distribution package, install its matching plugin package.
 
 ### Standalone viewer
-Extract the prebuilt ZIP and run the commands below from the extracted
-directory. The bundle contains the same binaries for standalone preview and
-Waywallen integration. For source builds, see [BUILD.md](BUILD.md).
+Extract the ZIP you need and run the commands below from the extracted
+directory. The scene archive carries `bin/owe-scene`; the web archive carries
+`bin/weweb/owe-web` with its Chromium runtime. Neither archive replaces the
+other. For source builds, see [BUILD.md](BUILD.md).
 
 `owe-scene` loads a Wallpaper Engine `scene.pkg` directly. Pass the
 Wallpaper Engine `assets/` directory and the scene file:
