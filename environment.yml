@@ -19,6 +19,7 @@ dependencies:
   - git
   - make
   - nasm
+  - patchelf
   - libjxl
 
   # Renderer and bridge dependencies.
