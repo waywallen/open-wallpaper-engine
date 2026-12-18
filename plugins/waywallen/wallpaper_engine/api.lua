@@ -295,8 +295,14 @@ function M.search(ctx, params)
     if response.result and tonumber(response.result) ~= 1 then
         error("Steam Workshop query failed with result " .. tostring(response.result))
     end
+    -- Trend rankings keep items that were hidden or removed since; Steam returns
+    -- them as bare { publishedfileid, result } stubs and its own browser skips them.
+    local items = {}
+    for _, item in ipairs(response.publishedfiledetails or {}) do
+        if not item.result or tonumber(item.result) == 1 then items[#items + 1] = item end
+    end
     return {
-        items = response.publishedfiledetails or {},
+        items = items,
         total = response.total or 0,
         numperpage = NUMPERPAGE,
     }
