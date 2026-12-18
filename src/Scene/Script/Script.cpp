@@ -2,6 +2,7 @@ module;
 
 #include <rstd/macro.hpp>
 #include <rstd/enum.hpp>
+#include <cmath>
 #include "quickjs.h"
 
 module wescene.script;
@@ -65,9 +66,18 @@ struct ScriptLayerState {
     owe::SceneNode* node { nullptr };
 };
 
+struct MediaThumbnailPalette {
+    ColorValue primary { 1, 1, 1 };
+    ColorValue secondary {};
+    ColorValue tertiary {};
+    ColorValue text {};
+    ColorValue high_contrast {};
+};
+
 struct EngineHostState {
     FrameInputs                     inputs;
     MediaStatus                     media;
+    MediaThumbnailPalette           media_palette;
     bool                            media_initialized { false };
     owe::Scene*                     scene { nullptr };
     rstd::array<AudioBufferSlot, 3> audio_buffers {
@@ -3270,7 +3280,91 @@ JSValue MakeMediaPropertiesEvent(JSContext* ctx, const MediaStatus& status) {
     return ev;
 }
 
-JSValue MakeMediaThumbnailEvent(JSContext* ctx, const MediaStatus& status) {
+MediaThumbnailPalette ReadMediaThumbnailPalette(const Scene* scene, ref<str> art_url) {
+    MediaThumbnailPalette palette;
+    if (! scene || art_url.is_empty()) return palette;
+    auto image = scene->ParseImage(art_url);
+    if (! image || (*image)->header.format != TextureFormat::RGBA8) return palette;
+    const auto& slots = (*image)->content->slots;
+    if (slots.is_empty() || slots[usize()].mipmaps.is_empty()) return palette;
+    const auto& mip = slots[usize()].mipmaps[usize()];
+    if (! mip.data || mip.width <= 0 || mip.height <= 0 ||
+        mip.size.to_primitive() / 4 / mip.width < mip.height)
+        return palette;
+
+    struct Swatch {
+        int weight {}, r {}, g {}, b {};
+
+        void add(const unsigned char* pixel) {
+            weight += pixel[3];
+            r += pixel[0] * pixel[3];
+            g += pixel[1] * pixel[3];
+            b += pixel[2] * pixel[3];
+        }
+        ColorValue color() const {
+            const double scale = 255.0 * weight;
+            return { r / scale, g / scale, b / scale };
+        }
+    };
+    constexpr int hue_count = 12;
+    Swatch        hues[hue_count] {}, visible;
+    const int     columns = rstd::min(mip.width, 64), rows = rstd::min(mip.height, 64);
+    const auto*   rgba = mip.data.get();
+    for (int row = 0; row < rows; ++row) {
+        const auto y = static_cast<rstd::size_t>(2 * row + 1) * mip.height / (2 * rows);
+        for (int col = 0; col < columns; ++col) {
+            const auto x = static_cast<rstd::size_t>(2 * col + 1) * mip.width / (2 * columns);
+            const auto* pixel = rgba + 4 * (y * mip.width + x);
+            if (pixel[3] == 0) continue;
+            visible.add(pixel);
+            const int r = pixel[0], g = pixel[1], b = pixel[2];
+            const int hi = rstd::cmp::max(rstd::cmp::max(r, g), b);
+            const int lo = rstd::min(rstd::min(r, g), b);
+            const int chroma = hi - lo;
+            if (chroma < 16) continue;
+            const int hue = hi == r ? g - b : hi == g ? b - r + 2 * chroma : r - g + 4 * chroma;
+            const int bin = ((hue + 6 * chroma) * 2 + chroma / 2) / chroma % hue_count;
+            hues[bin].add(pixel);
+        }
+    }
+    if (! visible.weight) return palette;
+
+    // Prefer frequent hues and suppress adjacent bins so a gradient does not fill the palette.
+    palette.primary = visible.color();
+    ColorValue* colors[] { &palette.primary, &palette.secondary, &palette.tertiary };
+    int         selected = 0;
+    for (auto* color : colors) {
+        int best = 0;
+        for (int i = 1; i < hue_count; ++i) {
+            if (hues[i].weight > hues[best].weight) best = i;
+        }
+        if (! hues[best].weight) break;
+        *color = hues[best].color();
+        ++selected;
+        for (int offset = -1; offset <= 1; ++offset)
+            hues[(best + offset + hue_count) % hue_count].weight = 0;
+    }
+
+    auto luminance = [](const ColorValue& color) {
+        auto linear = [](double channel) {
+            return channel <= 0.04045 ? channel / 12.92 : std::pow((channel + 0.055) / 1.055, 2.4);
+        };
+        return 0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b);
+    };
+    const double primary = luminance(palette.primary) + 0.05;
+    if (1.05 / primary > primary / 0.05) palette.high_contrast = { 1, 1, 1 };
+    palette.text = palette.high_contrast;
+    for (int i = 1; i < selected; ++i) {
+        const double other = luminance(*colors[i]) + 0.05;
+        if (rstd::cmp::max(primary, other) / rstd::min(primary, other) < 4.5) continue;
+        palette.text = *colors[i];
+        break;
+    }
+    return palette;
+}
+
+JSValue MakeMediaThumbnailEvent(JSContext* ctx, const MediaStatus& status,
+                                const MediaThumbnailPalette& palette) {
     JSValue ev = JS_NewObject(ctx);
     JS_DefinePropertyValueStr(
         ctx, ev, "hasThumbnail", JS_NewBool(ctx, ! status.art_url.is_empty()), JS_PROP_C_W_E);
@@ -3298,11 +3392,15 @@ JSValue MakeMediaThumbnailEvent(JSContext* ctx, const MediaStatus& status) {
                         rstd::cppstd::as_string_view(status.previous_art_url.as_str()).data(),
                         status.previous_art_url.len().to_primitive()),
         JS_PROP_C_W_E);
-    JS_DefinePropertyValueStr(ctx, ev, "primaryColor", MakeVec3(ctx, 1, 1, 1), JS_PROP_C_W_E);
-    JS_DefinePropertyValueStr(ctx, ev, "secondaryColor", MakeVec3(ctx, 0, 0, 0), JS_PROP_C_W_E);
-    JS_DefinePropertyValueStr(ctx, ev, "tertiaryColor", MakeVec3(ctx, 0, 0, 0), JS_PROP_C_W_E);
-    JS_DefinePropertyValueStr(ctx, ev, "textColor", MakeVec3(ctx, 0, 0, 0), JS_PROP_C_W_E);
-    JS_DefinePropertyValueStr(ctx, ev, "highContrastColor", MakeVec3(ctx, 0, 0, 0), JS_PROP_C_W_E);
+    auto define_color = [&](const char* name, const ColorValue& color) {
+        JS_DefinePropertyValueStr(
+            ctx, ev, name, MakeVec3(ctx, color.r, color.g, color.b), JS_PROP_C_W_E);
+    };
+    define_color("primaryColor", palette.primary);
+    define_color("secondaryColor", palette.secondary);
+    define_color("tertiaryColor", palette.tertiary);
+    define_color("textColor", palette.text);
+    define_color("highContrastColor", palette.high_contrast);
     return ev;
 }
 
@@ -3511,8 +3609,11 @@ void JsRuntime::SetMediaStatus(const MediaStatus& status) {
     const bool properties_changed = first || prev.title != status.title ||
                                     prev.artist != status.artist || prev.album != status.album ||
                                     prev.album_artist != status.album_artist;
+    const bool artwork_changed = first || prev.art_url != status.art_url;
     const bool thumbnail_changed =
-        first || prev.art_url != status.art_url || prev.previous_art_url != status.previous_art_url;
+        artwork_changed || prev.previous_art_url != status.previous_art_url;
+    if (artwork_changed)
+        host.media_palette = ReadMediaThumbnailPalette(host.scene, status.art_url.as_str());
     const bool timeline_changed = status.timeline
                                       ? (! prev.timeline || *prev.timeline != *status.timeline ||
                                          playback_changed || properties_changed)
@@ -3540,7 +3641,7 @@ void JsRuntime::SetMediaStatus(const MediaStatus& status) {
             JS_FreeValue(ctx, ev);
         }
         if (thumbnail_changed) {
-            JSValue ev = MakeMediaThumbnailEvent(ctx, status);
+            JSValue ev = MakeMediaThumbnailEvent(ctx, status, host.media_palette);
             InvokeEventCallback(
                 ctx, I->module_ns, "mediaThumbnailChanged", ev, m_impl.get(), I->sha.as_str());
             JS_FreeValue(ctx, ev);

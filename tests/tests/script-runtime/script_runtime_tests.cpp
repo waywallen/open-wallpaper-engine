@@ -3,6 +3,7 @@
 import rstd.cppstd;
 import rstd;
 import eigen;
+import wescene.fs;
 import wescene.json;
 import wescene.pkg.parse;
 import wescene.types;
@@ -4396,6 +4397,47 @@ TEST(ScriptMedia, DispatchesPropertiesPlaybackAndThumbnailEvents) {
                                     .previous_art_url = "/tmp/previous.png"_Str });
     rt.TickAll();
     EXPECT_EQ(fs->last_value().as_Scalar().value.v, 1.0);
+}
+
+TEST(ScriptMedia, ExtractsAndReusesThumbnailPaletteUntilArtworkChanges) {
+    auto directory = rstd::fs::TempDir::make("owe-media-palette"_str).unwrap();
+    auto path      = rstd::path::PathBuf::from(directory.path()).join("cover.ppm"_str);
+    // Three dark reds, two greens, and one blue.
+    const auto cover = "P6\n6 1\n255\n" "\x80\0\0\x80\0\0\x80\0\0\0\xff\0\0\xff\0\0\0\xff"_bytes;
+    ASSERT_TRUE(rstd::fs::write(path.as_path(), cover).is_ok());
+    owe::fs::VFS vfs;
+    owe::Scene   scene;
+    scene.SetImageParser(Arc<dyn<owe::IImageParser>>::make(owe::TexImageParser(&vfs)));
+    JsRuntime rt;
+    rt.SetScene(&scene);
+    auto* fs = MakeProbe(rt, "test/media_palette", R"JS(
+        let seen = 0, count = 0;
+        export function mediaThumbnailChanged(e) {
+            ++count;
+            const is = (v, x, y, z) => Math.abs(v.x - x) < 1e-6 && v.y === y && v.z === z;
+            seen = !e.hasThumbnail && is(e.primaryColor, 1, 1, 1) && is(e.textColor, 0, 0, 0) ? 2
+                 : e.hasThumbnail && is(e.primaryColor, 128 / 255, 0, 0) &&
+                   is(e.secondaryColor, 0, 1, 0) && is(e.tertiaryColor, 0, 0, 1) &&
+                   is(e.textColor, 0, 1, 0) && is(e.highContrastColor, 1, 1, 1) ? 1 : 0;
+        }
+        export function update() { return count * 10 + seen; }
+    )JS");
+    ASSERT_NE(fs, nullptr);
+
+    MediaStatus status { .art_url = String::make(path.as_path().as_os_str().to_str().unwrap()) };
+    auto observe = [&] {
+        rt.SetMediaStatus(status);
+        rt.TickAll();
+        return LastScalar(fs);
+    };
+    EXPECT_EQ(observe(), 11.0);
+    ASSERT_TRUE(rstd::fs::write(path.as_path(), "invalid image"_bytes).is_ok());
+    status.timeline = owe::MediaTimeline::from_seconds(f64(1), f64(2));
+    EXPECT_EQ(observe(), 11.0);
+    status.previous_art_url = "previous"_Str;
+    EXPECT_EQ(observe(), 21.0);
+    status.art_url = String();
+    EXPECT_EQ(observe(), 32.0);
 }
 
 TEST(ScriptMedia, DispatchesTimelineChangesAndClearsStaleTiming) {

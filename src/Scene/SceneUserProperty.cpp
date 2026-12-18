@@ -197,6 +197,47 @@ void PushUniqueMaterial(Vec<SceneMaterialId>& materials, SceneMaterialId id) {
     materials.push(rstd::move(id));
 }
 
+bool MaterialHasUniform(const SceneMaterial& material, ref<str> uniform_name) {
+    if (material.customShader.constValues.contains_key(uniform_name)) return true;
+    if (material.customShader.shader &&
+        (*material.customShader.shader)->default_uniforms.contains_key(uniform_name))
+        return true;
+    return material.customShader.variant.is_some() &&
+           material.customShader.variant->Description().default_uniforms.contains_key(uniform_name);
+}
+
+void SyncSolidLayerTextureColor(Scene&                                   scene,
+                                const Scene::MaterialTextureUserBinding& binding) {
+    if (binding.solid_color_node.is_none() || ! binding.material || binding.slot != u32() ||
+        binding.fallback.as_str() != "util/white"_str)
+        return;
+
+    const auto& material = *binding.material;
+    const bool  replaced = ! material.textures.is_empty() &&
+                           ! material.textures[usize()].is_empty() &&
+                           material.textures[usize()].as_str() != binding.fallback.as_str();
+    const Eigen::Vector3f target =
+        replaced ? Eigen::Vector3f::Ones()
+                 : Eigen::Vector3f(binding.solid_base_color[usize()],
+                                   binding.solid_base_color[usize(1)],
+                                   binding.solid_base_color[usize(2)]);
+    SceneNode& node = **binding.solid_color_node;
+    node.SetBaseColor(target, node.BaseAlpha());
+    if (node.IsColorOverridden()) return;
+
+    float alpha = node.BaseAlpha();
+    if (auto existing = material.customShader.constValues.get(G_COLOR4);
+        existing.is_some() && (**existing).size() >= usize(4)) {
+        alpha = (**existing)[usize(3)];
+    }
+    array<float, 3> color3 { target.x(), target.y(), target.z() };
+    array<float, 4> color4 { target.x(), target.y(), target.z(), alpha };
+    if (MaterialHasUniform(material, G_COLOR4))
+        scene.SetMaterialShaderValue(*binding.material, G_COLOR4, color4);
+    if (MaterialHasUniform(material, G_COLOR))
+        scene.SetMaterialShaderValue(*binding.material, G_COLOR, color3);
+}
+
 Vec<SceneMaterialId> ApplyTextureProperty(Scene& scene, ref<str> key, const Json& property) {
     Vec<SceneMaterialId> changed;
     auto                 bindings = scene.MaterialTextureUserBindings(key);
@@ -209,6 +250,7 @@ Vec<SceneMaterialId> ApplyTextureProperty(Scene& scene, ref<str> key, const Json
         if (! binding.material) continue;
         auto next     = texture->is_empty() ? binding.fallback.as_str() : texture->as_str();
         auto mutation = scene.SetMaterialTextureSlot(*binding.material, binding.slot, next);
+        SyncSolidLayerTextureColor(scene, binding);
         if (mutation.changed && mutation.material.is_some()) {
             PushUniqueMaterial(changed, *mutation.material);
         }
@@ -348,15 +390,6 @@ float CurrentImageAlpha(SceneNode& node) {
 
 Eigen::Vector3f CurrentImageColor(SceneNode& node) {
     return node.IsColorOverridden() ? node.Color() : node.BaseColor();
-}
-
-bool MaterialHasUniform(const SceneMaterial& material, ref<str> uniform_name) {
-    if (material.customShader.constValues.contains_key(uniform_name)) return true;
-    if (material.customShader.shader &&
-        (*material.customShader.shader)->default_uniforms.contains_key(uniform_name))
-        return true;
-    return material.customShader.variant.is_some() &&
-           material.customShader.variant->Description().default_uniforms.contains_key(uniform_name);
 }
 
 void ApplyImageColor(Scene& scene, ref<str> key, const Json& property,
