@@ -270,6 +270,17 @@ __SHADER_PLACEHOLD__
 
 )"_str;
 
+// Newer PBR headers split fixed filtering out of the two-argument atlas lookup.
+// SHADOW_PCSS_ACTIVE is defined even when PCSS is off.
+static constexpr ref<str> lighting_v1_shadow_source = R"(
+#if LIGHTS_SHADOW_MAPPING && defined(SHADOW_PCSS_ACTIVE)
+float PerformShadowMapping(float3 projectedCoords, float4 atlasTransform) {
+    projectedCoords.xy = projectedCoords.xy * atlasTransform.zw + atlasTransform.xy;
+    return PerformFixedShadowMapping(projectedCoords);
+}
+#endif
+)"_str;
+
 static constexpr ref<str> legacy_lighting_v1_source = R"(
 uniform vec3 g_LightsPosition[4];
 uniform vec4 g_LightsColorRadius[4];
@@ -923,6 +934,7 @@ inline String Preprocessor(ref<str> in_src, ShaderType type, const ShaderInfo& i
                 c.SkipHSpace();
                 auto requirement = c.ReadIdent();
                 if (requirement.is_some() && *requirement == "LightingV1"_str) {
+                    out.push_str(lighting_v1_shadow_source);
                     auto scene_lighting = info.combos.get("OWE_SCENE_LIGHTING"_str);
                     out.push_str(scene_lighting.is_some() && **scene_lighting == "1"_str
                                      ? scene_lighting_v1_source

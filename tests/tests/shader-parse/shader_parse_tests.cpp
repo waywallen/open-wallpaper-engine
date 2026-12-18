@@ -891,15 +891,30 @@ uniform sampler2D g_Texture3; // {"default":"util/second"}
 }
 
 TEST(ShaderParser, LightingRequirementInjectsSceneLightInterface) {
-    for (int variant : { 0, 1, 2 }) {
-        const bool                  scene_lighting = variant != 0;
-        const bool                  shadows        = variant == 2;
+    enum class ShadowApi
+    {
+        None,
+        Atlas,
+        Fixed
+    };
+    struct Variant {
+        bool      scene_lighting;
+        ShadowApi api;
+    };
+    for (const auto [scene_lighting, api] : { Variant { false, ShadowApi::None },
+                                              Variant { true, ShadowApi::None },
+                                              Variant { true, ShadowApi::Atlas },
+                                              Variant { true, ShadowApi::Fixed },
+                                              Variant { false, ShadowApi::Fixed } }) {
+        const bool                  shadows = api != ShadowApi::None;
         owe::SceneShaderVariantDesc desc;
         desc.scene_id    = "lighting-v1-interface-test"_Str;
         desc.shader_name = "lighting-v1-interface-test"_Str;
         (void)desc.input_combos.insert("SCENE_ORTHO"_Str, "1"_Str);
         (void)desc.input_combos.insert("OWE_IMAGE_LAYER"_Str, "1"_Str);
         if (shadows) (void)desc.input_combos.insert("LIGHTS_SHADOW_MAPPING"_Str, "1"_Str);
+        if (api == ShadowApi::Fixed)
+            (void)desc.input_combos.insert("FIXED_SHADOW_API"_Str, "1"_Str);
         if (scene_lighting) {
             (void)desc.input_combos.insert("OWE_SCENE_LIGHTING"_Str, "1"_Str);
             (void)desc.input_combos.insert("LIGHTS_POINT"_Str, "1"_Str);
@@ -936,7 +951,14 @@ vec3 ComputePBRLightShadowInfinite(vec3 N, vec3 L, vec3 V, vec3 albedo,
 }
 vec3 CalculateProjectedCoords(vec3 pos, mat4 projection) { return mul(vec4(pos, 1.0), projection).xyz; }
 vec4 CalculateProjectedCoordsCascades(vec3 pos, mat4 projection) { return mul(vec4(pos, 1.0), projection); }
+#if FIXED_SHADOW_API
+#define SHADOW_PCSS_ACTIVE 0
+float PerformFixedShadowMapping(vec3 pos) { return pos.x + pos.z; }
+float PerformShadowMapping(vec3 pos, vec4 atlas, vec4 projection, float penumbra,
+                           vec2 noise, vec3 dx, vec3 dy) { return pos.z; }
+#else
 float PerformShadowMapping(vec3 pos, vec4 atlas) { return pos.z * atlas.z; }
+#endif
 #require LightingV1
 void main() {
     vec3 light = PerformLighting_V1(v_WorldPos, vec3(1.0), vec3(0.0, 1.0, 0.0),
@@ -954,7 +976,7 @@ void main() {
         Vec<owe::vulkan::Uni_ShaderSpv> spvs;
         owe::vulkan::ShaderReflected    reflected;
         ASSERT_TRUE(owe::vulkan::GenReflect((*result.shader)->codes.as_slice(), spvs, reflected));
-        ASSERT_EQ(reflected.blocks.len(), rstd::usize(shadows ? 2 : 1));
+        ASSERT_EQ(reflected.blocks.len(), rstd::usize(scene_lighting && shadows ? 2 : 1));
         if (scene_lighting) {
             const auto& block = reflected.blocks[rstd::usize(shadows ? 1 : 0)];
             EXPECT_EQ(block.name.as_str(), owe::kSceneLightingUniformBlockName);
@@ -1330,7 +1352,7 @@ void main() {
             return block.name.as_str() == "ww_DrawUniforms"_str;
         });
     ASSERT_NE(local, reflected.blocks.end());
-    const auto& members = local->member_map;
+    const auto& members = (*local).member_map;
     ASSERT_TRUE(members.contains_key("g_Mat2"_str));
     ASSERT_TRUE(members.contains_key("g_Mat3"_str));
     ASSERT_TRUE(members.contains_key("g_Mat4"_str));
@@ -1406,12 +1428,12 @@ TEST(ShaderParser, UsesOneCanonicalGlobalAbiForLegacyDaytimeAlias) {
                                          return block.name.as_str() == "ww_GlobalUniforms"_str;
                                      });
     ASSERT_NE(global, canonical_reflection.blocks.end());
-    EXPECT_EQ(global->size, 40u);
-    EXPECT_LE(global->size, owe::kFrameUniformBlockSize.to_primitive());
+    EXPECT_EQ((*global).size, 40u);
+    EXPECT_LE((*global).size, owe::kFrameUniformBlockSize.to_primitive());
     for (const auto& field : owe::GlobalUniformFields()) {
         if (owe::GlobalUniformBlockFor(field.producer) != owe::GlobalUniformBlockKind::Frame)
             continue;
-        auto member = global->member_map.get(field.name);
+        auto member = (*global).member_map.get(field.name);
         ASSERT_TRUE(member.is_some());
         EXPECT_EQ((**member).offset, field.offset.to_primitive());
     }
@@ -1457,7 +1479,7 @@ void main() {
             return block.name.as_str() == "ww_LightingUniforms"_str;
         });
     ASSERT_NE(global, reflection.blocks.end());
-    const auto matrices = global->member_map.get("g_ViewportViewProjectionMatrices"_str);
+    const auto matrices = (*global).member_map.get("g_ViewportViewProjectionMatrices"_str);
     ASSERT_TRUE(matrices.is_some());
     EXPECT_EQ((**matrices).num, rstd::usize(6));
     EXPECT_EQ(reflection.input_location_map.len(), rstd::usize(1));
@@ -1530,8 +1552,8 @@ void main() { gl_Position = vec4(a_Position.x + g_Used, a_Position.yz, 1.0); }
             return block.name.as_str() == "ww_DrawUniforms"_str;
         });
     ASSERT_NE(local, reflected.blocks.end());
-    EXPECT_TRUE(local->member_map.contains_key("g_Used"_str));
-    EXPECT_FALSE(local->member_map.contains_key("g_Unused"_str));
+    EXPECT_TRUE((*local).member_map.contains_key("g_Used"_str));
+    EXPECT_FALSE((*local).member_map.contains_key("g_Unused"_str));
     const auto global =
         std::find_if(reflected.blocks.begin(), reflected.blocks.end(), [](const auto& block) {
             return block.name.as_str() == "ww_GlobalUniforms"_str ||
@@ -1576,10 +1598,10 @@ void main() {
                                                 return candidate.name.as_str() == block.name;
                                             });
         ASSERT_NE(reflected, (*result.shader)->uniform_blocks.end());
-        EXPECT_EQ(reflected->set, owe::kGlobalUniformSet);
-        EXPECT_EQ(reflected->binding, block.binding);
-        EXPECT_EQ(reflected->identity, block.identity);
-        EXPECT_EQ(reflected->scope, owe::SceneShaderUniformBlockScope::Shared);
+        EXPECT_EQ((*reflected).set, owe::kGlobalUniformSet);
+        EXPECT_EQ((*reflected).binding, block.binding);
+        EXPECT_EQ((*reflected).identity, block.identity);
+        EXPECT_EQ((*reflected).scope, owe::SceneShaderUniformBlockScope::Shared);
     }
 }
 
