@@ -1311,6 +1311,7 @@ void SceneRuntimeController::loadScene() {
                                                    rstd::move(mount))).is_ok();
             })),
         .texture_memory = m_texture_memory.clone(),
+        .shadows = m_config.shadows,
     }, mut_ref<wavsen::audio::SoundManager>::from_raw_parts(m_sound_manager.get()));
     if (loaded.is_err()) {
         rstd_error("scene load failed: {}", loaded.unwrap_err().message);

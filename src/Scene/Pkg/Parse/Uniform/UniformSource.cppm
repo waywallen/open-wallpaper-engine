@@ -21,9 +21,41 @@ struct ShadowLightBinding {
     usize view_count;
 };
 
+enum class SceneShadowQuality : rstd::uint8_t
+{
+    Medium = 2,
+    High   = 3,
+    Ultra  = 4
+};
+
+struct SceneShadowSettings {
+    SceneShadowQuality quality { SceneShadowQuality::Medium };
+    bool               pcss { false };
+
+    static auto ParseQuality(ref<str> name) -> Option<SceneShadowQuality> {
+        using namespace rstd::literals;
+        if (name == "medium"_str) return Some(SceneShadowQuality::Medium);
+        if (name == "high"_str) return Some(SceneShadowQuality::High);
+        if (name == "ultra"_str) return Some(SceneShadowQuality::Ultra);
+        return None();
+    }
+};
+
 class ShadowAtlasLayout {
 public:
-    static constexpr u32 kTileExtent { 256 };
+    explicit ShadowAtlasLayout(SceneShadowSettings settings = {}): m_settings(settings) {
+        if (m_settings.pcss && m_settings.quality == SceneShadowQuality::Medium)
+            m_settings.quality = SceneShadowQuality::High;
+    }
+    auto Settings() const -> SceneShadowSettings { return m_settings; }
+    auto TileExtent() const -> u32 {
+        switch (m_settings.quality) {
+        case SceneShadowQuality::Medium: return u32(256);
+        case SceneShadowQuality::High: return u32(512);
+        case SceneShadowQuality::Ultra: return u32(1024);
+        }
+        rstd::unreachable();
+    }
 
     auto Add(i32 object_id, SceneLightType type) -> bool {
         if (Find(object_id)) return false;
@@ -49,6 +81,7 @@ public:
     }
 
 private:
+    SceneShadowSettings     m_settings;
     Vec<ShadowLightBinding> m_lights;
     usize                   m_view_count {};
 };
@@ -110,6 +143,7 @@ enum class ShadowUniformOutput : rstd::uint32_t
 {
     ViewProjectionMatrices,
     AtlasTransforms,
+    ShadowParams,
 };
 
 enum class ColorUniformOutput : rstd::uint32_t

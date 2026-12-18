@@ -182,6 +182,7 @@ int RunPreview(int argc, char** argv) {
     config.assets_dir      = rstd::move(args.assets_dir);
     config.source_pkg_path = rstd::move(args.scene_path);
     config.graphviz        = args.graphviz;
+    config.shadows         = args.shadows;
     config.load_bench      = load_bench.clone();
     config.fps             = static_cast<uint32_t>(args.fps.to_primitive());
     if (args.random_seed.is_some()) {

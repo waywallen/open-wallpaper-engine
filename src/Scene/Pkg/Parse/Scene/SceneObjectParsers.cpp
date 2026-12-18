@@ -387,6 +387,7 @@ void ParseLightObj(SceneParseContext& context, wpscene::LightObject& light_obj) 
     desc.inner_cone_cos       = f32(light_obj.innercone * kDegToRad).cos().to_primitive();
     desc.outer_cone_cos       = f32(light_obj.outercone * kDegToRad).cos().to_primitive();
     desc.light_source_size    = light_obj.lightsourcesize;
+    desc.penumbra             = light_obj.penumbra;
     desc.cascade_distances[0] = light_obj.cascadedistance0;
     desc.cascade_distances[1] = light_obj.cascadedistance1;
     desc.cascade_distances[2] = light_obj.cascadedistance2;
@@ -749,8 +750,9 @@ BuildContext(Scene& scene, fs::VFS& vfs, ref<str> scene_id, const wpscene::Scene
     context.layer_resources->geometry_shader_limits    = geometry_limits;
     context.layer_resources->geometry_shader_supported = geometry_shader_supported;
     context.layer_resources->shadow_layout             = rstd::move(shadow_layout);
-    context.layer_resources->shader_environment.shadow_mapping =
-        context.layer_resources->shadow_layout->ViewCount() > usize();
+    if (context.layer_resources->shadow_layout->ViewCount() > usize())
+        context.layer_resources->shader_environment.shadow_mapping =
+            Some(context.layer_resources->shadow_layout->Settings());
     context.layer_resources->shader_environment.lighting = {
         .point       = sc.general.lightconfig.point,
         .spot        = sc.general.lightconfig.spot,
@@ -779,9 +781,9 @@ BuildContext(Scene& scene, fs::VFS& vfs, ref<str> scene_id, const wpscene::Scene
     if (context.layer_resources->shader_environment.shadow_mapping) {
         const auto view_count =
             rstd::as_cast<u32>(context.layer_resources->shadow_layout->ViewCount());
-        constexpr auto tile_extent = ShadowAtlasLayout::kTileExtent;
-        constexpr auto tile_pixels = rstd::as_cast<i32>(tile_extent);
-        constexpr auto tile_width  = static_cast<float>(tile_extent.to_primitive());
+        const auto tile_extent = context.layer_resources->shadow_layout->TileExtent();
+        const auto tile_pixels = rstd::as_cast<i32>(tile_extent);
+        const auto tile_width  = static_cast<float>(tile_extent.to_primitive());
         context.scene->RegisterRenderTarget(
             String::make(WE_SHADOW_ATLAS_PREFIX),
             SceneRenderTarget {

@@ -895,7 +895,9 @@ TEST(ShaderParser, LightingRequirementInjectsSceneLightInterface) {
     {
         None,
         Atlas,
-        Fixed
+        Fixed,
+        Pcss,
+        Gradient
     };
     struct Variant {
         bool      scene_lighting;
@@ -905,7 +907,10 @@ TEST(ShaderParser, LightingRequirementInjectsSceneLightInterface) {
                                               Variant { true, ShadowApi::None },
                                               Variant { true, ShadowApi::Atlas },
                                               Variant { true, ShadowApi::Fixed },
-                                              Variant { false, ShadowApi::Fixed } }) {
+                                              Variant { false, ShadowApi::Fixed },
+                                              Variant { true, ShadowApi::Pcss },
+                                              Variant { false, ShadowApi::Pcss },
+                                              Variant { true, ShadowApi::Gradient } }) {
         const bool                  shadows = api != ShadowApi::None;
         owe::SceneShaderVariantDesc desc;
         desc.scene_id    = "lighting-v1-interface-test"_Str;
@@ -913,7 +918,11 @@ TEST(ShaderParser, LightingRequirementInjectsSceneLightInterface) {
         (void)desc.input_combos.insert("SCENE_ORTHO"_Str, "1"_Str);
         (void)desc.input_combos.insert("OWE_IMAGE_LAYER"_Str, "1"_Str);
         if (shadows) (void)desc.input_combos.insert("LIGHTS_SHADOW_MAPPING"_Str, "1"_Str);
-        if (api == ShadowApi::Fixed)
+        if (api == ShadowApi::Pcss || api == ShadowApi::Gradient || api == ShadowApi::Atlas)
+            (void)desc.input_combos.insert("SHADOW_PCSS_ENABLED"_Str, "1"_Str);
+        if (api == ShadowApi::Gradient)
+            (void)desc.input_combos.insert("GRADIENT_SAMPLER"_Str, "1"_Str);
+        if (api == ShadowApi::Fixed || api == ShadowApi::Pcss || api == ShadowApi::Gradient)
             (void)desc.input_combos.insert("FIXED_SHADOW_API"_Str, "1"_Str);
         if (scene_lighting) {
             (void)desc.input_combos.insert("OWE_SCENE_LIGHTING"_Str, "1"_Str);
@@ -952,7 +961,25 @@ vec3 ComputePBRLightShadowInfinite(vec3 N, vec3 L, vec3 V, vec3 albedo,
 vec3 CalculateProjectedCoords(vec3 pos, mat4 projection) { return mul(vec4(pos, 1.0), projection).xyz; }
 vec4 CalculateProjectedCoordsCascades(vec3 pos, mat4 projection) { return mul(vec4(pos, 1.0), projection); }
 #if FIXED_SHADOW_API
+#if SHADOW_PCSS_ENABLED && !defined(GRADIENT_SAMPLER)
+#define SHADOW_PCSS_ACTIVE 1
+#define g_TextureShadowAtlas g_Texture6
+#define g_TextureShadowAtlasTexel float4(0.0, 0.0, 512.0, 512.0)
+uniform sampler2DComparison g_Texture6;
+uniform sampler2D g_TextureShadowAtlasRaw;
+vec3 CalculateDirectionalShadowProjectedDelta(vec3 delta, mat4 proj) {
+    return mul(vec4(delta, 0.0), proj).xyz;
+}
+float CalculateLastShadowCascadeFade(vec2 pos) { return pos.x; }
+float PerformDirectionalShadowMapping(vec3 pos, vec4 atlas, vec4 params, vec2 noise,
+                                      vec3 dx, vec3 dy) {
+    vec2 uv = pos.xy * atlas.zw + atlas.xy;
+    float depth = texSample2DLod(g_TextureShadowAtlasRaw, uv, 0.0).r;
+    return texSample2DCompare(g_Texture6, uv, depth + params.x * dx.y + dy.z);
+}
+#else
 #define SHADOW_PCSS_ACTIVE 0
+#endif
 float PerformFixedShadowMapping(vec3 pos) { return pos.x + pos.z; }
 float PerformShadowMapping(vec3 pos, vec4 atlas, vec4 projection, float penumbra,
                            vec2 noise, vec3 dx, vec3 dy) { return pos.z; }
@@ -977,6 +1004,13 @@ void main() {
         owe::vulkan::ShaderReflected    reflected;
         ASSERT_TRUE(owe::vulkan::GenReflect((*result.shader)->codes.as_slice(), spvs, reflected));
         ASSERT_EQ(reflected.blocks.len(), rstd::usize(scene_lighting && shadows ? 2 : 1));
+        if (api == ShadowApi::Pcss) {
+            EXPECT_EQ((*result.shader)->SamplerMember(6), "g_Texture6"_str);
+            EXPECT_FALSE(reflected.binding_map.contains_key("g_TextureShadowAtlasRaw"_str));
+            EXPECT_TRUE(reflected.blocks[usize()].member_map.contains_key("g_ShadowParams"_str));
+        } else {
+            EXPECT_TRUE((*result.shader)->SamplerMember(6).is_empty());
+        }
         if (scene_lighting) {
             const auto& block = reflected.blocks[rstd::usize(shadows ? 1 : 0)];
             EXPECT_EQ(block.name.as_str(), owe::kSceneLightingUniformBlockName);

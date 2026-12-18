@@ -177,7 +177,14 @@ void BuildVolumetricPostProcess(SceneParseContext& context, fs::VFS& vfs) {
                 wpmat.textures[usize(3)] = "_rt_volumetricsSingle"_Str;
             }
         }
-        if (output == SpecTex_Default) wpmat.alphawriting = "disabled"_Str;
+        if (output == SpecTex_Default) {
+            wpmat.alphawriting = "disabled"_Str;
+            if (wpmat.shader == "volumetricscombine"_str) {
+                // The separable blur has no matching full-resolution depth input.
+                (void)wpmat.combos.insert("DEPTHAWARE"_Str, i32(0));
+                wpmat.textures.truncate(usize(1));
+            }
+        }
         ShaderInfo info;
         info.baseConstSvs = context.layer_resources->global_base_uniforms.clone();
         auto built        = BuildMaterial(vfs,

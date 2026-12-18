@@ -1208,18 +1208,25 @@ auto SceneLightUniformSource::Evaluate(ref<dyn<UniformUpdateContext>>,
     return writer.Finish();
 }
 
-auto SpotLightViewProjection(const SceneLight& light) -> Matrix4d {
+namespace
+{
+struct SpotProjection {
+    Matrix4d view_projection { Matrix4d::Identity() };
+    Vector4f shadow_params { Vector4f::Zero() };
+};
+
+auto BuildSpotProjection(const SceneLight& light) -> SpotProjection {
     // Shadow depth is reverse-Z, independent of the scene camera's clip range.
     auto* node = light.node();
     if (! node || ! f32(light.radius()).is_finite() || light.radius() <= 0.05f ||
         ! f32(light.desc().outer_cone_cos).is_finite())
-        return Matrix4d::Identity();
+        return {};
     node->UpdateTrans();
     const auto& transform = node->ModelTrans();
     if (! transform.allFinite() || transform.block<3, 1>(0, 0).squaredNorm() <= 1e-12 ||
         transform.block<3, 1>(0, 1).squaredNorm() <= 1e-12 ||
         transform.block<3, 1>(0, 2).squaredNorm() <= 1e-12)
-        return Matrix4d::Identity();
+        return {};
     Matrix4d view          = Matrix4d::Identity();
     view.block<1, 3>(0, 0) = transform.block<3, 1>(0, 2).normalized().transpose();
     view.block<1, 3>(1, 0) = transform.block<3, 1>(0, 1).normalized().transpose();
@@ -1228,7 +1235,19 @@ auto SpotLightViewProjection(const SceneLight& light) -> Matrix4d {
     const auto cosine =
         rstd::cmp::min(rstd::cmp::max(light.desc().outer_cone_cos, 0.001f), 0.999999f);
     const double fov = f64(static_cast<double>(cosine)).acos().to_primitive() * 2.0;
-    return Perspective(fov, 1.0, light.radius(), 0.05) * view;
+    const Matrix4d projection = Perspective(fov, 1.0, light.radius(), 0.05);
+    // Normalize spot penumbra to a 60-degree field of view.
+    const double penumbra =
+        light.desc().penumbra * projection(0, 0) / f64(3.0).sqrt().to_primitive();
+    return {
+        projection * view,
+        Vector4d(penumbra, projection(2, 2), projection(2, 3), projection(3, 2)).cast<float>()
+    };
+}
+} // namespace
+
+auto SpotLightViewProjection(const SceneLight& light) -> Matrix4d {
+    return BuildSpotProjection(light).view_projection;
 }
 
 auto ShadowUniformSource::Describe(mut_ref<dyn<UniformBindingSink>> sink) const
@@ -1255,6 +1274,7 @@ auto ShadowUniformSource::Evaluate(ref<dyn<UniformUpdateContext>>,
 
     array<float, 96> matrix_values {};
     array<float, 24> atlas_values {};
+    array<float, 24> shadow_params {};
     for (usize view {}; view < m_shadows->ViewCount(); ++view) {
         const auto transform = m_shadows->Transform(view);
         for (usize component {}; component < usize(4); ++component)
@@ -1267,7 +1287,11 @@ auto ShadowUniformSource::Evaluate(ref<dyn<UniformUpdateContext>>,
         const auto binding = m_shadows->Find(light_node->ID());
         if (! binding) continue;
         if (light->type() == SceneLightType::Spot) {
-            const Matrix4f matrix = SpotLightViewProjection(*light).cast<float>();
+            const auto     projection = BuildSpotProjection(*light);
+            const Matrix4f matrix     = projection.view_projection.cast<float>();
+            const auto     offset     = (*binding)->first_view * usize(4);
+            for (usize i {}; i < usize(4); ++i)
+                shadow_params[offset + i] = projection.shadow_params[i.to_primitive()];
             for (usize value {}; value < usize(16); ++value)
                 matrix_values[(*binding)->first_view * usize(16) + value] =
                     matrix.data()[value.to_primitive()];
@@ -1306,7 +1330,7 @@ auto ShadowUniformSource::Evaluate(ref<dyn<UniformUpdateContext>>,
             const double    distance = authored > 0.0f ? static_cast<double>(authored) : camera_far;
             const Vector3d  lateral_center = camera_transform.eye + forward * (distance * 0.5);
             const Vector3d  depth_center   = camera_transform.eye + forward * (distance * 0.25);
-            const double    texel_size = distance / ShadowAtlasLayout::kTileExtent.to_primitive();
+            const double    texel_size     = distance / m_shadows->TileExtent().to_primitive();
             Eigen::Matrix4d view       = Eigen::Matrix4d::Identity();
             view.block<1, 3>(0, 0)     = view_x.transpose();
             view.block<1, 3>(1, 0)     = view_y.transpose();
@@ -1324,6 +1348,9 @@ auto ShadowUniformSource::Evaluate(ref<dyn<UniformUpdateContext>>,
                     ? (cascade < usize(2) ? shared_depth
                                           : rstd::cmp::max(shared_depth, distance * 1.5))
                     : rstd::cmp::max(80.0, distance * 1.5);
+            const auto offset                = ((*binding)->first_view + cascade) * usize(4);
+            shadow_params[offset]            = light->desc().penumbra;
+            shadow_params[offset + usize(1)] = static_cast<float>(depth_span / distance);
             const Eigen::Matrix4f matrix = (Eigen::Ortho(-half_extent,
                                                          half_extent,
                                                          -half_extent,
@@ -1343,6 +1370,7 @@ auto ShadowUniformSource::Evaluate(ref<dyn<UniformUpdateContext>>,
         matrix_values.data(), u32(4), u32(4), usize(6), UniformMatrixStorage::ColumnMajor);
     writer.Write(ToUniformOutput(Output::ViewProjectionMatrices), matrices);
     writer.Write(Output::AtlasTransforms, atlas_values);
+    writer.Write(Output::ShadowParams, shadow_params);
     return writer.Finish();
 }
 

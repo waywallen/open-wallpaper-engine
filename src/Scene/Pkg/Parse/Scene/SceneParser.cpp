@@ -41,7 +41,7 @@ auto owe::SceneParser::Parse(ref<str> scene_id, ref<wpscene::SceneDocument> docu
     for (const auto& object : objects) {
         if (object.is_Model()) has_shadow_caster |= object.as_Model().value.castshadow;
     }
-    auto shadows = owe::SceneRef<ShadowAtlasLayout>::make();
+    auto shadows = owe::SceneRef<ShadowAtlasLayout>::make(options.shadows);
     if (options.capabilities.directional_shadow && has_shadow_caster) {
         for (auto type : { SceneLightType::Spot, SceneLightType::Directional }) {
             u32        count {};

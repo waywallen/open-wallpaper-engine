@@ -4237,6 +4237,7 @@ TEST(SceneShadowParsing, RequiresRendererCapabilityBeforeRegisteringDerivedResou
                 "id": 1,
                 "name": "Directional",
                 "light": "ldirectional",
+                "penumbra": 0.25,
                 "castshadow": true,
                 "origin": [0.0, 0.0, 0.0],
                 "angles": [0.0, 0.0, 0.0],
@@ -4279,12 +4280,20 @@ TEST(SceneShadowParsing, RequiresRendererCapabilityBeforeRegisteringDerivedResou
         rstd::mut_ref<wavsen::audio::SoundManager>::from_raw_parts(rstd::addressof(sound_manager)),
         owe::SceneParseOptions {
             .capabilities = { .directional_shadow = true },
+            .shadows      = { .quality = owe::SceneShadowQuality::Ultra, .pcss = true },
         });
     ASSERT_TRUE(supported.is_ok());
     auto supported_scene = rstd::move(supported).unwrap();
     ASSERT_EQ(supported_scene.scene->ShadowDefinitions().len(), rstd::usize(1));
+    ASSERT_EQ(supported_scene.scene->Lights().len(), rstd::usize(1));
+    EXPECT_FLOAT_EQ(supported_scene.scene->Lights()[rstd::usize()]->desc().penumbra, 0.25f);
+    const auto& viewports = supported_scene.scene->ShadowDefinitions()[rstd::usize()].viewports;
+    ASSERT_EQ(viewports.len(), rstd::usize(3));
+    EXPECT_EQ(viewports[rstd::usize(2)].scissor_x, rstd::i32(2048));
     auto atlas = supported_scene.scene->RenderTarget("_rt_shadowAtlas"_str);
     ASSERT_TRUE(atlas.is_some());
+    EXPECT_EQ((**atlas).width, rstd::i32(3072));
+    EXPECT_EQ((**atlas).height, rstd::i32(1024));
     EXPECT_EQ((**atlas).kind, owe::SceneRenderTargetKind::DepthSampled);
     EXPECT_FLOAT_EQ((**atlas).depth_clear_value, 0.0f);
     EXPECT_TRUE((**atlas).sample.compare_enable);

@@ -42,6 +42,7 @@ bool LightObject::FromJson(const owe::Json& json, fs::VFS&, SceneVersion /*v*/) 
     owe::GetJsonValue(json, "volumetricsexponent"_str, volumetricsexponent, false);
     owe::GetJsonValue(json, "lightsourcesize"_str, lightsourcesize, false);
     owe::GetJsonValue(json, "mindistance"_str, mindistance, false);
+    owe::GetJsonValue(json, "penumbra"_str, penumbra, false);
     owe::GetJsonValue(json, "cascadedistance0"_str, cascadedistance0, false);
     owe::GetJsonValue(json, "cascadedistance1"_str, cascadedistance1, false);
     owe::GetJsonValue(json, "cascadedistance2"_str, cascadedistance2, false);

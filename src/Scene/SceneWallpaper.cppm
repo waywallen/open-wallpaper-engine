@@ -63,6 +63,7 @@ struct SceneWallpaperConfig {
     FillMode                            fill_mode { FillMode::ASPECTCROP };
     float                               speed { 1.0f };
     bool                                mouse_parallax { true };
+    SceneShadowSettings                 shadows;
     bool                                graphviz { false };
     Option<u64>                         random_seed;
 };

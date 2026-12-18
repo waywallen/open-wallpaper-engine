@@ -59,6 +59,7 @@ public:
     float volumetricsexponent { 1.0f }; // PKGV0021+
     float lightsourcesize { 0.0f };     // PKGV0022+
     float mindistance { 0.0f };         // PKGV0023+
+    float penumbra { 0.7f };
     float cascadedistance0 { 0.0f };    // PKGV0021+
     float cascadedistance1 { 0.0f };
     float cascadedistance2 { 0.0f };

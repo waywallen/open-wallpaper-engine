@@ -50,7 +50,7 @@ struct PuppetLayerRegistry {
 struct SceneShaderEnvironment {
     bool                       fog_distance { false };
     bool                       fog_height { false };
-    bool                       shadow_mapping { false };
+    Option<SceneShadowSettings> shadow_mapping;
     SceneLightingUniformConfig lighting;
     String                     spot_cookie_texture;
 };

@@ -761,6 +761,7 @@ TEST(ShadowUniformSource, UsesAuthoredCascadeExtentAndLightObjectFrame) {
     owe::SceneLight::Desc desc;
     desc.type                 = owe::SceneLightType::Directional;
     desc.cast_shadow          = true;
+    desc.penumbra             = 0.35f;
     desc.cascade_distances[0] = 10.0f;
     desc.cascade_distances[1] = 30.0f;
     desc.cascade_distances[2] = 40.0f;
@@ -788,12 +789,35 @@ TEST(ShadowUniformSource, UsesAuthoredCascadeExtentAndLightObjectFrame) {
     EXPECT_NEAR(matrices[usize(32 + 8)], 0.05f, 1e-6f);
     EXPECT_FLOAT_EQ(matrices[usize(48)], 0.0f);
 
+    auto params = scene_test::Capture(frame, source, owe::ShadowUniformOutput::ShadowParams);
+    ASSERT_EQ(params.size(), usize(24));
+    EXPECT_FLOAT_EQ(params[usize()], 0.35f);
+    EXPECT_FLOAT_EQ(params[usize(1)], 12.0f);
+    EXPECT_FLOAT_EQ(params[usize(4)], 0.35f);
+    EXPECT_FLOAT_EQ(params[usize(5)], 4.0f);
+    EXPECT_FLOAT_EQ(params[usize(9)], 3.0f);
+    EXPECT_FLOAT_EQ(params[usize(12)], 0.0f);
+
     auto atlas = scene_test::Capture(frame, source, owe::ShadowUniformOutput::AtlasTransforms);
     ASSERT_EQ(atlas.size(), usize(24));
     EXPECT_FLOAT_EQ(atlas[usize()], 0.0f);
     EXPECT_FLOAT_EQ(atlas[usize(2)], 1.0f / 3.0f);
     EXPECT_FLOAT_EQ(atlas[usize(4)], 1.0f / 3.0f);
     EXPECT_FLOAT_EQ(atlas[usize(8)], 2.0f / 3.0f);
+}
+
+TEST(ShadowAtlasLayout, ResolvesShadowQualityAndPcssTogether) {
+    using Quality = owe::SceneShadowQuality;
+    owe::ShadowAtlasLayout medium;
+    EXPECT_EQ(medium.TileExtent(), u32(256));
+    EXPECT_FALSE(medium.Settings().pcss);
+    owe::ShadowAtlasLayout soft({ .pcss = true });
+    EXPECT_EQ(soft.TileExtent(), u32(512));
+    EXPECT_EQ(soft.Settings().quality, Quality::High);
+    owe::ShadowAtlasLayout ultra({ .quality = Quality::Ultra, .pcss = true });
+    EXPECT_EQ(ultra.TileExtent(), u32(1024));
+    EXPECT_EQ(ultra.Settings().quality, Quality::Ultra);
+    EXPECT_TRUE(ultra.Settings().pcss);
 }
 
 TEST(ShadowAtlasLayout, KeepsLightBindingsWithinTheCasterMatrixCapacity) {
@@ -809,6 +833,34 @@ TEST(ShadowAtlasLayout, KeepsLightBindingsWithinTheCasterMatrixCapacity) {
     EXPECT_FALSE(layout.Add(i32(4), owe::SceneLightType::Directional));
     EXPECT_EQ(layout.ViewCount(), usize(4));
     EXPECT_TRUE(layout.Find(i32(4)).is_none());
+}
+
+TEST(ShadowUniformSource, SpotPenumbraTracksOuterCone) {
+    auto check = [](float angle, float expected) {
+        owe::Scene scene;
+        auto       camera = owe::SceneRef<owe::SceneCamera>::make(
+            owe::SceneCamera::MakePerspective(1, 0.1, 1000, 50));
+        auto shadows = owe::SceneRef<owe::ShadowAtlasLayout>::make();
+        ASSERT_TRUE(shadows->Add(i32(1), owe::SceneLightType::Spot));
+        auto node  = owe::SceneRef<owe::SceneNode>::make();
+        node->ID() = i32(1);
+        scene.RootMut()->AppendChild(node.clone());
+        auto light = scene.RegisterLight(Box<owe::SceneLight>::make(owe::SceneLight::Desc {
+            .type           = owe::SceneLightType::Spot,
+            .radius         = 6.74f,
+            .outer_cone_cos = (f32(angle) * f32::consts::PI / f32(180.0f)).cos().to_primitive(),
+            .cast_shadow    = true,
+        }));
+        light->setNode(node.as_ptr());
+        owe::ShadowUniformSource source(
+            rstd::move(camera), ref<owe::Scene>::from_raw_parts(&scene), rstd::move(shadows));
+        auto params =
+            scene_test::Capture(owe::SceneFrame {}, source, owe::ShadowUniformOutput::ShadowParams);
+        ASSERT_EQ(params.size(), usize(24));
+        EXPECT_NEAR(params[usize()], expected, 1e-6f);
+    };
+    check(40.84f, 0.46754646f);
+    check(77.94f, 0.086346157f);
 }
 
 TEST(ShadowUniformSource, SpotAndDirectionalReceiversUseTheirOwnViewportRanges) {
@@ -849,6 +901,15 @@ TEST(ShadowUniformSource, SpotAndDirectionalReceiversUseTheirOwnViewportRanges) 
     EXPECT_NEAR(projected.y() / projected.w(), 0.0, 1e-5);
     EXPECT_GT(projected.z() / projected.w(), 0.0);
     EXPECT_LT(projected.z() / projected.w(), 1.0);
+    auto params =
+        scene_test::Capture(owe::SceneFrame {}, source, owe::ShadowUniformOutput::ShadowParams);
+    ASSERT_EQ(params.size(), usize(24));
+    EXPECT_NEAR(params[usize()], 0.07126163f, 1e-6f);
+    const double depth = projected.z() / projected.w();
+    const double distance =
+        std::abs(params[usize(2)] / (depth * params[usize(3)] - params[usize(1)]));
+    EXPECT_NEAR(distance, 19.0, 1e-4);
+    EXPECT_FLOAT_EQ(params[usize(4)], 0.7f);
     owe::SceneLightUniformSource typed(ref<owe::Scene>::from_raw_parts(&scene),
                                        { .spot = u32(1), .directional = u32(1) },
                                        shadows.clone());
@@ -888,7 +949,7 @@ TEST(ShadowUniformSource, DirectionalCascadeUsesSeparateLateralAndDepthCenters) 
         owe::SceneFrame {}, source, owe::ShadowUniformOutput::ViewProjectionMatrices);
     ASSERT_EQ(matrices.size(), usize(96));
     const float     diagonal       = static_cast<float>(1.0 / rstd::f64(2.0).sqrt().to_primitive());
-    constexpr float half_texel_ndc = 1.0f / owe::ShadowAtlasLayout::kTileExtent.to_primitive();
+    const float     half_texel_ndc = 1.0f / owe::ShadowAtlasLayout().TileExtent().to_primitive();
     EXPECT_NEAR(matrices[usize(12)], -diagonal, half_texel_ndc);
     EXPECT_NEAR(matrices[usize(14)], 0.5f + diagonal / 32.0f, 1e-6f);
     EXPECT_NEAR(matrices[usize(16 + 12)], -diagonal, half_texel_ndc);
@@ -916,11 +977,12 @@ TEST(ShadowUniformSource, DirectionalCascadeKeepsTexelPhaseInLightRigSpace) {
     owe::ShadowUniformSource source(
         rstd::move(camera), ref<owe::Scene>::from_raw_parts(&scene), rstd::move(shadows));
 
+    const auto tile_extent = owe::ShadowAtlasLayout().TileExtent().to_primitive();
     const auto grid_x = [&](float rig_z) {
         const auto matrices = scene_test::Capture(
             owe::SceneFrame {}, source, owe::ShadowUniformOutput::ViewProjectionMatrices);
         const float projected_x = matrices[usize(8)] * (rig_z - 3.03125f) + matrices[usize(12)];
-        return (0.5f * projected_x + 0.5f) * owe::ShadowAtlasLayout::kTileExtent.to_primitive();
+        return (0.5f * projected_x + 0.5f) * tile_extent;
     };
     const auto initial = grid_x(0.0f);
     light_node->SetTranslate({ 0.0f, 0.0f, 0.03125f });

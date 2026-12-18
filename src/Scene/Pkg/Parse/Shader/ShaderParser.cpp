@@ -172,6 +172,7 @@ inline String ReplaceAll(ref<str> body, ref<str> needle, ref<str> repl) {
 static constexpr ref<str> pre_shader_code = R"(// auto-generated WE→HLSL prologue
 #define HLSL 1
 #define GLSL 0
+#define HINT_LOOP [loop]
 #define highp
 #define mediump
 #define lowp
@@ -255,6 +256,10 @@ float4 mod(float4 a, float  b) { return a - b * floor(a / b); }
 #define texSample2DBackBuffer(t, uv, res) texSample2D(t, uv)
 #define texLoad2D(t, uv, res) ((t).Load(int3(int2((uv) * (res)), 0)))
 #define texSample2DLod(t, uv, lod) ((t).SampleLevel(t##_ww_sampler, (uv), (lod)))
+// The raw shadow sampler is point-clamped on a single-level depth atlas.
+#define OWE_LoadShadowDepth(t, uv, lod) \
+    (g_TextureShadowAtlas.Load(int3(clamp(int2((uv) * g_TextureShadowAtlasTexel.zw), \
+        int2(0, 0), int2(g_TextureShadowAtlasTexel.zw) - 1), 0)))
 #define DECLARE_SAMPLER2D_PARAMETER(t) Texture2D<float4> t, SamplerState t##_ww_sampler
 #define MAKE_SAMPLER2D_ARGUMENT(t)     t, t##_ww_sampler
 // SampleCmpLevelZero handles the depth-compare semantics that `sampler2DComparison`
@@ -273,11 +278,41 @@ __SHADER_PLACEHOLD__
 // Newer PBR headers split fixed filtering out of the two-argument atlas lookup.
 // SHADOW_PCSS_ACTIVE is defined even when PCSS is off.
 static constexpr ref<str> lighting_v1_shadow_source = R"(
-#if LIGHTS_SHADOW_MAPPING && defined(SHADOW_PCSS_ACTIVE)
+#if LIGHTS_SHADOW_MAPPING
+uniform mat4 g_ViewportViewProjectionMatrices[6];
+uniform vec4 g_ShadowAtlasTransforms[6];
+#if SHADOW_PCSS_ACTIVE
+uniform vec4 g_ShadowParams[6];
+#elif defined(SHADOW_PCSS_ACTIVE)
 float PerformShadowMapping(float3 projectedCoords, float4 atlasTransform) {
     projectedCoords.xy = projectedCoords.xy * atlasTransform.zw + atlasTransform.xy;
     return PerformFixedShadowMapping(projectedCoords);
 }
+#endif
+
+#if !OWE_SCENE_LIGHTING || LIGHTS_DIRECTIONAL
+float OWE_DirectionalShadow(float3 pos, int firstSlot, float3 dx, float3 dy) {
+    int slot = firstSlot;
+    float4 projected = CalculateProjectedCoordsCascades(pos, g_ViewportViewProjectionMatrices[slot]);
+    for (int cascade = 1; cascade < 3 && projected.w > 0.5; ++cascade) {
+        slot = firstSlot + cascade;
+        projected = CalculateProjectedCoordsCascades(pos, g_ViewportViewProjectionMatrices[slot]);
+    }
+    if (projected.w > 0.5) return 1.0;
+#if SHADOW_PCSS_ACTIVE
+    float4x4 projection = g_ViewportViewProjectionMatrices[slot];
+    float shadow = PerformDirectionalShadowMapping(projected.xyz, g_ShadowAtlasTransforms[slot],
+        g_ShadowParams[slot], gl_FragCoord.xy,
+        CalculateDirectionalShadowProjectedDelta(dx, projection),
+        CalculateDirectionalShadowProjectedDelta(dy, projection));
+    if (slot == firstSlot + 2)
+        shadow = lerp(shadow, 1.0, CalculateLastShadowCascadeFade(projected.xy));
+    return shadow;
+#else
+    return PerformShadowMapping(projected.xyz, g_ShadowAtlasTransforms[slot]);
+#endif
+}
+#endif
 #endif
 )"_str;
 
@@ -287,14 +322,17 @@ uniform vec4 g_LightsColorRadius[4];
 uniform vec4 g_LightsDirectionType[4];
 uniform vec4 g_LightsConeExponent[4];
 uniform float g_LightsCastShadow[4];
-#if LIGHTS_SHADOW_MAPPING
-uniform mat4 g_ViewportViewProjectionMatrices[6];
-uniform vec4 g_ShadowAtlasTransforms[6];
-#endif
 
 float3 PerformLighting_V1(float3 worldPos, float3 albedo, float3 normal, float3 viewVector,
                           float3 specularTint, float3 f0, float roughness, float metallic) {
     float3 light = float3(0.0, 0.0, 0.0);
+#if LIGHTS_SHADOW_MAPPING
+    float3 worldDx = 0.0, worldDy = 0.0;
+#if SHADOW_PCSS_ACTIVE
+    worldDx = ddx(worldPos);
+    worldDy = ddy(worldPos);
+#endif
+#endif
     for (int i = 0; i < 4; ++i) {
         float type = g_LightsDirectionType[i].w;
         float3 color = g_LightsColorRadius[i].rgb;
@@ -310,16 +348,7 @@ float3 PerformLighting_V1(float3 worldPos, float3 albedo, float3 normal, float3 
         if (type > 1.5) {
 #if LIGHTS_SHADOW_MAPPING
             if (g_LightsCastShadow[i] > 0.5) {
-                float selectedCascade = 0.0;
-                for (int cascade = 0; cascade < 3; ++cascade) {
-                    float4 projected = CalculateProjectedCoordsCascades(
-                        worldPos, g_ViewportViewProjectionMatrices[cascade]);
-                    float active = (1.0 - projected.w) * (1.0 - selectedCascade);
-                    float sampled = PerformShadowMapping(
-                        projected.xyz, g_ShadowAtlasTransforms[cascade]);
-                    shadowFactor = lerp(shadowFactor, sampled, active);
-                    selectedCascade = saturate(selectedCascade + active);
-                }
+                shadowFactor = OWE_DirectionalShadow(worldPos, 0, worldDx, worldDy);
             }
 #endif
             light += ComputePBRLightShadowInfinite(
@@ -378,14 +407,17 @@ uniform vec4 g_LDirectional_Color[LIGHTS_DIRECTIONAL];
 uniform vec4 g_LDirectional_Direction[LIGHTS_DIRECTIONAL];
 uniform vec4 g_LDirectional_Shadow[LIGHTS_DIRECTIONAL];
 #endif
-#if LIGHTS_SHADOW_MAPPING
-uniform mat4 g_ViewportViewProjectionMatrices[6];
-uniform vec4 g_ShadowAtlasTransforms[6];
-#endif
 
 float3 PerformLighting_V1(float3 worldPos, float3 albedo, float3 normal, float3 viewVector,
                           float3 specularTint, float3 f0, float roughness, float metallic) {
     float3 light = float3(0.0, 0.0, 0.0);
+#if LIGHTS_SHADOW_MAPPING
+    float3 worldDx = 0.0, worldDy = 0.0;
+#if SHADOW_PCSS_ACTIVE
+    worldDx = ddx(worldPos);
+    worldDy = ddy(worldPos);
+#endif
+#endif
 #if LIGHTS_POINT
     for (int i = 0; i < LIGHTS_POINT; ++i) {
         if (dot(g_LPoint_Color[i].rgb, g_LPoint_Color[i].rgb) <= 0.0) continue;
@@ -422,9 +454,17 @@ float3 PerformLighting_V1(float3 worldPos, float3 albedo, float3 normal, float3 
 #if LIGHTS_SHADOW_MAPPING
         if (g_LSpot_Params[i].y > 0.5 && g_LSpot_Params[i].z >= 0.0) {
             int slot = int(g_LSpot_Params[i].z);
-            shadowFactor = PerformShadowMapping(
-                CalculateProjectedCoords(worldPos, g_ViewportViewProjectionMatrices[slot]),
-                g_ShadowAtlasTransforms[slot]);
+            float4x4 projection = g_ViewportViewProjectionMatrices[slot];
+            float3 projected = CalculateProjectedCoords(worldPos, projection);
+#if SHADOW_PCSS_ACTIVE
+            float4 params = g_ShadowParams[slot];
+            shadowFactor = PerformShadowMapping(projected, g_ShadowAtlasTransforms[slot],
+                float4(params.yzw, 0.0), params.x, gl_FragCoord.xy,
+                CalculateProjectedCoords(worldPos + worldDx, projection) - projected,
+                CalculateProjectedCoords(worldPos + worldDy, projection) - projected);
+#else
+            shadowFactor = PerformShadowMapping(projected, g_ShadowAtlasTransforms[slot]);
+#endif
         }
 #endif
 #if !LIGHTS_SHADOW_MAPPING && OWE_IMAGE_LAYER && SCENE_ORTHO
@@ -456,15 +496,7 @@ float3 PerformLighting_V1(float3 worldPos, float3 albedo, float3 normal, float3 
 #if LIGHTS_SHADOW_MAPPING
         if (g_LDirectional_Shadow[i].x > 0.5 && g_LDirectional_Shadow[i].y >= 0.0) {
             int firstSlot = int(g_LDirectional_Shadow[i].y);
-            float selectedCascade = 0.0;
-            for (int cascade = 0; cascade < 3; ++cascade) {
-                float4 projected = CalculateProjectedCoordsCascades(
-                    worldPos, g_ViewportViewProjectionMatrices[firstSlot + cascade]);
-                float active = (1.0 - projected.w) * (1.0 - selectedCascade);
-                float sampled = PerformShadowMapping(projected.xyz, g_ShadowAtlasTransforms[firstSlot + cascade]);
-                shadowFactor = lerp(shadowFactor, sampled, active);
-                selectedCascade = saturate(selectedCascade + active);
-            }
+            shadowFactor = OWE_DirectionalShadow(worldPos, firstSlot, worldDx, worldDy);
         }
 #elif OWE_IMAGE_LAYER && SCENE_ORTHO
         shadowFactor = 1.0 - step(0.5, g_LDirectional_Shadow[i].x);
@@ -573,6 +605,32 @@ inline bool IsShaderTrivia(shader_lex::TokenKind kind) {
 
 inline shader_lex::Token NextShaderToken(shader_lex::Lexer& lx) {
     return lx.NextSkip(IsShaderTrivia);
+}
+
+String LowerShadowDepthReads(String source) {
+    const auto view = source.as_str();
+    if (! view.contains("g_TextureShadowAtlasRaw"_str)) return source;
+    shader_lex::Lexer lexer(view);
+    String            out;
+    usize             copied {};
+    while (! lexer.Eof()) {
+        const auto token = lexer.Next();
+        if (token.kind != shader_lex::TokenKind::Ident || token.text != "texSample2DLod"_str)
+            continue;
+        shader_lex::Cursor args(view, lexer.Pos());
+        args.SkipAllTrivia();
+        if (! args.MatchChar('(')) continue;
+        args.SkipAllTrivia();
+        if (! args.MatchKeyword("g_TextureShadowAtlasRaw"_str)) continue;
+        args.SkipAllTrivia();
+        if (! args.MatchChar(',')) continue;
+        out.push_str(*view.get(copied, token.offset));
+        out.push_str("OWE_LoadShadowDepth"_str);
+        copied = lexer.Pos();
+    }
+    if (copied == usize()) return source;
+    out.push_str(*view.get(copied, view.len()));
+    return out;
 }
 
 inline bool PunctIs(shader_lex::Token token, char c) {
@@ -2104,7 +2162,7 @@ constexpr array<rstd::uint8_t, 8> kShaderCacheMagic { rstd::uint8_t('O'), rstd::
                                                       rstd::uint8_t('P'), rstd::uint8_t('V'),
                                                       rstd::uint8_t('3'), rstd::uint8_t(0) };
 constexpr rstd::uint32_t          kShaderCacheFormatVersion = 3;
-constexpr rstd::uint32_t          kShaderCacheAbiVersion    = 24;
+constexpr rstd::uint32_t          kShaderCacheAbiVersion    = 25;
 // 8-byte magic, six u32 fields, and four SHA-1 digests total 112 bytes.
 constexpr rstd::uint32_t kShaderCacheHeaderSize = static_cast<rstd::uint32_t>(
     kShaderCacheMagic.len().to_primitive() + 6 * sizeof(rstd::uint32_t) +
@@ -2823,6 +2881,8 @@ String ShaderParser::PreShaderHeader(ref<str> src, const Combos& combos, ShaderT
     auto undefined        = UndefBeforeConflictingMacroDefines(compatible.as_str());
     auto normalized_audio = NormalizePackedAudioSpectrumAccess(undefined.as_str());
     auto normalized_mul   = NormalizeLeadingIntegerMulLiteral(normalized_audio.as_str());
+    if (combos.contains_key("SHADOW_PCSS_ENABLED"_str))
+        normalized_mul = LowerShadowDepthReads(rstd::move(normalized_mul));
     auto user_src         = normalized_mul.as_str();
 
     // All stages route through glslang's HLSL frontend.

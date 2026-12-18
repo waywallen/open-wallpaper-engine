@@ -48,6 +48,7 @@ struct SceneParseOptions {
     Option<SceneSoundUnmountCallback> sound_unmount;
     Option<SceneSoundMountCallback>   sound_mount;
     TextureMemoryOptions              texture_memory;
+    SceneShadowSettings               shadows;
 };
 
 struct ParsedScene {

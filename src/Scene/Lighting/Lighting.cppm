@@ -47,6 +47,7 @@ public:
         float inner_cone_cos { 1.0f };
         float outer_cone_cos { 1.0f };
         float light_source_size { 0.0f };
+        float penumbra { 0.7f };
         float cascade_distances[3] { 0.0f, 0.0f, 0.0f };
         bool  cast_shadow { false };
         bool  cast_volumetrics { false };

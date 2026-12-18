@@ -75,6 +75,7 @@ struct Options {
     bool            enable_valid_layer { false };
     // 1 disables MSAA. Clamped against device caps in VulkanRender::init.
     uint32_t                                 msaa_samples { 1 };
+    owe::SceneShadowSettings                 shadows;
     bool                                     share_refraction_copies { false };
     rstd::json::Map                          initial_user_properties;
     Option<Arc<owe::wpscene::SceneDocument>> initial_scene_document;
@@ -658,6 +659,7 @@ auto scene_config(Options& opts, const Option<owe::SceneLoadBenchHandle>& load_b
     wp_config.load_bench      = load_bench.clone();
     wp_config.user_properties = rstd::move(opts.initial_user_properties);
     wp_config.fps             = opts.initial_fps;
+    wp_config.shadows         = opts.shadows;
     wp_config.speed           = opts.initial_playback_rate;
     wp_config.mouse_parallax  = opts.initial_mouse_parallax;
     wp_config.volume          = f32(opts.initial_volume).clamp(f32(), f32(1.0f)).to_primitive();
@@ -1205,6 +1207,11 @@ int run(int argc, char** argv) {
         if (const char* v = kv_get(init.settings, "msaa"); v && *v) {
             if (auto n = parse_u32_value(v)) opts.msaa_samples = n->to_primitive();
         }
+        if (const char* v = kv_get(init.settings, "shadow_quality"); v && *v) {
+            if (auto quality = owe::SceneShadowSettings::ParseQuality(as_str(v).unwrap()))
+                opts.shadows.quality = *quality;
+        }
+        opts.shadows.pcss            = parse_bool(kv_get(init.settings, "pcss"), false);
         opts.share_refraction_copies = parse_bool(kv_get(init.settings, "fast_refraction"), false);
         // Per-item user-property overrides arrive as a raw JSON object
         // (the DB column verbatim) — decoupled from the schema-validated
