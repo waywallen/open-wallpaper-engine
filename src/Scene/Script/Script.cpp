@@ -69,6 +69,8 @@ struct EngineHostState {
     FrameInputs                     inputs;
     MediaStatus                     media;
     bool                            media_initialized { false };
+    bool shortcut_click_available { false };
+    HashMap<String, String> media_shortcuts;
     owe::Scene*                     scene { nullptr };
     rstd::array<AudioBufferSlot, 3> audio_buffers {
         AudioBufferSlot { .resolution = 16 },
@@ -980,6 +982,37 @@ JSValue EngineRegisterAsset(JSContext* ctx, JSValueConst /*this_val*/, int argc,
     return JS_NewObject(ctx);
 }
 
+JSValue EngineOpenUserShortcut(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    auto* host = static_cast<EngineHostState*>(JS_GetContextOpaque(ctx));
+    if (! host->shortcut_click_available || argc != 1 || ! JS_IsString(argv[0]))
+        return JS_NewBool(ctx, false);
+    size_t length;
+    const char* name = JS_ToCStringLen(ctx, &length, argv[0]);
+    if (! name) return JS_EXCEPTION;
+    const auto key = rstd::cppstd::as_str(name);
+    if (! key || key->len().to_primitive() != length) {
+        JS_FreeCString(ctx, name);
+        return JS_NewBool(ctx, false);
+    }
+    const auto binding = host->media_shortcuts.get(*key);
+    JS_FreeCString(ctx, name);
+    if (! binding) return JS_NewBool(ctx, false);
+    const auto action = (*binding)->as_str();
+    if (action != "play-pause"_str && action != "previous"_str && action != "next"_str)
+        return JS_NewBool(ctx, false);
+    host->shortcut_click_available = false;
+    auto worker = rstd::thread::spawn([action = String::make(action)] {
+        auto command = rstd::process::Command::make("playerctl"_str);
+        command.arg(action.as_str())
+            .set_stdin(rstd::process::Stdio::null())
+            .set_stdout(rstd::process::Stdio::null())
+            .set_stderr(rstd::process::Stdio::null());
+        auto result = command.status();
+        if (result.is_err() || ! result->success()) rstd_warn("media shortcut: playerctl failed");
+    });
+    return JS_NewBool(ctx, worker.is_ok());
+}
+
 void InstallEngineGlobal(JSContext* ctx) {
     // Run the bootstrap to create createScriptProperties + skeleton engine.
     const char* bootstrap = programs::BootstrapSource();
@@ -1026,6 +1059,7 @@ void InstallEngineGlobal(JSContext* ctx) {
     define_fn("clearTimeout", EngineClearDeferred, 1);
     define_fn("clearInterval", EngineClearDeferred, 1);
     define_fn("registerAsset", EngineRegisterAsset, 1);
+    define_fn("openUserShortcut", EngineOpenUserShortcut, 1);
 
     // A handful of corpus scripts call setTimeout/clearTimeout bare (no
     // `engine.` prefix). Mirror onto globalThis so they resolve.
@@ -3465,6 +3499,15 @@ void JsRuntime::SetGeneralSettings(const Json& changes) {
 
 void JsRuntime::SetUserProperty(ref<str> key, const Json& property) {
     if (! m_impl->ctx) return;
+    constexpr auto prefix = "waywallen.media_shortcut."_str;
+    if (auto name = key->strip_prefix(prefix)) {
+        const auto value = property.get("value"_str);
+        if (value && (*value)->as_str())
+            m_impl->host.media_shortcuts.insert(String::make(*name), String::make(*(*value)->as_str()));
+        else
+            (void)m_impl->host.media_shortcuts.remove(*name);
+        return;
+    }
     auto key_bytes = Vec<u8>::from(key.as_bytes());
     key_bytes.push(u8());
     const char* key_str =
@@ -3816,6 +3859,7 @@ void JsRuntime::TickAll(slice<owe::SceneAnimationEventDispatch> animation_events
         ev_shared = MakeCursorEvent(ctx, cursor, button);
         return ev_shared;
     };
+    bool left_click_available = (btn_pressed & 1u) != 0;
     for (usize script_index {}; script_index < script_count; ++script_index) {
         auto* fs = m_impl->scripts[script_index].get();
         auto* I  = fs->m_impl.get();
@@ -3851,6 +3895,7 @@ void JsRuntime::TickAll(slice<owe::SceneAnimationEventDispatch> animation_events
         if (pressed_here) {
             for (int b = 0; b < 3; ++b) {
                 if (pressed_here & (1u << b)) {
+                    m_impl->host.shortcut_click_available = b == 0 && left_click_available;
                     InvokeEventCallback(ctx,
                                         I->module_ns,
                                         "cursorDown",
@@ -3863,6 +3908,8 @@ void JsRuntime::TickAll(slice<owe::SceneAnimationEventDispatch> animation_events
                                         ensure_ev(b),
                                         m_impl.get(),
                                         I->sha.as_str());
+                    if (b == 0) left_click_available = m_impl->host.shortcut_click_available;
+                    m_impl->host.shortcut_click_available = false;
                 }
             }
         }

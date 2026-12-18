@@ -18,11 +18,14 @@ local settings = {}
 local project = { general = { properties = {} } }
 local project_exists = false
 ctx = {
+    libraries = function() return {} end,
     env = function(name) return env[name] end,
     config = { get = function(name) return settings[name] end },
     fs = {
+        basename = function(path) return path:match("[^/]+$") end,
+        parent = function(path) return path:match("^(.*)/[^/]+$") end,
         exists = function(path) return project_exists and path:find("project.json", 1, true) ~= nil end,
-        read = function(path) return "{}" end,
+        read = function(path) return project_exists and "{}" or nil end,
     },
     json = { parse = function() return project end },
 }
@@ -163,5 +166,13 @@ env = { LANG = "de_DE.UTF-8" }
 applied = wallpaper.apply(ENTRY, ctx)
 assert(applied.default_user_properties.language == nil)
 assert(wallpaper.properties(ENTRY, ctx).language.value == "1")
+
+project.general.properties.play = { text = "Play/Pause", type = "usershortcut", value = "next" }
+project.general.properties["waywallen.media_shortcut.play"] = { type = "combo", value = "next" }
+local shortcut = wallpaper.properties(ENTRY, ctx)["waywallen.media_shortcut.play"]
+assert(shortcut.value == "" and shortcut.options[1].value == "", "shortcuts start unbound")
+for i, action in ipairs({ "play-pause", "previous", "next" }) do
+    assert(shortcut.options[i + 1].value == action)
+end
 
 print("scene language tests passed")

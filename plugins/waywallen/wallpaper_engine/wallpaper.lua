@@ -197,6 +197,8 @@ local function apply_preset_defaults(ctx, resolved, props, report)
         local property = props[key]
         local wire
         if type(property) == "table" and type(property.type) == "string" and
+            key:sub(1, #"waywallen.media_shortcut.") ~= "waywallen.media_shortcut." and
+            property.type ~= "usershortcut" and
             property.type ~= "text" and property.type ~= "group" and
             (resolved.wp_type ~= "video" or key == "waywallen.scheme_color") then
             if property.type == "color" then
@@ -277,6 +279,31 @@ function M.properties(entry, ctx)
     end
 
     prefix_property_titles(props)
+    if entry.wp_type == "scene" then
+        local shortcuts = {}
+        for key, property in pairs(props) do
+            if type(property) == "table" and property.type == "usershortcut" then
+                shortcuts[key] = {
+                    type = "combo", text = property.text, order = property.order,
+                    index = property.index, condition = property.condition, value = "",
+                    options = {
+                        { label = "Unbound", value = "" },
+                        { label = "Play/Pause", value = "play-pause" },
+                        { label = "Previous track", value = "previous" },
+                        { label = "Next track", value = "next" },
+                    },
+                }
+            end
+        end
+        for key in pairs(props) do
+            if key:sub(1, #"waywallen.media_shortcut.") == "waywallen.media_shortcut." or shortcuts[key] then
+                props[key] = nil
+            end
+        end
+        for key, property in pairs(shortcuts) do
+            props["waywallen.media_shortcut." .. key] = property
+        end
+    end
     add_predefined_properties(entry, props)
 
     return props
