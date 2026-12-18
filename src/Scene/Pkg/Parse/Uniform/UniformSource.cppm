@@ -3,6 +3,8 @@ export import owe.scene_audio_response;
 import rstd;
 import wescene.json;
 import wescene.pkg.puppet;
+import :mdl_parser;
+import eigen;
 import wescene.scene;
 import wescene.pkg.scene_obj;
 export import :global_uniform;
@@ -86,6 +88,9 @@ public:
                 return Some(ref<ShadowLightBinding>::from_raw_parts(&light));
         return None();
     }
+    auto ActiveBinding(i32 object_id) const -> Option<ref<ShadowLightBinding>>;
+    void PrepareLights(const Scene&, u64 revision);
+    bool LightInView(const SceneLight&) const;
     auto TileCount() const -> usize { return m_tile_count; }
     auto HasPoint() const -> bool { return m_has_point; }
     auto Batches() const -> slice<ShadowBatch> { return m_batches.as_slice(); }
@@ -105,6 +110,9 @@ private:
     Vec<ShadowBatch>        m_batches;
     usize                   m_tile_count {};
     bool                    m_has_point {};
+    Option<u64>                  m_light_revision;
+    array<ShadowLightBinding, 6> m_active_points {};
+    usize                        m_point_count {};
 };
 
 auto SpotLightViewProjection(const SceneLight&) -> Eigen::Matrix4d;
@@ -165,6 +173,8 @@ enum class ShadowUniformOutput : rstd::uint32_t
     ViewProjectionMatrices,
     AtlasTransforms,
     ShadowParams,
+    BatchIndex,
+    ViewIndices,
 };
 
 enum class ColorUniformOutput : rstd::uint32_t
@@ -287,6 +297,7 @@ struct UniformNodeConfigDraft {
     bool                          ride_parent_parallax { false };
     bool                          use_camera_eye_position { false };
     Option<array<float, 3>>       eye_position_override;
+    Option<ModelBounds>           shadow_bounds;
     bool                          vertices_in_world_space { false };
     bool                          reverse_depth { false };
     Option<SceneRef<SceneNode>>   effect_projection_node;
@@ -339,11 +350,14 @@ struct UniformFrameInputs {
     scene_audio::Buffers audio;
 };
 
+class ShadowUniformSource;
+
 class UniformSceneState {
 public:
     explicit UniformSceneState(Arc<AudioResponseDemand> demand)
         : m_audio_demand(rstd::move(demand)) {}
 
+    Option<SceneRef<ShadowUniformSource>> shadows;
     void SetNodeState(SceneNodeId, SceneRef<UniformNodeState>);
     void RegisterNodeParallaxContract(const SceneNode&, i32, const wpscene::ParallaxDepthBinding&);
     bool RemoveNodeState(SceneNodeId);
@@ -570,8 +584,17 @@ public:
                         SceneRef<ShadowAtlasLayout> shadows)
         : m_camera(rstd::move(camera)), m_scene(scene), m_shadows(rstd::move(shadows)) {}
 
+    auto Receiver() const -> ShadowUniformSource { return ShadowUniformSource(*this, None()); }
     auto ForBatch(usize batch) const -> ShadowUniformSource {
-        return ShadowUniformSource(*this, batch);
+        return ShadowUniformSource(*this, Some(batch));
+    }
+    auto ForCaster(SceneRef<SceneNode> node, const Option<ModelBounds>& bounds) const
+        -> ShadowUniformSource {
+        ShadowUniformSource source(*this, None());
+        Caster              caster { rstd::move(node) };
+        if (bounds) caster.bounds = Some(ModelBounds(*bounds));
+        source.m_caster = Some(rstd::move(caster));
+        return source;
     }
 
     auto Describe(mut_ref<dyn<UniformBindingSink>>) const -> Result<empty, UniformError>;
@@ -581,20 +604,35 @@ public:
     auto AcquireBindingLease() const -> Option<Box<dyn<UniformBindingLease>>> { return None(); }
 
 private:
-    ShadowUniformSource(const ShadowUniformSource& source, usize batch)
+    ShadowUniformSource(const ShadowUniformSource& source, Option<usize> batch)
         : m_camera(source.m_camera.clone()),
           m_scene(source.m_scene),
           m_shadows(source.m_shadows.clone()),
           m_frame(source.m_frame.clone()),
-          m_batch(Some(batch)) {}
+          m_batch(batch) {}
+    struct Frustum {
+        array<Eigen::Vector4f, 6> planes {};
+        bool                      active {};
+        void                      Set(const float* matrix);
+        bool                      Intersects(const Eigen::Vector3f& center, float radius) const;
+    };
     struct Frame {
-        u64                        revision {};
+        Option<u64>                 revision;
+        array<array<Frustum, 6>, 6> frusta {};
         array<float, 96>           matrices {};
         array<float, 24>           transforms {};
         array<float, 24>           params {};
         array<array<float, 96>, 6> batches {};
     };
+    struct Caster {
+        SceneRef<SceneNode>     node;
+        Option<ModelBounds>     bounds;
+        mutable Option<u64>     revision;
+        mutable array<float, 8> indices {};
+    };
+    void                        SelectViews(const Frame&, const Caster&) const;
     void                        Update(Frame&) const;
+    Option<Caster>              m_caster;
     SceneRef<SceneCamera>       m_camera;
     ref<Scene>                  m_scene;
     SceneRef<ShadowAtlasLayout> m_shadows;

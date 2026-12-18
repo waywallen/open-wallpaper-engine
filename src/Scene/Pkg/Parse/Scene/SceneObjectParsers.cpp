@@ -406,6 +406,10 @@ void ParseLightObj(SceneParseContext& context, wpscene::LightObject& light_obj) 
                                           .attachment = light_obj.attachment.clone() });
 }
 
+bool BlendedSurface(BlendMode blend) {
+    return blend == BlendMode::Translucent || blend == BlendMode::Additive;
+}
+
 void ParseModelObjImpl(SceneLayerBuildContext& context, wpscene::ModelObject& model_obj) {
     auto& vfs = *context.vfs;
 
@@ -441,6 +445,7 @@ void ParseModelObjImpl(SceneLayerBuildContext& context, wpscene::ModelObject& mo
 
     UniformNodeConfigDraft svData;
     svData.SetParallaxContract(model_obj.parallax, model_obj.id);
+    if (node->shadow.cast) svData.shadow_bounds = mdl.Bounds();
     svData.use_camera_eye_position = true;
     if (context.layer_resources->orthographic_scene) {
         svData.eye_position_override = Some(array<float, 3> {
@@ -503,15 +508,18 @@ void ParseModelObjImpl(SceneLayerBuildContext& context, wpscene::ModelObject& mo
             scene_mat.SetDepthCompare(CompareOp::Greater);
         LoadConstvalue(context, scene_mat, *wpmat, shader_info);
 
-        if (node->shadow.cast) {
+        const auto blend        = scene_mat.Pipeline().blend_mode;
+        const bool alpha_shadow = blend == BlendMode::AlphaToCoverage ||
+                                  (BlendedSurface(blend) && wpmat->castshadowalphatocoverage);
+        if (node->shadow.cast && wpmat->castshadow && (! BlendedSurface(blend) || alpha_shadow)) {
             wpscene::Material shadow_material;
+            (void)shadow_material.combos.insert("OWE_SHADOW_CULL"_Str, i32(1));
             if (context.layer_resources->shadow_layout->HasPoint())
                 (void)shadow_material.combos.insert("OWE_SHADOW_BATCH"_Str, i32(1));
             shadow_material.shader = shader_info.shadow_pass.is_empty()
                                          ? "shadowcaster"_Str
                                          : shader_info.shadow_pass.clone();
-            shadow_material.blending =
-                wpmat->blending == "alphatocoverage"_str ? "alphatocoverage"_Str : "disabled"_Str;
+            shadow_material.blending   = alpha_shadow ? "alphatocoverage"_Str : "disabled"_Str;
             shadow_material.depthtest  = "enabled"_Str;
             shadow_material.depthwrite = "enabled"_Str;
             shadow_material.cullmode   = "nocull"_Str;
@@ -603,7 +611,7 @@ void ParseModelObjImpl(SceneLayerBuildContext& context, wpscene::ModelObject& mo
             const auto blend = mesh->MaterialSlots()[rstd::as_cast<usize>(submesh.material_slot)]
                                    ->Pipeline()
                                    .blend_mode;
-            return u8(blend == BlendMode::Translucent || blend == BlendMode::Additive);
+            return u8(BlendedSurface(blend));
         });
     node->AddMesh(mesh.clone());
     SetUniformConfig(context, node, rstd::move(svData));

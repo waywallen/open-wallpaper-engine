@@ -1566,6 +1566,15 @@ void main() {
     EXPECT_EQ(reflection.input_location_map.len(), rstd::usize(1));
     EXPECT_TRUE(reflection.input_location_map.contains_key("a_Position"_str));
 
+    (void)desc.input_combos.insert("OWE_SHADOW_CULL"_Str, "1"_Str);
+    auto culled = owe::ShaderParser::CompileSceneShaderVariant(desc, vfs);
+    ASSERT_TRUE(culled.ok) << culled.error;
+    Vec<owe::vulkan::Uni_ShaderSpv> culled_spvs;
+    owe::vulkan::ShaderReflected    culled_reflection;
+    ASSERT_TRUE(owe::vulkan::GenReflect(
+        (*culled.shader)->codes.as_slice(), culled_spvs, culled_reflection));
+    EXPECT_EQ(culled_reflection.blocks.len(), usize(2));
+
     (void)desc.input_combos.insert("OWE_SHADOW_BATCH"_Str, "1"_Str);
     auto batch = owe::ShaderParser::CompileSceneShaderVariant(desc, vfs);
     ASSERT_TRUE(batch.ok) << batch.error;
@@ -1580,6 +1589,8 @@ void main() {
               owe::SceneShaderUniformBlockScope::Local);
     const auto casters = local.member_map.get("g_ShadowCasterMatrices"_str);
     ASSERT_TRUE(casters.is_some());
+    EXPECT_TRUE(local.member_map.contains_key("g_ShadowBatch"_str));
+    EXPECT_TRUE(local.member_map.contains_key("g_ShadowViewIndices"_str));
     EXPECT_EQ((**casters).num, usize(6));
 }
 

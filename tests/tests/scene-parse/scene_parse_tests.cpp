@@ -4225,6 +4225,19 @@ TEST(SceneVolumetricParsing, BuildsDepthIntegrationBlurAndComposite) {
               Some(false));
 }
 
+TEST(SceneShadowParsing, MaterialPassKeepsShadowParticipationOnClone) {
+    owe::wpscene::Material material;
+    EXPECT_TRUE(material.castshadow);
+    EXPECT_FALSE(material.castshadowalphatocoverage);
+    auto json = owe::ParseJson(R"({"passes":[{"shader":"model","blending":"translucent",
+        "castshadow":false,"castshadowalphatocoverage":true}]})"_str);
+    ASSERT_TRUE(json);
+    ASSERT_TRUE(material.FromJson(*json));
+    auto copy = material.clone();
+    EXPECT_FALSE(copy.castshadow);
+    EXPECT_TRUE(copy.castshadowalphatocoverage);
+}
+
 TEST(SceneShadowParsing, RequiresRendererCapabilityBeforeRegisteringDerivedResources) {
     auto document = owe::wpscene::ParseSceneDocumentJson(
         R"JSON({

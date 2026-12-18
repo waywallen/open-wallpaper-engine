@@ -2,6 +2,7 @@ module;
 #include <rstd/macro.hpp>
 
 module wescene.pkg.parse;
+import eigen;
 import wescene.pkg.spec_names;
 import wescene.core;
 import wescene.types;
@@ -1121,6 +1122,40 @@ bool MdlParser::Parse(ref<str> path, fs::VFS& vfs, Mdl& mdl) {
               mdl.puppet.is_some() ? (*mdl.puppet)->bones.len() : usize(),
               mdl.puppet.is_some() ? (*mdl.puppet)->anims.len() : usize());
     return true;
+}
+
+auto Mdl::Bounds() const -> Option<ModelBounds> {
+    Eigen::Vector3f minimum = Eigen::Vector3f::Zero(), maximum = Eigen::Vector3f::Zero();
+    bool            initialized {};
+    auto            include = [&](const Eigen::Vector3f& point) {
+        minimum     = initialized ? minimum.cwiseMin(point).eval() : point;
+        maximum     = initialized ? maximum.cwiseMax(point).eval() : point;
+        initialized = true;
+    };
+    auto extend = [&](const auto& range) {
+        const Eigen::Vector3f lo(range.aabb_min.data()), hi(range.aabb_max.data());
+        if (! lo.allFinite() || ! hi.allFinite() || (lo.array() > hi.array()).any()) return false;
+        include(lo);
+        include(hi);
+        return true;
+    };
+    for (const auto& mesh : meshes) {
+        if (mesh.positions.is_empty()) continue;
+        if (mesh.has_aabb) {
+            if (! extend(mesh)) return None();
+        } else {
+            for (const auto& vertex : mesh.positions) {
+                const Eigen::Vector3f position(vertex.data());
+                if (! position.allFinite()) return None();
+                include(position);
+            }
+        }
+    }
+    if (puppet)
+        for (const auto& animation : (*puppet)->anims)
+            if (! animation.has_aabb || ! extend(animation)) return None();
+    if (! initialized || (maximum - minimum).isZero()) return None();
+    return Some(ModelBounds { (minimum + maximum) * 0.5f, (maximum - minimum) * 0.5f });
 }
 
 Option<wpscene::Material> MdlParser::ParseMaterial(ref<str> material_ref, fs::VFS& vfs) {

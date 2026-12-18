@@ -1042,6 +1042,13 @@ auto SceneDraw::frameData(const DrawBindingContext&              context,
     input.bindings  = Some((*draw_bindings_).clone());
     input.instances = m_desc.instance_count.to_primitive();
     input.visible   = visible_;
+    if (m_desc.depth_only && updates_.node) {
+        const auto& counts = (*updates_.node)->shadow.instance_counts;
+        if (m_desc.shadow_batch < counts.len()) {
+            input.instances = counts[m_desc.shadow_batch].to_primitive();
+            input.visible &= input.instances != 0;
+        }
+    }
     if (context.global_descriptor) input.descriptors.push((**context.global_descriptor).clone());
     for (const auto& use : m_desc.descriptor_bindings) {
         auto prepared = context.resources->Resolve(use.binding);

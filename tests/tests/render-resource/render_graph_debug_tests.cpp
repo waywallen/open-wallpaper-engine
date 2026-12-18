@@ -874,6 +874,31 @@ TEST(SceneRenderGraph, TransparentSortingWaitsForOpaqueDrawsWithOffscreenInputs)
     EXPECT_EQ(names[usize(3)], "overlay"_str);
 }
 
+TEST(SceneRenderGraph, ClearsShadowAtlasWithoutEligibleSurfaces) {
+    owe::Scene scene;
+    scene.RegisterRenderTarget("_rt_default"_Str,
+                               owe::SceneRenderTarget { .width = i32(1280), .height = i32(720) });
+    scene.RegisterRenderTarget(
+        "_rt_shadowAtlas"_Str,
+        owe::SceneRenderTarget { .width  = i32(512),
+                                 .height = i32(256),
+                                 .kind   = owe::SceneRenderTargetKind::DepthSampled });
+    for (u32 i {}; i < u32(2); ++i) {
+        owe::SceneShadowDefinition definition { .target = "_rt_shadowAtlas"_Str };
+        definition.viewports.push(
+            owe::SceneShadowViewport { .width = f32(256), .height = f32(256) });
+        scene.RegisterShadowDefinition(rstd::move(definition));
+    }
+    auto built = owe::BuildSceneRenderState(scene);
+    ASSERT_TRUE(built.is_ok());
+    auto graph = rstd::move(built).unwrap();
+    ASSERT_TRUE(graph.graph.compile().is_ok());
+    usize count {};
+    for (auto id : graph.graph.inspect().order)
+        if (graph.graph.passes()[usize(id)].name == "clear-depth"_str) ++count;
+    EXPECT_EQ(count, usize(1));
+}
+
 TEST(SceneRenderGraph, OrdersShadowAtlasWriterBeforeReceiver) {
     owe::Scene scene;
     scene.RegisterRenderTarget(String::make("_rt_default"_str),

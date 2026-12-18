@@ -1625,7 +1625,7 @@ inline String EmitVSFSStruct(ref<str> name, Vec<IODecl> decls, bool include_sv_p
 // vert/frag stages agree without explicit coordination — both are called
 // with the same cross-stage varying union.
 inline SynthOutput SynthesizeHLSLEntry(ShaderType stage, Vec<IODecl> attrs, Vec<IODecl> varyings,
-                                       bool pack_varying_arrays) {
+                                       bool pack_varying_arrays, bool shadow_cull) {
     SynthOutput so;
     if (stage == ShaderType::GEOMETRY) return so;
 
@@ -1666,6 +1666,11 @@ inline SynthOutput SynthesizeHLSLEntry(ShaderType stage, Vec<IODecl> attrs, Vec<
         out.push_str("WW_VSOut main_vs(WW_VSIn _ww_in) {\n"_str);
         for (const auto& a : attrs) {
             out.push_str(rstd::format("    {} = _ww_in.{};\n", a.name, a.name));
+        }
+        if (shadow_cull) {
+            out.push_str("    uint batch = uint(g_ShadowBatch);\n"
+                         "    uint views = uint(g_ShadowViewIndices[batch / 4u][batch % 4u]);\n"
+                         "    gl_InstanceID = (views >> (3u * gl_InstanceID)) & 7u;\n"_str);
         }
         out.push_str("    shader_main();\n"_str);
         out.push_str("    WW_VSOut _ww_out;\n"_str);
@@ -1846,6 +1851,7 @@ HashSet<String> ReferencedUniformNames(slice<ShaderUnit> units) {
 
 struct UniformCompileInterface {
     bool                        legacy { false };
+    bool                        shadow_cull { false };
     Vec<GlobalUniformBlockKind> global_blocks;
     BTreeMap<String, String>    local;
     BTreeMap<String, String>    scene_lighting;
@@ -2156,8 +2162,11 @@ inline String Finalprocessor(const ShaderUnit& unit, const PreprocessorInfo* pre
     // Synthesize the HLSL entry point: static globals for every attr /
     // varying, WW_VSIn/WW_VSOut/WW_PSIn structs, and a main_vs / main_ps
     // wrapper that copies between the struct and the statics.
-    SynthOutput synth = SynthesizeHLSLEntry(
-        unit.stage, rstd::move(attrs), rstd::move(varyings), pack_varying_arrays);
+    SynthOutput synth = SynthesizeHLSLEntry(unit.stage,
+                                            rstd::move(attrs),
+                                            rstd::move(varyings),
+                                            pack_varying_arrays,
+                                            interface && interface->shadow_cull);
 
     // Legacy callers still synthesize one cross-stage uniform block.
     BTreeMap<String, String> uniforms_union_local;
@@ -2226,7 +2235,7 @@ constexpr array<rstd::uint8_t, 8> kShaderCacheMagic { rstd::uint8_t('O'), rstd::
                                                       rstd::uint8_t('P'), rstd::uint8_t('V'),
                                                       rstd::uint8_t('3'), rstd::uint8_t(0) };
 constexpr rstd::uint32_t          kShaderCacheFormatVersion = 3;
-constexpr rstd::uint32_t          kShaderCacheAbiVersion    = 26;
+constexpr rstd::uint32_t          kShaderCacheAbiVersion    = 27;
 // 8-byte magic, six u32 fields, and four SHA-1 digests total 112 bytes.
 constexpr rstd::uint32_t kShaderCacheHeaderSize = static_cast<rstd::uint32_t>(
     kShaderCacheMagic.len().to_primitive() + 6 * sizeof(rstd::uint32_t) +
@@ -3254,6 +3263,11 @@ auto ShaderParser::CompileToSpv(ref<str> scene_id, mut_ref<ShaderUnit[]> units,
         // sizes per stage and the runtime allocating a buffer too small for
         // the longest stage.
         auto uniform_interface = BuildUniformInterface(units, *shader_info);
+        if (auto cull = shader_info->combos.get("OWE_SHADOW_CULL"_str); cull && **cull == "1"_str) {
+            uniform_interface.shadow_cull = true;
+            MergeUniform(uniform_interface.local, "g_ShadowBatch"_str, "float"_str);
+            MergeUniform(uniform_interface.local, "g_ShadowViewIndices"_str, "vec4[2]"_str);
+        }
 
         auto vunits = Vec<vulkan::ShaderCompUnit>::with_capacity(usize(units.len().to_primitive()));
         for (rstd::size_t i = 0; i < units.len().to_primitive(); i++) {

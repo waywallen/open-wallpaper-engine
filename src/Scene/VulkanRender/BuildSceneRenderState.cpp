@@ -278,6 +278,26 @@ static bool DrawsParticles(const SceneMaterial& material) {
     return name.starts_with("genericparticle"_str) || name.starts_with("genericropeparticle"_str);
 }
 
+static auto ClearDepth(ExtraInfo& extra, ContentRef version, float depth) -> ContentRef {
+    auto clear_pass = extra.graph.reserve_pass_id();
+    Remember(extra, extra.graph.add_pass(clear_pass, {}, "clear-depth"_Str));
+    version = Remember(extra, extra.textures.output(extra.graph, clear_pass, version));
+    vrento::vulkan::GraphicsClearDesc clear;
+    clear.resources.attachments.depth = Some(vrento::vulkan::GraphicsAttachment {
+        .target = version.clone(),
+        .load   = vrento::vulkan::AttachmentLoad::Clear,
+        .clear  = { depth, 0.0f, 0.0f, 0.0f },
+    });
+    auto declared = vrento::vulkan::declare_input(extra.graph, clear_pass, rstd::move(clear), 1);
+    if (declared.is_err()) {
+        extra.error = Some(declared.unwrap_err());
+        return version;
+    }
+    extra.descriptions.push(rstd::move(declared).unwrap());
+    PublishTexture(extra, version);
+    return version;
+}
+
 static void AddMaterialTextureReads(SceneMaterial& material, ref<str> pass_output, ExtraInfo& extra,
                                     fg::PassId pass, vulkan::SceneDraw::Desc& pdesc,
                                     bool reuses_previous_output) {
@@ -325,23 +345,8 @@ static void AddMaterialTextureReads(SceneMaterial& material, ref<str> pass_outpu
             auto        version = SelectTexture(
                 extra, { .key = request.name.clone(), .definition = resource->clone() });
             if (! extra.depth_initialized_outputs.contains(source.key.as_str())) {
-                auto clear_pass = extra.graph.reserve_pass_id();
-                Remember(extra, extra.graph.add_pass(clear_pass, {}, "clear-depth"_Str));
-                version = Remember(extra, extra.textures.output(extra.graph, clear_pass, version));
-                vrento::vulkan::GraphicsClearDesc clear;
-                clear.resources.attachments.depth = Some(vrento::vulkan::GraphicsAttachment {
-                    .target = version.clone(),
-                    .load   = vrento::vulkan::AttachmentLoad::Clear,
-                    .clear  = { (**target).depth_clear_value, 0.0f, 0.0f, 0.0f },
-                });
-                auto declared =
-                    vrento::vulkan::declare_input(extra.graph, clear_pass, rstd::move(clear), 1);
-                if (declared.is_err()) {
-                    extra.error = Some(declared.unwrap_err());
-                    return;
-                }
-                extra.descriptions.push(rstd::move(declared).unwrap());
-                PublishTexture(extra, version);
+                version = ClearDepth(extra, version, (**target).depth_clear_value);
+                if (extra.error) return;
                 (void)extra.depth_initialized_outputs.insert(source.key.clone());
             }
             pdesc.texture_bindings.push(vulkan::TextureBindingRequest {
@@ -995,7 +1000,8 @@ static void EmitPlanarReflectionNode(SceneNode* node, ExtraInfo& extra,
     }
 }
 
-static void EmitShadowBatch(ExtraInfo& extra, const SceneShadowDefinition& definition) {
+static void EmitShadowBatch(ExtraInfo& extra, const SceneShadowDefinition& definition,
+                            usize batch) {
     if (definition.viewports.is_empty()) return;
     const auto target = definition.target.as_str();
 
@@ -1017,6 +1023,7 @@ static void EmitShadowBatch(ExtraInfo& extra, const SceneShadowDefinition& defin
                 input.updates.material_override = Some(caster.material.clone());
                 pdesc.depth_only                = true;
                 pdesc.instance_count            = rstd::as_cast<u32>(definition.viewports.len());
+                pdesc.shadow_batch              = batch;
                 pdesc.uniform_source            = definition.uniform_source;
                 pdesc.output                    = rstd::into(target);
 
@@ -1124,8 +1131,20 @@ auto owe::BuildSceneRenderState(Scene& scene, const RenderSceneSnapshot& render_
 
     for (const auto& caster : render_scene.ShadowCasters())
         if (caster.material) scene.ResolveMaterialTextureSources(*caster.material);
-    for (const auto& definition : render_scene.ShadowDefinitions())
-        EmitShadowBatch(extra, definition);
+    const auto batches = render_scene.ShadowDefinitions();
+    for (usize batch {}; batch < batches.len(); ++batch) {
+        if (! render_scene.ShadowCasters().is_empty()) {
+            EmitShadowBatch(extra, batches[batch], batch);
+            continue;
+        }
+        const auto key = batches[batch].target.as_str();
+        if (extra.selected.contains_key(key)) continue;
+        auto target = scene.RenderTarget(key);
+        if (target)
+            ClearDepth(extra,
+                       SelectTexture(extra, MakeTextureDesc(extra, key)),
+                       (**target).depth_clear_value);
+    }
 
     if (scene.PlanarReflectionEnabled()) {
         auto reflection = SelectTexture(extra, MakeTextureDesc(extra, WE_REFLECTION_PREFIX));

@@ -1004,7 +1004,7 @@ auto VolumetricUniformSource::Version(ref<dyn<UniformUpdateContext>> context) co
     return context->Frame()->revision;
 }
 
-auto VolumetricUniformSource::Evaluate(ref<dyn<UniformUpdateContext>>,
+auto VolumetricUniformSource::Evaluate(ref<dyn<UniformUpdateContext>> context,
                                        mut_ref<dyn<UniformValueSink>> sink) const
     -> Result<empty, UniformError> {
     using O = VolumetricUniformOutput;
@@ -1052,7 +1052,8 @@ auto VolumetricUniformSource::Evaluate(ref<dyn<UniformUpdateContext>>,
     writer.Write(O::LightTransform, ShaderValue::fromMatrix(model));
     writer.Write(O::InverseViewProjection, ShaderValue::fromMatrix(Matrix4d(vp.inverse())));
     writer.Write(O::ShadowProjection, ShaderValue::fromMatrix(projection));
-    const auto shadow = m_shadows->Find(m_light_node->ID());
+    m_shadows->PrepareLights(*m_scene, context->Frame()->revision);
+    const auto shadow = m_shadows->ActiveBinding(m_light_node->ID());
     writer.Write(O::ShadowTransform,
                  shadow ? m_shadows->Transform((*shadow)->first_tile) : array<float, 4> {});
     const Vector3d direction = m_light_node->ModelTrans().block<3, 1>(0, 0).normalized();
@@ -1073,7 +1074,7 @@ auto VolumetricUniformSource::Evaluate(ref<dyn<UniformUpdateContext>>,
                                    desc.inner_cone_cos,
                                    desc.outer_cone_cos,
                                    light->intensity() });
-    bool visible = light->runtimeVisible();
+    bool visible = light->runtimeVisible() && m_shadows->LightInView(*light);
     for (auto* node = light->node(); node; node = node->Parent()) visible &= node->Visible();
     const Vector3d delta  = (**camera).GetPosition() - origin;
     const double   margin = f64((**camera).NearClip()).abs().to_primitive() * 2.0;
@@ -1119,11 +1120,68 @@ bool LightVisible(const SceneLight& light) {
     }
     return true;
 }
+
+bool ProjectedSphereVisible(const Matrix4d& matrix, double near_clip, const Vector3d& center,
+                            double radius) {
+    const Vector4d clip  = matrix * center.homogeneous();
+    const double   max_w = clip.w() + radius * matrix.row(3).head<3>().norm();
+    if (max_w <= near_clip) return false;
+    // For positive w the widest clip interval is at the back of the sphere's box.
+    for (int axis = 0; axis < 2; ++axis) {
+        if (std::abs(clip[axis]) > max_w + radius * matrix.row(axis).head<3>().norm()) return false;
+    }
+    return true;
+}
 } // namespace
 
-auto LightUniformSource::Evaluate(ref<dyn<UniformUpdateContext>>,
+void ShadowAtlasLayout::PrepareLights(const Scene& scene, u64 revision) {
+    if (! m_has_point || (m_light_revision && *m_light_revision == revision)) return;
+    m_light_revision       = Some(revision);
+    m_point_count          = usize();
+    auto           camera  = scene.ActiveCameraHandle();
+    const bool     project = camera && (**camera).IsPerspective();
+    const Matrix4d vp      = project ? (**camera).GetViewProjectionMatrix() : Matrix4d::Identity();
+    usize          next_slot {};
+    for (const auto& owned : scene.Lights()) {
+        const auto& light = *owned;
+        if (light.type() != SceneLightType::Point || ! LightVisible(light)) continue;
+        auto&      node    = *light.node();
+        const auto binding = Find(node.ID());
+        if (! binding || m_point_count >= kMaxTiles) continue;
+        node.UpdateTrans();
+        const Vector3d origin = node.ModelTrans().block<3, 1>(0, 3);
+        if (! origin.allFinite() || ! f32(light.radius()).is_finite() || light.radius() <= 0.05f)
+            continue;
+        if (project && ! ProjectedSphereVisible(vp, (**camera).NearClip(), origin, light.radius()))
+            continue;
+        while (next_slot < m_batches.len() && ! m_batches[next_slot].point) ++next_slot;
+        if (next_slot == m_batches.len()) break;
+        m_active_points[m_point_count++] = { node.ID(),
+                                             m_batches[next_slot].first_tile,
+                                             next_slot };
+        ++next_slot;
+    }
+}
+
+auto ShadowAtlasLayout::ActiveBinding(i32 object_id) const -> Option<ref<ShadowLightBinding>> {
+    const auto fixed = Find(object_id);
+    if (! fixed || ! m_light_revision || ! m_batches[(*fixed)->batch].point) return fixed;
+    for (usize i {}; i < m_point_count; ++i)
+        if (m_active_points[i].object_id == object_id)
+            return Some(ref<ShadowLightBinding>::from_raw_parts(&m_active_points[i]));
+    return None();
+}
+
+bool ShadowAtlasLayout::LightInView(const SceneLight& light) const {
+    if (light.type() != SceneLightType::Point || ! light.node() || ! m_has_point) return true;
+    const auto id = light.node()->ID();
+    return ! Find(id) || ActiveBinding(id).is_some();
+}
+
+auto LightUniformSource::Evaluate(ref<dyn<UniformUpdateContext>> context,
                                   mut_ref<dyn<UniformValueSink>> sink) const
     -> Result<empty, UniformError> {
+    m_shadows->PrepareLights(*m_scene, context->Frame()->revision);
     using Output = LightUniformOutput;
     UniformWriter    writer(sink);
     constexpr usize  max_lights { 4 };
@@ -1138,7 +1196,9 @@ auto LightUniformSource::Evaluate(ref<dyn<UniformUpdateContext>>,
     usize index {};
     for (const auto& light_ref : m_scene->Lights()) {
         const auto& light = *light_ref;
-        if (! LightVisible(light) || light.type() == SceneLightType::Tube) continue;
+        if (! LightVisible(light) || ! m_shadows->LightInView(light) ||
+            light.type() == SceneLightType::Tube)
+            continue;
         if (index >= max_lights) break;
         auto& node = *light.node();
         node.UpdateTrans();
@@ -1165,7 +1225,7 @@ auto LightUniformSource::Evaluate(ref<dyn<UniformUpdateContext>>,
         cones_exponent[index * usize(4) + usize(1)]  = light.desc().outer_cone_cos;
         cones_exponent[index * usize(4) + usize(2)]  = light.exponent();
         cast_shadow[index]                           = light.desc().cast_shadow ? 1.0f : 0.0f;
-        if (auto binding = m_shadows->Find(node.ID()))
+        if (auto binding = m_shadows->ActiveBinding(node.ID()))
             cones_exponent[index * usize(4) + usize(3)] =
                 static_cast<float>((*binding)->first_tile.to_primitive() + 1);
         if (index < usize(3)) {
@@ -1206,9 +1266,10 @@ auto SceneLightUniformSource::Version(ref<dyn<UniformUpdateContext>> context) co
     return context->Frame()->revision;
 }
 
-auto SceneLightUniformSource::Evaluate(ref<dyn<UniformUpdateContext>>,
+auto SceneLightUniformSource::Evaluate(ref<dyn<UniformUpdateContext>> context,
                                        mut_ref<dyn<UniformValueSink>> sink) const
     -> Result<empty, UniformError> {
+    m_shadows->PrepareLights(*m_scene, context->Frame()->revision);
     using O = SceneLightUniformOutput;
     array<Vec<float>, 13> values;
     array<float, 12>      cookie_projection {};
@@ -1226,7 +1287,7 @@ auto SceneLightUniformSource::Evaluate(ref<dyn<UniformUpdateContext>>,
     };
     for (const auto& owned : m_scene->Lights()) {
         const auto& light = *owned;
-        if (! LightVisible(light)) continue;
+        if (! LightVisible(light) || ! m_shadows->LightInView(light)) continue;
         auto& index = counts[usize(static_cast<rstd::uint8_t>(light.type()))];
         if (index >= rstd::as_cast<usize>(m_config.Count(light.type()))) continue;
         auto& node = *light.node();
@@ -1234,7 +1295,7 @@ auto SceneLightUniformSource::Evaluate(ref<dyn<UniformUpdateContext>>,
         const auto     transform = node.ModelTrans().cast<float>().eval();
         const Vector3f origin    = transform.block<3, 1>(0, 3);
         const auto&    desc      = light.desc();
-        const auto     shadow    = m_shadows->Find(node.ID());
+        const auto     shadow    = m_shadows->ActiveBinding(node.ID());
         const Vector3f color =
             node.IsColorOverridden() ? Vector3f(node.Color() * light.intensity()) : light.color();
         switch (light.type()) {
@@ -1360,11 +1421,22 @@ auto SpotLightViewProjection(const SceneLight& light) -> Matrix4d {
 
 auto ShadowUniformSource::Describe(mut_ref<dyn<UniformBindingSink>> sink) const
     -> Result<empty, UniformError> {
-    if (m_batch)
+    if (m_caster)
+        return Bind(sink,
+                    ShadowUniformOutput::ViewIndices,
+                    "g_ShadowViewIndices"_str,
+                    UniformValueShape::Float(u32(8)));
+    if (m_batch) {
+        auto bound = Bind(sink,
+                          ShadowUniformOutput::BatchIndex,
+                          "g_ShadowBatch"_str,
+                          UniformValueShape::Float(u32(1)));
+        if (bound.is_err()) return bound;
         return Bind(sink,
                     ShadowUniformOutput::ViewProjectionMatrices,
                     "g_ShadowCasterMatrices"_str,
                     UniformValueShape::MatrixArray(u32(4), u32(4), usize(6), usize(6)));
+    }
     return BindGlobalProducer(sink, GlobalUniformProducer::Shadow);
 }
 
@@ -1379,11 +1451,23 @@ auto ShadowUniformSource::Evaluate(ref<dyn<UniformUpdateContext>> context,
     UniformWriter writer(sink);
     auto&         frame = *m_frame;
     // Caster draws and receivers share the same light transforms for this frame.
-    if (! m_shadows->HasPoint() || frame.revision != context->Frame()->revision) {
+    if (! frame.revision || *frame.revision != context->Frame()->revision) {
         frame = Frame {};
+        m_shadows->PrepareLights(*m_scene, context->Frame()->revision);
         Update(frame);
-        frame.revision = context->Frame()->revision;
+        frame.revision = Some(u64(context->Frame()->revision));
     }
+    if (m_caster) {
+        if (m_caster->revision != frame.revision) {
+            SelectViews(frame, *m_caster);
+            m_caster->revision = frame.revision;
+        }
+        writer.Write(Output::ViewIndices, m_caster->indices);
+        return writer.Finish();
+    }
+    if (m_batch)
+        writer.Write(Output::BatchIndex,
+                     array<float, 1> { static_cast<float>(m_batch->to_primitive()) });
     const auto& values   = m_batch ? frame.batches[*m_batch] : frame.matrices;
     auto        matrices = UniformValue::fromMatrixArray(
         values.data(), u32(4), u32(4), usize(6), UniformMatrixStorage::ColumnMajor);
@@ -1393,6 +1477,58 @@ auto ShadowUniformSource::Evaluate(ref<dyn<UniformUpdateContext>> context,
         writer.Write(Output::ShadowParams, frame.params);
     }
     return writer.Finish();
+}
+
+void ShadowUniformSource::Frustum::Set(const float* matrix) {
+    const Matrix4f vp(matrix);
+    active = ! vp.isZero(0.0f);
+    if (! active) return;
+    for (usize i {}; i < usize(6); ++i) {
+        const float sign   = (i % usize(2)) == usize() ? 1.0f : -1.0f;
+        auto&       plane  = planes[i];
+        plane              = (vp.row(3) + sign * vp.row(i.to_primitive() / 2)).transpose();
+        const float length = plane.head<3>().norm();
+        if (length > 0.0f)
+            plane /= length;
+        else
+            plane.setZero();
+    }
+}
+
+bool ShadowUniformSource::Frustum::Intersects(const Vector3f& center, float radius) const {
+    for (const auto& plane : planes)
+        if (plane.head<3>().dot(center) + plane.w() < -radius) return false;
+    return true;
+}
+
+void ShadowUniformSource::SelectViews(const Frame& frame, const Caster& caster) const {
+    auto&       node    = *caster.node;
+    const auto& bounds  = caster.bounds;
+    auto&       counts  = node.shadow.instance_counts;
+    const auto  batches = m_shadows->Batches();
+    counts.resize(batches.len(), u32());
+    Vector3f center = Vector3f::Zero();
+    float    radius = 0;
+    if (bounds) {
+        node.UpdateTrans();
+        const auto& model = node.ModelTrans();
+        center = (model * bounds->center.cast<double>().homogeneous()).head<3>().cast<float>();
+        radius = static_cast<float>(
+            (model.block<3, 3>(0, 0) * bounds->half_extent.cast<double>()).norm());
+    }
+    // Three bits per visible view keep all six indices exact in a float.
+    for (usize batch {}; batch < batches.len(); ++batch) {
+        rstd::uint32_t packed {}, count {};
+        const auto&    views = frame.frusta[batch];
+        for (usize view {}; view < ShadowAtlasLayout::kMaxViewsPerBatch; ++view) {
+            if (! views[view].active || (bounds && ! views[view].Intersects(center, radius)))
+                continue;
+            packed |= static_cast<rstd::uint32_t>(view.to_primitive()) << (count * 3);
+            ++count;
+        }
+        counts[batch]         = u32(count);
+        caster.indices[batch] = static_cast<float>(packed);
+    }
 }
 
 void ShadowUniformSource::Update(Frame& frame) const {
@@ -1412,10 +1548,9 @@ void ShadowUniformSource::Update(Frame& frame) const {
         const auto* light      = candidate.as_ptr().as_raw_ptr();
         auto*       light_node = light->node();
         if (! light_node) continue;
-        const auto binding = m_shadows->Find(light_node->ID());
-        if (! binding) continue;
+        const auto binding = m_shadows->ActiveBinding(light_node->ID());
+        if (! binding || ! LightVisible(*light)) continue;
         if (light->type() == SceneLightType::Point) {
-            if (! LightVisible(*light)) continue;
             const auto projection = BuildPointProjection(*light, *m_shadows);
             if (projection.matrix(3, 2) == 0.0) continue;
             light_node->UpdateTrans();
@@ -1510,13 +1645,15 @@ void ShadowUniformSource::Update(Frame& frame) const {
         }
     }
 
-    if (! m_shadows->HasPoint()) return;
     const auto batches = m_shadows->Batches();
     for (usize index {}; index < batches.len(); ++index) {
         const auto& batch = batches[index];
-        if (batch.point) continue;
-        for (usize i {}; i < batch.tile_count * usize(16); ++i)
-            frame.batches[index][i] = matrix_values[batch.first_tile * usize(16) + i];
+        if (! batch.point)
+            for (usize i {}; i < batch.tile_count * usize(16); ++i)
+                frame.batches[index][i] = matrix_values[batch.first_tile * usize(16) + i];
+        const auto count = batch.point ? ShadowAtlasLayout::kMaxViewsPerBatch : batch.tile_count;
+        for (usize view {}; view < count; ++view)
+            frame.frusta[index][view].Set(frame.batches[index].data() + view.to_primitive() * 16);
     }
 }
 

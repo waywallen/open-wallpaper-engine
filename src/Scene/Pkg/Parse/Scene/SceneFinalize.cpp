@@ -80,6 +80,11 @@ bool RegisterUniformNodeSources(Scene& scene, const SceneRef<UniformSceneState>&
     (void)writer->AttachNode(*node_id, transform, i32());
     (void)writer->AttachNode(*node_id, color, i32());
     (void)writer->AttachNode(*node_id, texture, i32());
+    if (node->shadow.cast && uniform_state->shadows) {
+        const auto caster = registrar->Register(Box<dyn<UniformSource>>::make(
+            (*uniform_state->shadows)->ForCaster(node.clone(), config.shadow_bounds)));
+        (void)writer->AttachNode(*node_id, caster, i32());
+    }
     return true;
 }
 
@@ -238,15 +243,15 @@ void FinalizeUniformSources(SceneParseContext& context) {
                 .target    = String::make(WE_SHADOW_ATLAS_PREFIX),
                 .viewports = layout->Viewports(batch),
             };
-            if (layout->HasPoint()) {
-                const auto source =
-                    registrar->Register(Box<dyn<UniformSource>>::make(shadows.ForBatch(batch)));
-                definition.uniform_source = Some(UniformSourceAttachment { .source = source });
-            }
+            const auto source =
+                registrar->Register(Box<dyn<UniformSource>>::make(shadows.ForBatch(batch)));
+            definition.uniform_source = Some(UniformSourceAttachment { .source = source });
             scene.RegisterShadowDefinition(rstd::move(definition));
         }
-        const auto shadow_source =
-            registrar->Register(Box<dyn<UniformSource>>::make(rstd::move(shadows)));
+        context.layer_resources->uniform_state->shadows =
+            Some(SceneRef<ShadowUniformSource>::make(rstd::move(shadows)));
+        const auto shadow_source = registrar->Register(Box<dyn<UniformSource>>::make(
+            (*context.layer_resources->uniform_state->shadows)->Receiver()));
         lighting_sources.push(UniformSourceAttachment { .source = shadow_source });
     }
     (void)scene.RegisterUniformBlock(UniformBlockDefinition {

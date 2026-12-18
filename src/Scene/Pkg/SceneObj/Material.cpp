@@ -63,6 +63,8 @@ auto owe::wpscene::Material::clone() const -> Material {
     clone.alphawriting                  = alphawriting.clone();
     clone.depthtest                     = depthtest.clone();
     clone.depthwrite                    = depthwrite.clone();
+    clone.castshadow                    = castshadow;
+    clone.castshadowalphatocoverage     = castshadowalphatocoverage;
     clone.textures                      = textures.clone();
     clone.combos                        = combos.clone();
     clone.constantshadervalues          = constantshadervalues.clone();
@@ -190,6 +192,8 @@ bool Material::FromJson(const owe::Json& json, SceneVersion /*v*/) {
     owe::GetJsonValue(jContent, "alphawriting"_str, alphawriting, false);
     owe::GetJsonValue(jContent, "depthtest"_str, depthtest);
     owe::GetJsonValue(jContent, "depthwrite"_str, depthwrite);
+    owe::GetJsonValue(jContent, "castshadow"_str, castshadow, false);
+    owe::GetJsonValue(jContent, "castshadowalphatocoverage"_str, castshadowalphatocoverage, false);
     owe::GetJsonValue(jContent, "shader"_str, shader);
     if (auto values = jContent.get("textures"_str); values.is_some()) {
         auto array = (*values)->as_array();

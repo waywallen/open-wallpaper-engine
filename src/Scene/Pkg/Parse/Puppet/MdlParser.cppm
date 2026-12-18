@@ -28,6 +28,11 @@ struct MdlHeader {
     rstd::uint32_t mesh_count { 1 };
 };
 
+struct ModelBounds {
+    Eigen::Vector3f center;
+    Eigen::Vector3f half_extent;
+};
+
 struct Mdl {
     MdlHeader header;
 
@@ -75,6 +80,7 @@ struct Mdl {
         Vec<MaskBlock> masks;
     };
     Vec<Mesh> meshes;
+    auto      Bounds() const -> Option<ModelBounds>;
 
     rstd::int32_t mdls { 1 };
     rstd::int32_t mdla { 1 };

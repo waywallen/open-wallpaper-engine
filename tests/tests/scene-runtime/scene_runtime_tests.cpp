@@ -960,6 +960,120 @@ TEST(ShadowUniformSource, PointCasterAxesAndMixedBatchesFollowRuntimeTransforms)
         1.0f);
 }
 
+TEST(ShadowUniformSource, CasterKeepsSparseFaceIndicesAndTracksMotion) {
+    using Output = owe::ShadowUniformOutput;
+    owe::Scene scene;
+    auto       camera = owe::SceneRef<owe::SceneCamera>::make(
+        owe::SceneCamera::MakePerspective(1.0, 0.1, 1000.0, 50.0));
+    camera->SetLookAt(Eigen::Vector3d::Zero(), -Eigen::Vector3d::UnitZ(), Eigen::Vector3d::UnitY());
+    auto layout = owe::SceneRef<owe::ShadowAtlasLayout>::make();
+    ASSERT_TRUE(layout->Add(i32(1), owe::SceneLightType::Point));
+    auto lamp  = owe::SceneRef<owe::SceneNode>::make();
+    lamp->ID() = i32(1);
+    auto light = scene.RegisterLight(Box<owe::SceneLight>::make(owe::SceneLight::Desc {
+        .type = owe::SceneLightType::Point, .radius = 30.0f, .cast_shadow = true }));
+    light->setNode(lamp.as_ptr());
+    ASSERT_TRUE(layout->Add(i32(2), owe::SceneLightType::Spot));
+    auto spot  = owe::SceneRef<owe::SceneNode>::make();
+    spot->ID() = i32(2);
+    auto cone  = scene.RegisterLight(
+        Box<owe::SceneLight>::make(owe::SceneLight::Desc { .type   = owe::SceneLightType::Spot,
+                                                           .radius = 30.0f,
+                                                           .outer_cone_cos = 0.7f,
+                                                           .cast_shadow    = true }));
+    cone->setNode(spot.as_ptr());
+    owe::ShadowUniformSource source(
+        camera.clone(), ref<owe::Scene>::from_raw_parts(&scene), layout.clone());
+    auto model = owe::SceneRef<owe::SceneNode>::make();
+    auto bounds =
+        Some(owe::ModelBounds { Eigen::Vector3f::Zero(), Eigen::Vector3f::Constant(0.15f) });
+    auto            caster = source.ForCaster(model.clone(), bounds);
+    owe::SceneFrame frame;
+    auto            check = [&](Eigen::Vector3f position, u32 expected, float packed) {
+        model->SetTranslate(position);
+        ++frame.revision;
+        const auto indices = scene_test::Capture(frame, caster, Output::ViewIndices);
+        ASSERT_EQ(model->shadow.instance_counts.len(), usize(2));
+        EXPECT_EQ(model->shadow.instance_counts[usize()], expected);
+        EXPECT_FLOAT_EQ(indices[usize()], packed);
+    };
+    check({ 4, 0, 0 }, u32(1), 0);
+    EXPECT_EQ(model->shadow.instance_counts[usize(1)], u32(1));
+    check({ -4, 0, 0 }, u32(1), 1);
+    EXPECT_EQ(model->shadow.instance_counts[usize(1)], u32());
+    check({ -4, 0, -4 }, u32(2), 1 + 5 * 8);
+    check({ 0, 0, 4 }, u32(1), 4);
+    check({ 0, 0, 0 }, u32(6), 181896);
+    auto unbounded = owe::SceneRef<owe::SceneNode>::make();
+    unbounded->SetTranslate({ -4, 0, 0 });
+    auto unknown = source.ForCaster(unbounded.clone(), None());
+    (void)scene_test::Capture(frame, unknown, Output::ViewIndices);
+    EXPECT_EQ(unbounded->shadow.instance_counts[usize()], u32(6));
+    EXPECT_EQ(unbounded->shadow.instance_counts[usize(1)], u32(1));
+    lamp->SetVisible(false);
+    check({ -4, 0, 0 }, u32(), 0);
+}
+
+TEST(ShadowUniformSource, CameraCullsAndCompactsPointLightsAcrossAllConsumers) {
+    using Output = owe::ShadowUniformOutput;
+    using Type   = owe::SceneLightType;
+    owe::Scene scene;
+    auto       camera = owe::SceneRef<owe::SceneCamera>::make(
+        owe::SceneCamera::MakePerspective(1.0, 0.1, 1000.0, 60.0));
+    camera->SetLookAt(Eigen::Vector3d::Zero(), -Eigen::Vector3d::UnitZ(), Eigen::Vector3d::UnitY());
+    scene.RegisterCamera("main"_Str, camera.clone());
+    ASSERT_TRUE(scene.SetActiveCamera("main"_str));
+    auto layout = owe::SceneRef<owe::ShadowAtlasLayout>::make();
+    auto add    = [&](i32 id, Eigen::Vector3f origin) {
+        auto lamp  = owe::SceneRef<owe::SceneNode>::make();
+        lamp->ID() = id;
+        lamp->SetTranslate(origin);
+        auto light = scene.RegisterLight(
+            Box<owe::SceneLight>::make(owe::SceneLight::Desc { .type               = Type::Point,
+                                                               .radius             = 3.0f,
+                                                               .cast_shadow        = true,
+                                                               .volumetric_density = 1.0f }));
+        light->setNode(lamp.as_ptr());
+        EXPECT_TRUE(layout->Add(id, Type::Point));
+        return lamp;
+    };
+    auto                         front     = add(i32(1), { 0, 0, -10 });
+    auto                         side      = add(i32(2), { 40, 0, -10 });
+    auto                         edge      = add(i32(3), { 9, 0, -10 });
+    auto                         scene_ref = ref<owe::Scene>::from_raw_parts(&scene);
+    owe::ShadowUniformSource     source(camera.clone(), scene_ref, layout.clone());
+    owe::SceneLightUniformSource typed(scene_ref, { .point = u32(3) }, layout.clone());
+    owe::LightUniformSource      legacy(scene_ref, layout.clone());
+    owe::VolumetricUniformSource volume(
+        scene_ref, edge.clone(), owe::VolumetricDrawKind::Front, layout.clone());
+    auto            batch = source.ForBatch(usize(1));
+    owe::SceneFrame frame;
+    auto coords = scene_test::Capture(frame, typed, owe::SceneLightUniformOutput::PointOrigin);
+    EXPECT_FLOAT_EQ(coords[usize(4)], 9);
+    EXPECT_FLOAT_EQ(coords[usize(10)], 0);
+    EXPECT_FLOAT_EQ(scene_test::Capture(frame, batch, Output::ViewProjectionMatrices)[usize(15)],
+                    -9);
+    EXPECT_FLOAT_EQ(
+        scene_test::Capture(frame, volume, owe::VolumetricUniformOutput::ShadowTransform)[usize()],
+        1.0f / 3.0f);
+    EXPECT_FLOAT_EQ(scene_test::Capture(frame, legacy, owe::LightUniformOutput::Position)[usize(3)],
+                    9);
+    camera->SetLookAt(Eigen::Vector3d::Zero(), Eigen::Vector3d::UnitX(), Eigen::Vector3d::UnitY());
+    ++frame.revision;
+    coords = scene_test::Capture(frame, typed, owe::SceneLightUniformOutput::PointOrigin);
+    EXPECT_FLOAT_EQ(coords[usize()], 40);
+    camera->SetLookAt(Eigen::Vector3d::Zero(), Eigen::Vector3d::UnitZ(), Eigen::Vector3d::UnitY());
+    ++frame.revision;
+    EXPECT_FLOAT_EQ(
+        scene_test::Capture(frame, volume, owe::VolumetricUniformOutput::OriginDensity)[usize(3)],
+        0);
+    EXPECT_FLOAT_EQ(scene_test::Capture(frame, batch, Output::ViewProjectionMatrices)[usize(15)],
+                    0);
+    EXPECT_FALSE(layout->ActiveBinding(i32(1)));
+    EXPECT_FALSE(layout->ActiveBinding(i32(2)));
+    EXPECT_FALSE(layout->ActiveBinding(i32(3)));
+}
+
 TEST(ShadowUniformSource, SpotPenumbraTracksOuterCone) {
     auto check = [](float angle, float expected) {
         owe::Scene scene;
@@ -1103,9 +1217,11 @@ TEST(ShadowUniformSource, DirectionalCascadeKeepsTexelPhaseInLightRigSpace) {
         rstd::move(camera), ref<owe::Scene>::from_raw_parts(&scene), rstd::move(shadows));
 
     const auto tile_extent = owe::ShadowAtlasLayout().TileExtent().to_primitive();
-    const auto grid_x = [&](float rig_z) {
-        const auto matrices = scene_test::Capture(
-            owe::SceneFrame {}, source, owe::ShadowUniformOutput::ViewProjectionMatrices);
+    owe::SceneFrame frame;
+    const auto      grid_x = [&](float rig_z) {
+        ++frame.revision;
+        const auto matrices =
+            scene_test::Capture(frame, source, owe::ShadowUniformOutput::ViewProjectionMatrices);
         const float projected_x = matrices[usize(8)] * (rig_z - 3.03125f) + matrices[usize(12)];
         return (0.5f * projected_x + 0.5f) * tile_extent;
     };
@@ -2747,13 +2863,15 @@ TEST(ShadowUniformSource, CascadeCentersUseFinalCameraPosition) {
     ASSERT_TRUE(shadows->Add(light_node->ID(), owe::SceneLightType::Directional));
     owe::ShadowUniformSource source(
         camera.clone(), ref<owe::Scene>::from_raw_parts(&scene), rstd::move(shadows));
-    auto translated = scene_test::Capture(
-        owe::SceneFrame {}, source, owe::ShadowUniformOutput::ViewProjectionMatrices);
+    owe::SceneFrame frame;
+    auto            translated =
+        scene_test::Capture(frame, source, owe::ShadowUniformOutput::ViewProjectionMatrices);
     camera->SetViewOffset(Eigen::Vector3d::Zero());
     camera->SetLookAt(
         origin + offset, origin + offset - Eigen::Vector3d::UnitZ(), Eigen::Vector3d::UnitY());
-    auto explicit_camera = scene_test::Capture(
-        owe::SceneFrame {}, source, owe::ShadowUniformOutput::ViewProjectionMatrices);
+    ++frame.revision;
+    auto explicit_camera =
+        scene_test::Capture(frame, source, owe::ShadowUniformOutput::ViewProjectionMatrices);
     ASSERT_EQ(translated.size(), explicit_camera.size());
     for (usize index {}; index < translated.size(); ++index)
         EXPECT_FLOAT_EQ(translated[index], explicit_camera[index]);

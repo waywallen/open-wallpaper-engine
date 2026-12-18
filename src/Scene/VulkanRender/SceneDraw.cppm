@@ -42,6 +42,7 @@ public:
         SceneRenderViewKind render_view { SceneRenderViewKind::Primary };
         bool                depth_only { false };
         u32                 instance_count { 1 };
+        usize                           shadow_batch {};
         Option<UniformSourceAttachment> uniform_source;
         Vec<VkViewport>     viewports;
         Vec<VkRect2D>       scissors;
