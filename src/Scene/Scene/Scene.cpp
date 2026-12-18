@@ -3126,6 +3126,19 @@ bool Scene::SetImageEffectRuntimeVisible(const SceneImageEffectRef& ref, bool vi
     return true;
 }
 
+bool Scene::ApplyUserPostProcessBindings(ref<str> key, const Json& property) {
+    bool changed = false;
+    for (auto& chain : m_post_processes) {
+        auto enabled =
+            ResolveSceneUserVisibilityBinding(chain->enabled_user_binding, key, property);
+        if (! enabled || chain->enabled == *enabled) continue;
+        chain->enabled = *enabled;
+        changed        = true;
+    }
+    m_render_graph_dirty |= changed;
+    return changed;
+}
+
 bool Scene::ApplyUserImageEffectVisibilityBindings(ref<str> key, const Json& property) {
     RefreshResourceIndex();
 

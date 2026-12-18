@@ -1179,6 +1179,7 @@ auto owe::BuildSceneRenderState(Scene& scene, const RenderSceneSnapshot& render_
     auto post_processes = scene.PostProcesses();
     for (usize index {}; index < post_processes.len(); ++index) {
         const auto& pp = post_processes[index];
+        if (! pp->enabled) continue;
         if (pp->single_sample_depth_target) {
             auto target = scene.RenderTarget(pp->single_sample_depth_target->as_str());
             if (! target || (**target).sample_count != 1) {

@@ -491,6 +491,8 @@ SceneUserPropertyMutation ApplyNativeBindings(Scene& scene, ref<str> key, const 
         scene.ApplyUserNodeVisibilityBindings(key, property, initial) || mutation.graph_changed;
     mutation.graph_changed =
         scene.ApplyUserImageEffectVisibilityBindings(key, property) || mutation.graph_changed;
+    mutation.graph_changed =
+        scene.ApplyUserPostProcessBindings(key, property) || mutation.graph_changed;
     return mutation;
 }
 

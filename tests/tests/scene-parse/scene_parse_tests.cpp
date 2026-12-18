@@ -4486,6 +4486,64 @@ TEST(BloomParsing, PreservesPassBindingsAndAuthoredConstants) {
     EXPECT_EQ(steps[rstd::usize(4)].as_Copy().value.dst, "_rt_default"_str);
 }
 
+TEST(BloomParsing, AppliesInitialAndLiveUserBindings) {
+    using namespace rstd::prelude;
+    auto document = owe::wpscene::ParseSceneDocumentJson(R"({
+        "camera":{}, "general":{
+            "orthogonalprojection":{"width":128,"height":128},
+            "bloom":{"user":"glow","value":false},
+            "bloomstrength":{"user":"power","value":4.0},
+            "bloomthreshold":{"user":"cutoff","value":0.25},
+            "bloomtint":{"user":"tint","value":[1,1,1]}
+        }, "objects":[]
+    })"_str,
+                                                         owe::wpscene::kSceneVersionUnknown);
+    ASSERT_TRUE(document.is_some());
+    auto properties = rstd::json::Map::make();
+    properties.insert("glow"_Str, owe::ParseJson(R"({"value":true})"_str).unwrap());
+    properties.insert("power"_Str, owe::ParseJson(R"({"value":1.5})"_str).unwrap());
+    wavsen::audio::SoundManager sound;
+    auto                        loaded = owe::LoadScene(
+        { .assets_dir = rstd::path::PathBuf::from(WAYWALLEN_ASSETS_DIR ""_str),
+          .document =
+              Some(rstd::sync::Arc<owe::wpscene::SceneDocument>::make(rstd::move(*document))),
+          .user_properties = rstd::move(properties) },
+        mut_ref<wavsen::audio::SoundManager>::from_raw_parts(&sound));
+    ASSERT_TRUE(loaded.is_ok());
+    auto& scene  = *loaded->parsed.scene;
+    auto  chains = scene.PostProcesses();
+    ASSERT_EQ(chains.len(), usize(1));
+    const auto& bloom = *chains[usize()];
+    EXPECT_TRUE(bloom.enabled);
+    ASSERT_EQ(bloom.steps.len(), usize(5));
+    const auto* material = bloom.steps[usize()].as_Pass().value.node->Mesh()->Material();
+    ASSERT_NE(material, nullptr);
+    const auto& values = material->customShader.constValues;
+    EXPECT_FLOAT_EQ(values.get("g_BloomStrength"_str).unwrap()->data()[0], 1.5f);
+    auto apply = [&](ref<str> key, ref<str> json) {
+        return owe::SceneUserPropertyApplier::Apply(scene, key, owe::ParseJson(json).unwrap())
+            .graph_changed;
+    };
+    (void)scene.ConsumeRenderGraphDirty();
+    EXPECT_TRUE(apply("glow"_str, R"({"value":false})"_str));
+    EXPECT_FALSE(bloom.enabled);
+    EXPECT_TRUE(scene.ConsumeRenderGraphDirty());
+    EXPECT_FALSE(apply("glow"_str, R"({"value":false})"_str));
+    EXPECT_FALSE(apply("power"_str, R"({"value":2.5})"_str));
+    EXPECT_FALSE(scene.ConsumeRenderGraphDirty());
+    EXPECT_TRUE(apply("glow"_str, R"({"value":true})"_str));
+    EXPECT_TRUE(bloom.enabled);
+    EXPECT_FALSE(apply("cutoff"_str, R"({"value":0.75})"_str));
+    EXPECT_FALSE(apply("tint"_str, R"({"value":"0.1 0.2 0.3"})"_str));
+    EXPECT_FLOAT_EQ(values.get("g_BloomStrength"_str).unwrap()->data()[0], 2.5f);
+    EXPECT_FLOAT_EQ(values.get("g_BloomThreshold"_str).unwrap()->data()[0], 0.75f);
+    auto tint = values.get("g_BloomTint"_str).unwrap();
+    ASSERT_EQ(tint->size(), usize(3));
+    EXPECT_FLOAT_EQ(tint->data()[0], 0.1f);
+    EXPECT_FLOAT_EQ(tint->data()[1], 0.2f);
+    EXPECT_FLOAT_EQ(tint->data()[2], 0.3f);
+}
+
 TEST(ImageEffectJson, PreservesCopyPositionsAndComposeBindings) {
     auto json = owe::ParseJson(R"({
         "name":"compose-test", "version":1,

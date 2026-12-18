@@ -26,6 +26,8 @@ namespace owe
 
 void BuildBloomPostProcess(SceneParseContext& context, fs::VFS& vfs,
                            const wpscene::SceneGeneral& g) {
+    auto enable_key = g.user_bindings.get("bloom"_str);
+    if (! g.bloom && (! enable_key || (*enable_key)->is_empty())) return;
     auto& scene = *context.scene;
 
     auto declare_rt = [&](ref<str> name, float inv_scale) {
@@ -54,8 +56,10 @@ void BuildBloomPostProcess(SceneParseContext& context, fs::VFS& vfs,
         (void)render_targets.insert(String::make(name), String::make(name));
     }
 
-    auto pp  = Box<ScenePostProcess>::make();
-    pp->name = "__bloom"_Str;
+    auto pp     = Box<ScenePostProcess>::make();
+    pp->name    = "__bloom"_Str;
+    pp->enabled = g.bloom;
+    if (enable_key) pp->enabled_user_binding.key = (*enable_key)->clone();
 
     auto add_pass = [&](ref<str> mat_relpath,
                         slice<MaterialPassBindItem>
@@ -132,6 +136,12 @@ void BuildBloomPostProcess(SceneParseContext& context, fs::VFS& vfs,
                        .as_slice(),
                    "_rt_bloom_mip1"_str,
                    Some(Box<dyn<FnMut<void(wpscene::Material&)>>>::make([&](wpscene::Material& m) {
+                       for (auto field : array<ref<str>, 3> {
+                                "bloomstrength"_str, "bloomthreshold"_str, "bloomtint"_str }) {
+                           if (auto key = g.user_bindings.get(field); key && ! (*key)->is_empty())
+                               m.constantshadervalues_bindings.Ensure(field)->user =
+                                   Some((*key)->clone());
+                       }
                        (void)m.constantshadervalues.insert(
                            "bloomstrength"_Str,
                            Vec<float>::from(array<float, 1> { g.bloomstrength }.as_slice()));

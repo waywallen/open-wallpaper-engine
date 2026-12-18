@@ -2488,9 +2488,11 @@ class ScenePostProcessStep {
 };
 
 struct ScenePostProcess {
-    String                    name;
-    Option<String>            single_sample_depth_target;
-    Vec<ScenePostProcessStep> steps;
+    bool                       enabled { true };
+    SceneUserVisibilityBinding enabled_user_binding;
+    String                     name;
+    Option<String>             single_sample_depth_target;
+    Vec<ScenePostProcessStep>  steps;
 };
 
 // SceneLight + SceneLightType live in the `wescene.scene:lighting` partition
@@ -3386,6 +3388,7 @@ public:
     bool ConsumeRenderGraphDirty();
     bool ApplyUserNodeVisibilityBindings(ref<str> key, const Json& property,
                                          bool keep_scripted = false);
+    bool ApplyUserPostProcessBindings(ref<str> key, const Json& property);
     bool ApplyUserImageEffectVisibilityBindings(ref<str> key, const Json& property);
     bool ApplyUserLightVisibilityBindings(ref<str> key, const Json& property);
     bool ApplyUserCameraPathVisibilityBindings(ref<str> key, const Json& property);
