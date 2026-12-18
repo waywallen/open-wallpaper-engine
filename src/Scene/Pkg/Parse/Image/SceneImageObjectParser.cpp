@@ -419,7 +419,8 @@ void ParseImageObjImpl(SceneLayerBuildContext& context, wpscene::ImageObject& im
         image_wpmat,
         shaderInfo,
         Some(ref<wpscene::Material>::from_raw_parts(&image_user_texture_fallback)),
-        image_node_id);
+        image_node_id,
+        wpimgobj.solid_layer ? Some(spImgNode.clone()) : None<Arc<SceneNode>>());
     WireMaterialShaderValueScripts(context,
                                    spImgNode,
                                    mesh.MaterialSlots().last_mut().unwrap().get_mut(),

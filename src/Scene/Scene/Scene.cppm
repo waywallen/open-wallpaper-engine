@@ -3336,11 +3336,20 @@ public:
     usize RemoveNodeUserBindings(SceneNodeId owner);
 
     struct MaterialTextureUserBinding {
-        Arc<SceneMaterial> material;
-        u32                slot { 0 };
-        String             fallback;
-        auto               clone() const -> MaterialTextureUserBinding {
-            return { material.clone(), slot, fallback.clone() };
+        Arc<SceneMaterial>     material;
+        u32                    slot { 0 };
+        String                 fallback;
+        Option<Arc<SceneNode>> solid_color_node;
+        array<float, 3>        solid_base_color { 1.0f, 1.0f, 1.0f };
+        auto                   clone() const -> MaterialTextureUserBinding {
+            return {
+                .material         = material.clone(),
+                .slot             = slot,
+                .fallback         = fallback.clone(),
+                .solid_color_node = solid_color_node.is_some() ? Some((*solid_color_node).clone())
+                                                               : None<Arc<SceneNode>>(),
+                .solid_base_color = solid_base_color,
+            };
         }
     };
     void  RegisterMaterialTextureUserBinding(String key, MaterialTextureUserBinding binding,
