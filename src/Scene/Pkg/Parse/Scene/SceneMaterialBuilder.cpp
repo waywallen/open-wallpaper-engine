@@ -523,6 +523,8 @@ auto BuildMaterial(fs::VFS& vfs, ShaderCache& shader_cache,
         if (environment.shadow_mapping &&
             (**shader_info_ref.combos.get(WE_CB_LIGHTING)).as_str() != "0"_str) {
             (void)shader_info_ref.combos.insert("LIGHTS_SHADOW_MAPPING"_Str, "1"_Str);
+            if (environment.point_shadows && environment.lighting.point > u32())
+                (void)shader_info_ref.combos.insert("OWE_POINT_SHADOWS"_Str, "1"_Str);
             const auto& shadows = *environment.shadow_mapping;
             (void)shader_info_ref.combos.insert(
                 "LIGHTS_SHADOW_MAPPING_QUALITY"_Str,

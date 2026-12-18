@@ -4351,6 +4351,61 @@ TEST(SceneShadowParsing, SharesSpotAtlasWithDirectionalCascadesAndVolumetrics) {
                     1.0f);
 }
 
+TEST(SceneShadowParsing, PointAndSpotShareAtlasWithVolumetrics) {
+    using namespace rstd::prelude;
+    auto document = owe::wpscene::ParseSceneDocumentJson(R"({
+        "camera": {"eye":[0,0,5],"center":[0,0,0],"up":[0,1,0]},
+        "general": {"orthogonalprojection":null,
+            "lightconfig":{"spot":1,"spotshadow":1,"point":2,"pointshadow":1}},
+        "objects": [
+            {"id":1,"light":"lspot","castshadow":true,"radius":30,"outercone":60},
+            {"id":2,"light":"lpoint","castshadow":true,"castvolumetrics":true,
+                "radius":30,"density":3.39},
+            {"id":3,"light":"point","castshadow":true,"radius":10},
+            {"id":4,"model":"models/editor/camera/camera.mdl","castshadow":true}
+        ]
+    })"_str,
+                                                         owe::wpscene::kSceneVersionUnknown);
+    ASSERT_TRUE(document);
+    owe::fs::VFS vfs;
+    auto         assets = owe::fs::make_physical_fs(
+        owe::fs::Path(rstd::cppstd::as_str(WAYWALLEN_ASSETS_DIR).unwrap()));
+    ASSERT_TRUE(assets);
+    ASSERT_TRUE(vfs.mount("/assets"_str, rstd::move(assets).unwrap()));
+    wavsen::audio::SoundManager sound;
+    owe::SceneParser            parser;
+    auto                        parsed =
+        parser.Parse("point-shadow"_str,
+                     ref<owe::wpscene::SceneDocument>::from_raw_parts(&*document),
+                     mut_ref<owe::fs::VFS>::from_raw_parts(&vfs),
+                     mut_ref<wavsen::audio::SoundManager>::from_raw_parts(&sound),
+                     owe::SceneParseOptions {
+                         .capabilities = { .directional_shadow = true },
+                         .shadows = { .quality = owe::SceneShadowQuality::Ultra, .pcss = true } });
+    ASSERT_TRUE(parsed);
+    auto& scene = *parsed->scene;
+    auto  atlas = scene.RenderTarget("_rt_shadowAtlas"_str);
+    ASSERT_TRUE(atlas);
+    EXPECT_EQ((**atlas).width, i32(2048));
+    const auto definitions = scene.ShadowDefinitions();
+    ASSERT_EQ(definitions.len(), usize(2));
+    EXPECT_EQ(definitions[usize()].viewports.len(), usize(6));
+    EXPECT_EQ(definitions[usize(1)].viewports.len(), usize(1));
+    EXPECT_EQ(definitions[usize(1)].viewports[usize()].scissor_x, i32(1024));
+    ASSERT_TRUE(definitions[usize()].uniform_source);
+    ASSERT_TRUE(definitions[usize(1)].uniform_source);
+    EXPECT_NE(definitions[usize()].uniform_source->source,
+              definitions[usize(1)].uniform_source->source);
+    ASSERT_EQ(scene.PostProcesses().len(), usize(1));
+    const auto& steps = scene.PostProcesses()[usize()]->steps;
+    ASSERT_EQ(steps.len(), usize(6));
+    const auto* volume = steps[usize(2)].as_Pass().value.node->Mesh()->Material();
+    EXPECT_EQ(volume->textures[usize()], "_rt_shadowAtlas"_str);
+    const auto& combos = volume->customShader.variant->Description().input_combos;
+    EXPECT_EQ(*combos.get("POINTLIGHT"_str).unwrap(), "1"_str);
+    EXPECT_EQ(*combos.get("SHADOW"_str).unwrap(), "1"_str);
+}
+
 TEST(ModelObjectJson, ReadsMaterialSkin) {
     auto parsed = owe::ParseJson(R"({"model":"models/prism.mdl","skin":2,"perspective":true})"_str);
     ASSERT_TRUE(parsed.is_ok());

@@ -275,18 +275,67 @@ __SHADER_PLACEHOLD__
 
 )"_str;
 
-// Newer PBR headers split fixed filtering out of the two-argument atlas lookup.
-// SHADOW_PCSS_ACTIVE is defined even when PCSS is off.
+// Older PBR headers bake one scale into both axes of each point shadow face.
+static constexpr ref<str> legacy_point_projection_source = R"(
+#if !defined(SHADOW_PCSS_ACTIVE) && (OWE_POINT_SHADOWS || (POINTLIGHT && SHADOW))
+float4 OWE_LegacyPointProjection(float3 pos, float3 origin, float2 scale, float4 info, float4 atlas) {
+    float4 projected = CalculateProjectedCoordsPoint(pos, origin, info, atlas);
+#if LIGHTS_SHADOW_MAPPING_QUALITY == 2 || LIGHTS_SHADOW_MAPPING_QUALITY == 1
+    const float oldScale = 0.94;
+#elif LIGHTS_SHADOW_MAPPING_QUALITY == 3
+    const float oldScale = 0.96;
+#else
+    const float oldScale = 0.98;
+#endif
+    float2 size = atlas.zw * float2(0.5, 0.3333);
+    float2 center = atlas.xy + (floor((projected.xy - atlas.xy) / size) + 0.5) * size;
+    projected.xy = center + (projected.xy - center) * (scale / oldScale);
+    return projected;
+}
+#if POINTLIGHT && SHADOW
+#define CalculateProjectedCoordsPoint(pos, origin, info, atlas) \
+    OWE_LegacyPointProjection(pos, origin, float2(g_AltModelMatrix[0][0], g_AltModelMatrix[1][1]), info, atlas)
+#endif
+#endif
+)"_str;
+
+// SHADOW_PCSS_ACTIVE is defined by newer PBR headers even when PCSS is off.
 static constexpr ref<str> lighting_v1_shadow_source = R"(
 #if LIGHTS_SHADOW_MAPPING
 uniform mat4 g_ViewportViewProjectionMatrices[6];
 uniform vec4 g_ShadowAtlasTransforms[6];
-#if SHADOW_PCSS_ACTIVE
+#if SHADOW_PCSS_ACTIVE || OWE_POINT_SHADOWS
 uniform vec4 g_ShadowParams[6];
-#elif defined(SHADOW_PCSS_ACTIVE)
+#endif
+#if defined(SHADOW_PCSS_ACTIVE) && !SHADOW_PCSS_ACTIVE
 float PerformShadowMapping(float3 projectedCoords, float4 atlasTransform) {
     projectedCoords.xy = projectedCoords.xy * atlasTransform.zw + atlasTransform.xy;
     return PerformFixedShadowMapping(projectedCoords);
+}
+#endif
+
+#if OWE_POINT_SHADOWS
+float OWE_PointShadow(float3 pos, float3 origin, float4 binding, float3 dx, float3 dy) {
+    int slot = int(binding.y);
+    float4 atlas = g_ShadowAtlasTransforms[slot];
+    float4 params = g_ShadowParams[slot];
+    float4 info = float4(params.yzw, 0.0);
+#if defined(SHADOW_PCSS_ACTIVE)
+    float4 projected = CalculateProjectedCoordsPoint(pos, origin, binding.zw, info, atlas);
+    float3 projectedDx = 0.0, projectedDy = 0.0;
+#if SHADOW_PCSS_ACTIVE
+    // A derivative across two atlas faces is not a surface depth gradient.
+    float4 bounds = GetPointShadowAtlasBounds(projected.xy, atlas);
+    float3 px = CalculateProjectedCoordsPoint(pos + dx, origin, binding.zw, info, atlas).xyz;
+    float3 py = CalculateProjectedCoordsPoint(pos + dy, origin, binding.zw, info, atlas).xyz;
+    if (all(px.xy >= bounds.xy) && all(px.xy <= bounds.zw)) projectedDx = px - projected.xyz;
+    if (all(py.xy >= bounds.xy) && all(py.xy <= bounds.zw)) projectedDy = py - projected.xyz;
+#endif
+    return PerformPointShadowMapping(projected, atlas, info, params.x, gl_FragCoord.xy,
+                                     projectedDx, projectedDy);
+#else
+    return PerformPointShadowMapping(OWE_LegacyPointProjection(pos, origin, binding.zw, info, atlas));
+#endif
 }
 #endif
 
@@ -347,8 +396,9 @@ float3 PerformLighting_V1(float3 worldPos, float3 albedo, float3 normal, float3 
 
         if (type > 1.5) {
 #if LIGHTS_SHADOW_MAPPING
-            if (g_LightsCastShadow[i] > 0.5) {
-                shadowFactor = OWE_DirectionalShadow(worldPos, 0, worldDx, worldDy);
+            if (g_LightsCastShadow[i] > 0.5 && g_LightsConeExponent[i].w > 0.5) {
+                int firstSlot = int(g_LightsConeExponent[i].w) - 1;
+                shadowFactor = OWE_DirectionalShadow(worldPos, firstSlot, worldDx, worldDy);
             }
 #endif
             light += ComputePBRLightShadowInfinite(
@@ -421,11 +471,20 @@ float3 PerformLighting_V1(float3 worldPos, float3 albedo, float3 normal, float3 
 #if LIGHTS_POINT
     for (int i = 0; i < LIGHTS_POINT; ++i) {
         if (dot(g_LPoint_Color[i].rgb, g_LPoint_Color[i].rgb) <= 0.0) continue;
+        float3 delta = g_LPoint_Origin[i].xyz - worldPos;
         float shadowFactor = 1.0;
-#if !LIGHTS_SHADOW_MAPPING && OWE_IMAGE_LAYER && SCENE_ORTHO
+#if LIGHTS_SHADOW_MAPPING && OWE_POINT_SHADOWS
+        float4 binding = g_LPoint_Shadow[i];
+        float radius = g_LPoint_Color[i].w;
+        float distanceSq = dot(delta, delta);
+        if (distanceSq <= 0.0) continue;
+        if (binding.x > 0.5 && binding.y >= 0.0 && distanceSq < radius * radius) {
+            shadowFactor = OWE_PointShadow(worldPos, g_LPoint_Origin[i].xyz, binding, worldDx, worldDy);
+        }
+#elif !LIGHTS_SHADOW_MAPPING && OWE_IMAGE_LAYER && SCENE_ORTHO
         shadowFactor = 1.0 - step(0.5, g_LPoint_Shadow[i].x);
 #endif
-        light += ComputePBRLightShadow(normal, g_LPoint_Origin[i].xyz - worldPos,
+        light += ComputePBRLightShadow(normal, delta,
             viewVector, albedo, g_LPoint_Color[i].rgb, g_LPoint_Color[i].w,
             g_LPoint_Origin[i].w, specularTint, f0, roughness, metallic, shadowFactor);
     }
@@ -992,6 +1051,7 @@ inline String Preprocessor(ref<str> in_src, ShaderType type, const ShaderInfo& i
                 c.SkipHSpace();
                 auto requirement = c.ReadIdent();
                 if (requirement.is_some() && *requirement == "LightingV1"_str) {
+                    out.push_str(legacy_point_projection_source);
                     out.push_str(lighting_v1_shadow_source);
                     auto scene_lighting = info.combos.get("OWE_SCENE_LIGHTING"_str);
                     out.push_str(scene_lighting.is_some() && **scene_lighting == "1"_str
@@ -1002,6 +1062,10 @@ inline String Preprocessor(ref<str> in_src, ShaderType type, const ShaderInfo& i
                     continue;
                 }
                 out.push_str("//"_str);
+            } else if (c.MatchHashDirective("define"_str)) {
+                c.SkipHSpace();
+                if (c.MatchKeyword("VAR_POINT_PARAMS_PROJECTION_INFO"_str))
+                    out.push_str(legacy_point_projection_source);
             }
             out.push_str(*source.get(w.LineStart(), w.LineEnd()));
             if (w.LineEnd().to_primitive() < with_prologue.len().to_primitive())
@@ -2162,7 +2226,7 @@ constexpr array<rstd::uint8_t, 8> kShaderCacheMagic { rstd::uint8_t('O'), rstd::
                                                       rstd::uint8_t('P'), rstd::uint8_t('V'),
                                                       rstd::uint8_t('3'), rstd::uint8_t(0) };
 constexpr rstd::uint32_t          kShaderCacheFormatVersion = 3;
-constexpr rstd::uint32_t          kShaderCacheAbiVersion    = 25;
+constexpr rstd::uint32_t          kShaderCacheAbiVersion    = 26;
 // 8-byte magic, six u32 fields, and four SHA-1 digests total 112 bytes.
 constexpr rstd::uint32_t kShaderCacheHeaderSize = static_cast<rstd::uint32_t>(
     kShaderCacheMagic.len().to_primitive() + 6 * sizeof(rstd::uint32_t) +
@@ -2945,6 +3009,11 @@ String ShaderParser::PreShaderHeader(ref<str> src, const Combos& combos, ShaderT
         pre.insert_str(*pos, combo_defines.as_str());
     } else {
         pre.push_str(combo_defines.as_str());
+    }
+    if (type == ShaderType::VERTEX) {
+        auto batch = combos.get("OWE_SHADOW_BATCH"_str);
+        if (batch && **batch == "1"_str)
+            pre.push_str("#define g_ViewportViewProjectionMatrices g_ShadowCasterMatrices\n"_str);
     }
     pre.push_str(user_src);
     return pre;

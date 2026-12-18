@@ -253,7 +253,8 @@ auto SceneDraw::declareResources(ResourceDeclarationContext& context)
                         },
                         rstd::move(request));
                 } else {
-                    const bool stable = m_desc.draw_item.Valid() && ! updates_.material_override;
+                    const bool stable = m_desc.draw_item.Valid() && ! updates_.material_override &&
+                                        ! m_desc.uniform_source;
                     request.identity  = Some(resource::BufferIdentity {
                         .kind   = u32(unsigned(stable ? DrawBufferIdentityKind::Uniform
                                                       : DrawBufferIdentityKind::GraphUniform)),
@@ -637,11 +638,12 @@ auto SceneDraw::createUniformBufferUpdates(
                                                  updates_.material_override->as_ptr().as_raw_ptr()))
                                            : None<ref<SceneMaterial>>();
         const auto material = material_override.is_some() ? *material_override : draw->material;
-        auto       plan     = cache.prepare(prepare,
-                                            draw->node_id,
-                                            (**prepared).shader,
-                                            use.block_index,
-                                            material->customShader.owned_parameters.as_slice());
+        auto        plan     = cache.prepare(prepare,
+                                             draw->node_id,
+                                             (**prepared).shader,
+                                             use.block_index,
+                                             material->customShader.owned_parameters.as_slice(),
+                                             m_desc.uniform_source);
         if (plan.is_err()) return Err(plan.unwrap_err());
         if (block.scope == resource::ShaderArtifactUniformBlock::Scope::Shared) {
             updates.add(Box<dyn<UniformBufferUpdate>>::make(

@@ -14,6 +14,7 @@ import wescene.utils;
 import wescene.scene;
 import wescene.text;
 import wescene.script;
+import wescene.pkg.spec_names;
 
 using namespace rstd::prelude;
 using namespace rstd::literals;
@@ -223,15 +224,29 @@ void FinalizeUniformSources(SceneParseContext& context) {
         .sources  = rstd::move(audio_sources),
     });
 
-    const auto light_source = registrar->Register(
-        Box<dyn<UniformSource>>::make(LightUniformSource { ref<Scene>::from_raw_parts(&scene) }));
+    const auto& layout           = context.layer_resources->shadow_layout;
+    const auto  light_source     = registrar->Register(Box<dyn<UniformSource>>::make(
+        LightUniformSource { ref<Scene>::from_raw_parts(&scene), layout.clone() }));
     auto lighting_sources = Vec<UniformSourceAttachment>::make();
     lighting_sources.push(UniformSourceAttachment { .source = light_source });
     if (context.layer_resources->shader_environment.shadow_mapping) {
-        const auto shadow_source = registrar->Register(Box<dyn<UniformSource>>::make(
-            ShadowUniformSource { (*active_camera).clone(),
-                                  ref<Scene>::from_raw_parts(&scene),
-                                  context.layer_resources->shadow_layout.clone() }));
+        ShadowUniformSource shadows { (*active_camera).clone(),
+                                      ref<Scene>::from_raw_parts(&scene),
+                                      layout.clone() };
+        for (usize batch {}; batch < layout->Batches().len(); ++batch) {
+            SceneShadowDefinition definition {
+                .target    = String::make(WE_SHADOW_ATLAS_PREFIX),
+                .viewports = layout->Viewports(batch),
+            };
+            if (layout->HasPoint()) {
+                const auto source =
+                    registrar->Register(Box<dyn<UniformSource>>::make(shadows.ForBatch(batch)));
+                definition.uniform_source = Some(UniformSourceAttachment { .source = source });
+            }
+            scene.RegisterShadowDefinition(rstd::move(definition));
+        }
+        const auto shadow_source =
+            registrar->Register(Box<dyn<UniformSource>>::make(rstd::move(shadows)));
         lighting_sources.push(UniformSourceAttachment { .source = shadow_source });
     }
     (void)scene.RegisterUniformBlock(UniformBlockDefinition {

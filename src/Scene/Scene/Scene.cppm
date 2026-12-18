@@ -2849,13 +2849,15 @@ export namespace owe
 {
 
 struct SceneShadowDefinition {
-    String                   target;
-    Vec<SceneShadowViewport> viewports;
+    String                          target;
+    Vec<SceneShadowViewport>        viewports;
+    Option<UniformSourceAttachment> uniform_source;
 
     auto Clone() const -> SceneShadowDefinition {
         return {
-            .target    = target.clone(),
-            .viewports = viewports.clone(),
+            .target         = target.clone(),
+            .viewports      = viewports.clone(),
+            .uniform_source = uniform_source,
         };
     }
 };
@@ -2863,7 +2865,6 @@ struct SceneShadowDefinition {
 struct RenderShadowCasterRecord {
     RenderItemId            render_item;
     SceneRef<SceneMaterial> material;
-    u32                     instance_count { 1 };
 };
 
 struct SceneMeshDirtyEvent {

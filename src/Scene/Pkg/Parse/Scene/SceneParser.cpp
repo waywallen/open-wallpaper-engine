@@ -43,26 +43,24 @@ auto owe::SceneParser::Parse(ref<str> scene_id, ref<wpscene::SceneDocument> docu
     }
     auto shadows = owe::SceneRef<ShadowAtlasLayout>::make(options.shadows);
     if (options.capabilities.directional_shadow && has_shadow_caster) {
-        for (auto type : { SceneLightType::Spot, SceneLightType::Directional }) {
-            u32        count {};
-            const auto limit = type == SceneLightType::Spot
-                                   ? metadata.general.lightconfig.spotshadow
-                                   : metadata.general.lightconfig.directionalshadow;
+        const auto& config     = metadata.general.lightconfig;
+        const auto  add_lights = [&](SceneLightType type, u32 limit) {
+            u32 count {};
             for (const auto& object : objects) {
+                if (count >= limit) break;
                 if (! object.is_Light()) continue;
                 const auto& light = object.as_Light().value;
-                const bool  matches =
-                    type == SceneLightType::Spot
-                        ? (light.light == "spot"_str || light.light == "lspot"_str)
-                        : (light.light == "directional"_str || light.light == "ldirectional"_str);
-                if (! matches || ! light.castshadow || count >= limit) continue;
+                if (! light.castshadow || ResolveLightType(light.light.as_str()) != type) continue;
                 if (! shadows->Add(i32(light.id), type)) {
                     rstd_warn("shadow atlas: no viewport capacity for light '{}'", light.name);
                     continue;
                 }
                 ++count;
             }
-        }
+        };
+        add_lights(SceneLightType::Point, config.pointshadow);
+        add_lights(SceneLightType::Spot, config.spotshadow);
+        add_lights(SceneLightType::Directional, config.directionalshadow);
     }
 
     auto  context_span   = SceneLoadSpan(options.load_bench, &SceneLoadProbeIds::parse_context);

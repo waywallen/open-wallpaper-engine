@@ -29,6 +29,8 @@ export namespace owe
 {
 
 using SceneObjectVar      = wpscene::SceneObject;
+
+auto ResolveLightType(ref<str> name) -> SceneLightType;
 using EffectRenderTargets = HashMap<String, String>;
 
 struct SceneLayerBuildContext;
@@ -51,6 +53,7 @@ struct SceneShaderEnvironment {
     bool                       fog_distance { false };
     bool                       fog_height { false };
     Option<SceneShadowSettings> shadow_mapping;
+    bool                        point_shadows { false };
     SceneLightingUniformConfig lighting;
     String                     spot_cookie_texture;
 };

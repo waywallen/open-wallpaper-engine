@@ -176,7 +176,8 @@ public:
     void begin(u32 scene_generation);
     auto prepare(ref<dyn<UniformBindingPrepareContext>>, SceneNodeId,
                  const resource_registry::PreparedShader&, usize block_index,
-                 slice<String> owned_parameters = {})
+                 slice<String>                   owned_parameters = {},
+                 Option<UniformSourceAttachment> draw_source      = {})
         -> Result<Arc<UniformBindingPlan>, UniformBufferUpdateError>;
     void prune();
     void clear();

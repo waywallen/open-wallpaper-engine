@@ -831,6 +831,93 @@ TEST(UniformBufferBinding, HoldsDemandOnlyForAReflectedLiveOutput) {
     EXPECT_FALSE(active);
 }
 
+TEST(UniformBufferBinding, DistinguishesPerDrawSourcesInLocalBlocks) {
+    using namespace owe::vulkan;
+    owe::Scene scene;
+    auto       node = owe::SceneRef<owe::SceneNode>::make();
+    node->AddMesh(MakeUniformMesh(Arc<owe::SceneShader>::make()));
+    scene.RootMut()->AppendChild(node.clone());
+    scene.RebuildResourceIndex();
+    const auto node_id = scene.ResourceIndex().nodeId(*node).unwrap();
+    const auto draw_id = scene.ResourceIndex().drawItemFor(node_id, u32()).unwrap();
+    auto       first   = scene.Register(
+        Box<dyn<owe::UniformSource>>::make(uniform_test::StaticSource("batch_value", 1.0f)));
+    auto second = scene.Register(
+        Box<dyn<owe::UniformSource>>::make(uniform_test::StaticSource("batch_value", 2.0f)));
+    auto common = scene.Register(
+        Box<dyn<owe::UniformSource>>::make(uniform_test::StaticSource("node_value", 3.0f)));
+    ASSERT_TRUE(scene.AttachNode(node_id, common));
+    ASSERT_TRUE(scene.RegisterUniformBlock(owe::UniformBlockDefinition {
+        .identity = u64(42),
+        .name     = "shared"_Str,
+        .scope    = owe::UniformBlockScope::Shared,
+    }));
+
+    owe::resource::ShaderArtifact             artifact;
+    owe::resource::ShaderArtifactUniformBlock local { .name = "local"_Str, .size = usize(8) };
+    local.members.push({ .name = "node_value"_Str, .size = usize(4) });
+    local.members.push({ .name = "batch_value"_Str, .offset = u32(4), .size = usize(4) });
+    artifact.uniform_blocks.push(rstd::move(local));
+    owe::resource::ShaderArtifactUniformBlock shared {
+        .name     = "shared"_Str,
+        .size     = usize(4),
+        .scope    = owe::resource::ShaderArtifactUniformBlock::Scope::Shared,
+        .identity = u64(42),
+    };
+    shared.members.push({ .name = "batch_value"_Str, .size = usize(4) });
+    artifact.uniform_blocks.push(rstd::move(shared));
+    auto shader = owe::resource_registry::PreparedShader {
+        .resource = { u64(1), u64(1) },
+        .physical = Arc<owe::resource_registry::ShaderPhysical>::make(rstd::move(artifact), u64(1)),
+    };
+
+    SceneUniformBindingPrepareContext prepare_impl(scene);
+    auto prepare = dyn<UniformBindingPrepareContext>::from_ref(prepare_impl);
+    auto draw    = prepare->ResolveDraw(draw_id).unwrap();
+    SceneUniformPreparationCache cache;
+    cache.begin(scene.ResourceGeneration());
+    auto plan = [&](usize block, owe::UniformSourceId id) {
+        return cache
+            .prepare(prepare.as_ref(),
+                     node_id,
+                     shader,
+                     block,
+                     {},
+                     Some(owe::UniformSourceAttachment { .source = id }))
+            .unwrap();
+    };
+    auto a = plan(usize(), first);
+    auto b = plan(usize(), second);
+    EXPECT_FALSE(Arc<UniformBindingPlan>::ptr_eq(a, b));
+    EXPECT_TRUE(Arc<UniformBindingPlan>::ptr_eq(a, plan(usize(), first)));
+    auto shared_a = plan(usize(1), first);
+    EXPECT_TRUE(shared_a->sources.is_empty());
+    EXPECT_TRUE(Arc<UniformBindingPlan>::ptr_eq(shared_a, plan(usize(1), second)));
+    auto                           textures = dyn<owe::SceneTextureAnimationView>::from_ref(scene);
+    SceneRenderUniformFrameContext frame_impl(
+        scene.Runtime().Frame(), { 1.0f, 1.0f }, textures.as_ref());
+    auto frame = dyn<UniformBufferFrameContext>::from_ref(frame_impl);
+    auto check = [&](Arc<UniformBindingPlan> batch, float expected) {
+        auto                       update = BindUniformBuffer(draw,
+                                                              { u64(1), u64(1) },
+                                                              rstd::move(batch),
+                                                              {},
+                                                              owe::SceneRenderViewKind::Primary,
+                                                              None())
+                                                .unwrap();
+        uniform_test::BufferWriter writer;
+        auto target = dyn<owe::resource::BufferContentWriter>::from_ref(writer);
+        ASSERT_TRUE(update->Update(frame.as_ref(), target.as_mut_ref()).is_ok());
+        ASSERT_EQ(writer.bytes.size(), 8u);
+        array<float, 2> values {};
+        rstd::mem::memcpy(values.data(), writer.bytes.data(), usize(8));
+        EXPECT_FLOAT_EQ(values[usize()], 3.0f);
+        EXPECT_FLOAT_EQ(values[usize(1)], expected);
+    };
+    check(rstd::move(a), 1.0f);
+    check(rstd::move(b), 2.0f);
+}
+
 TEST(UniformBufferBinding, ReusesPreparationButRebindsGraphResourcesAndLeases) {
     using namespace owe::vulkan;
     bool       active = false;

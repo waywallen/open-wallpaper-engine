@@ -17,8 +17,14 @@ export namespace owe
 
 struct ShadowLightBinding {
     i32   object_id;
-    usize first_view;
-    usize view_count;
+    usize first_tile;
+    usize batch;
+};
+
+struct ShadowBatch {
+    usize first_tile;
+    usize tile_count;
+    bool  point;
 };
 
 enum class SceneShadowQuality : rstd::uint8_t
@@ -57,14 +63,21 @@ public:
         rstd::unreachable();
     }
 
+    static constexpr usize kMaxTiles { 6 };
+    static constexpr usize kMaxViewsPerBatch { 6 };
+
     auto Add(i32 object_id, SceneLightType type) -> bool {
-        if (Find(object_id)) return false;
+        if (type == SceneLightType::Tube || Find(object_id)) return false;
         const auto count = type == SceneLightType::Directional ? usize(3) : usize(1);
-        if ((type != SceneLightType::Spot && type != SceneLightType::Directional) ||
-            m_view_count + count > usize(6))
-            return false;
-        m_lights.push(ShadowLightBinding { object_id, m_view_count, count });
-        m_view_count += count;
+        if (m_tile_count + count > kMaxTiles) return false;
+        const bool point = type == SceneLightType::Point;
+        if (point || m_batches.is_empty() || m_batches[m_batches.len() - usize(1)].point)
+            m_batches.push(ShadowBatch { m_tile_count, count, point });
+        else
+            m_batches[m_batches.len() - usize(1)].tile_count += count;
+        m_lights.push(ShadowLightBinding { object_id, m_tile_count, m_batches.len() - usize(1) });
+        m_tile_count += count;
+        m_has_point |= point;
         return true;
     }
     auto Find(i32 object_id) const -> Option<ref<ShadowLightBinding>> {
@@ -73,17 +86,25 @@ public:
                 return Some(ref<ShadowLightBinding>::from_raw_parts(&light));
         return None();
     }
-    auto ViewCount() const -> usize { return m_view_count; }
-    auto Transform(usize view) const -> array<float, 4> {
-        if (view >= m_view_count) return {};
-        const auto scale = 1.0f / static_cast<float>(m_view_count.to_primitive());
-        return { static_cast<float>(view.to_primitive()) * scale, 0.0f, scale, 1.0f };
+    auto TileCount() const -> usize { return m_tile_count; }
+    auto HasPoint() const -> bool { return m_has_point; }
+    auto Batches() const -> slice<ShadowBatch> { return m_batches.as_slice(); }
+    auto PointFaceExtent() const -> array<u32, 2> {
+        return { TileExtent() / u32(2), TileExtent() / u32(3) };
+    }
+    auto Viewports(usize batch) const -> Vec<SceneShadowViewport>;
+    auto Transform(usize tile) const -> array<float, 4> {
+        if (tile >= m_tile_count) return {};
+        const auto scale = 1.0f / static_cast<float>(m_tile_count.to_primitive());
+        return { static_cast<float>(tile.to_primitive()) * scale, 0.0f, scale, 1.0f };
     }
 
 private:
     SceneShadowSettings     m_settings;
     Vec<ShadowLightBinding> m_lights;
-    usize                   m_view_count {};
+    Vec<ShadowBatch>        m_batches;
+    usize                   m_tile_count {};
+    bool                    m_has_point {};
 };
 
 auto SpotLightViewProjection(const SceneLight&) -> Eigen::Matrix4d;
@@ -486,7 +507,9 @@ private:
 
 class LightUniformSource {
 public:
-    explicit LightUniformSource(ref<Scene> scene): m_scene(scene) {}
+    explicit LightUniformSource(
+        ref<Scene> scene, SceneRef<ShadowAtlasLayout> shadows = SceneRef<ShadowAtlasLayout>::make())
+        : m_scene(scene), m_shadows(rstd::move(shadows)) {}
 
     auto Describe(mut_ref<dyn<UniformBindingSink>>) const -> Result<empty, UniformError>;
     auto Version(ref<dyn<UniformUpdateContext>>) const -> u64;
@@ -496,6 +519,7 @@ public:
 
 private:
     ref<Scene> m_scene;
+    SceneRef<ShadowAtlasLayout> m_shadows;
 };
 
 class SceneLightUniformSource {
@@ -546,6 +570,10 @@ public:
                         SceneRef<ShadowAtlasLayout> shadows)
         : m_camera(rstd::move(camera)), m_scene(scene), m_shadows(rstd::move(shadows)) {}
 
+    auto ForBatch(usize batch) const -> ShadowUniformSource {
+        return ShadowUniformSource(*this, batch);
+    }
+
     auto Describe(mut_ref<dyn<UniformBindingSink>>) const -> Result<empty, UniformError>;
     auto Version(ref<dyn<UniformUpdateContext>>) const -> u64;
     auto Evaluate(ref<dyn<UniformUpdateContext>>, mut_ref<dyn<UniformValueSink>>) const
@@ -553,9 +581,25 @@ public:
     auto AcquireBindingLease() const -> Option<Box<dyn<UniformBindingLease>>> { return None(); }
 
 private:
+    ShadowUniformSource(const ShadowUniformSource& source, usize batch)
+        : m_camera(source.m_camera.clone()),
+          m_scene(source.m_scene),
+          m_shadows(source.m_shadows.clone()),
+          m_frame(source.m_frame.clone()),
+          m_batch(Some(batch)) {}
+    struct Frame {
+        u64                        revision {};
+        array<float, 96>           matrices {};
+        array<float, 24>           transforms {};
+        array<float, 24>           params {};
+        array<array<float, 96>, 6> batches {};
+    };
+    void                        Update(Frame&) const;
     SceneRef<SceneCamera>       m_camera;
     ref<Scene>                  m_scene;
     SceneRef<ShadowAtlasLayout> m_shadows;
+    SceneRef<Frame>             m_frame { SceneRef<Frame>::make() };
+    Option<usize>               m_batch;
 };
 
 class TextureUniformSource {

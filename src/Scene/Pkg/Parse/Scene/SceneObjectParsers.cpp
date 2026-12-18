@@ -366,15 +366,7 @@ void ParseLightObj(SceneParseContext& context, wpscene::LightObject& light_obj) 
                                           light_obj.name.as_str());
 
     SceneLight::Desc desc;
-    if (light_obj.light == "spot"_str || light_obj.light == "lspot"_str) {
-        desc.type = SceneLightType::Spot;
-    } else if (light_obj.light == "directional"_str || light_obj.light == "ldirectional"_str) {
-        desc.type = SceneLightType::Directional;
-    } else if (light_obj.light == "tube"_str || light_obj.light == "ltube"_str) {
-        desc.type = SceneLightType::Tube;
-    } else {
-        desc.type = SceneLightType::Point; // default + point/lpoint
-    }
+    desc.type          = ResolveLightType(light_obj.light.as_str());
     desc.color         = Vector3f(light_obj.color.data());
     desc.control_point = Vector3f(light_obj.controlpoint.data());
     desc.radius        = light_obj.radius;
@@ -513,6 +505,8 @@ void ParseModelObjImpl(SceneLayerBuildContext& context, wpscene::ModelObject& mo
 
         if (node->shadow.cast) {
             wpscene::Material shadow_material;
+            if (context.layer_resources->shadow_layout->HasPoint())
+                (void)shadow_material.combos.insert("OWE_SHADOW_BATCH"_Str, i32(1));
             shadow_material.shader = shader_info.shadow_pass.is_empty()
                                          ? "shadowcaster"_Str
                                          : shader_info.shadow_pass.clone();
@@ -552,7 +546,11 @@ void ParseModelObjImpl(SceneLayerBuildContext& context, wpscene::ModelObject& mo
                 pipeline.depth_clip       = Some(true);
                 pipeline.depth_compare    = CompareOp::Greater;
                 pipeline.depth_bias       = true;
-                pipeline.depth_bias_slope = -4.0f;
+                pipeline.depth_bias_slope =
+                    context.layer_resources->shadow_layout->Settings().quality ==
+                            SceneShadowQuality::Ultra
+                        ? -2.0f
+                        : -4.0f;
                 shadow_build.material.SetPipeline(rstd::move(pipeline));
                 LoadConstvalue(
                     context, shadow_build.material, shadow_material, shadow_build.shader_info);
@@ -631,6 +629,13 @@ void ParseModelObjImpl(SceneLayerBuildContext& context, wpscene::ModelObject& mo
 
 namespace owe
 {
+
+auto ResolveLightType(ref<str> name) -> SceneLightType {
+    if (name == "spot"_str || name == "lspot"_str) return SceneLightType::Spot;
+    if (name == "directional"_str || name == "ldirectional"_str) return SceneLightType::Directional;
+    if (name == "tube"_str || name == "ltube"_str) return SceneLightType::Tube;
+    return SceneLightType::Point;
+}
 
 void ParseSoundObj(SceneParseContext& context, wpscene::SoundObject& sound,
                    wavsen::audio::SoundManager& manager) {
@@ -750,7 +755,9 @@ BuildContext(Scene& scene, fs::VFS& vfs, ref<str> scene_id, const wpscene::Scene
     context.layer_resources->geometry_shader_limits    = geometry_limits;
     context.layer_resources->geometry_shader_supported = geometry_shader_supported;
     context.layer_resources->shadow_layout             = rstd::move(shadow_layout);
-    if (context.layer_resources->shadow_layout->ViewCount() > usize())
+    context.layer_resources->shader_environment.point_shadows =
+        context.layer_resources->shadow_layout->HasPoint();
+    if (context.layer_resources->shadow_layout->TileCount() > usize())
         context.layer_resources->shader_environment.shadow_mapping =
             Some(context.layer_resources->shadow_layout->Settings());
     context.layer_resources->shader_environment.lighting = {
@@ -779,15 +786,14 @@ BuildContext(Scene& scene, fs::VFS& vfs, ref<str> scene_id, const wpscene::Scene
         });
 
     if (context.layer_resources->shader_environment.shadow_mapping) {
-        const auto view_count =
-            rstd::as_cast<u32>(context.layer_resources->shadow_layout->ViewCount());
+        const auto tile_count =
+            rstd::as_cast<u32>(context.layer_resources->shadow_layout->TileCount());
         const auto tile_extent = context.layer_resources->shadow_layout->TileExtent();
         const auto tile_pixels = rstd::as_cast<i32>(tile_extent);
-        const auto tile_width  = static_cast<float>(tile_extent.to_primitive());
         context.scene->RegisterRenderTarget(
             String::make(WE_SHADOW_ATLAS_PREFIX),
             SceneRenderTarget {
-                .width             = tile_pixels * rstd::as_cast<i32>(view_count),
+                .width             = tile_pixels * rstd::as_cast<i32>(tile_count),
                 .height            = tile_pixels,
                 .kind              = SceneRenderTargetKind::DepthSampled,
                 .depth_clear_value = 0.0f,
@@ -802,23 +808,6 @@ BuildContext(Scene& scene, fs::VFS& vfs, ref<str> scene_id, const wpscene::Scene
                         .border_color   = TextureBorderColor::TransparentBlack,
                     },
             });
-        auto viewports = Vec<SceneShadowViewport>::make();
-        for (u32 index {}; index < view_count; ++index) {
-            viewports.push(SceneShadowViewport {
-                .x              = f32(tile_width * static_cast<float>(index.to_primitive())),
-                .y              = f32(tile_width),
-                .width          = f32(tile_width),
-                .height         = f32(-tile_width),
-                .scissor_x      = tile_pixels * rstd::as_cast<i32>(index),
-                .scissor_y      = i32(),
-                .scissor_width  = tile_extent,
-                .scissor_height = tile_extent,
-            });
-        }
-        context.scene->RegisterShadowDefinition(SceneShadowDefinition {
-            .target    = String::make(WE_SHADOW_ATLAS_PREFIX),
-            .viewports = rstd::move(viewports),
-        });
     }
 
     context.scene->SetSceneId(String::make(scene_id));

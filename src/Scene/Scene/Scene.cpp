@@ -879,8 +879,6 @@ void RenderSceneSnapshot::Rebuild(Scene& scene, RenderSceneVersion version) {
         m_shadow_casters.push(RenderShadowCasterRecord {
             .render_item = id,
             .material    = (*view->material->shadow_variant).clone(),
-            .instance_count =
-                rstd::as_cast<u32>(m_shadow_definitions.first().unwrap()->viewports.len()),
         });
     }
 

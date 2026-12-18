@@ -90,9 +90,8 @@ void BuildVolumetricPostProcess(SceneParseContext& context, fs::VFS& vfs) {
         const auto& desc = light->desc();
         if (! desc.cast_volumetrics) continue;
         if ((desc.type != SceneLightType::Point && desc.type != SceneLightType::Spot) ||
-            (desc.cast_shadow &&
-             (desc.type != SceneLightType::Spot || ! light->node() ||
-              ! context.layer_resources->shadow_layout->Find(light->node()->ID())))) {
+            (desc.cast_shadow && (! light->node() || ! context.layer_resources->shadow_layout->Find(
+                                                         light->node()->ID())))) {
             rstd_warn("volumetrics: light '{}' has no supported shadow projection",
                       light->node() ? light->node()->Name() : ""_str);
             continue;

@@ -260,11 +260,14 @@ auto CompileUniformPlan(ref<dyn<UniformBindingPrepareContext>>      prepare,
         UniformBindingPlan { rstd::move(layout), rstd::move(sources), convention, abi }));
 }
 
-bool SameAttachments(slice<UniformSourceAttachment> first, slice<UniformSourceAttachment> second) {
-    if (first.len() != second.len()) return false;
-    for (usize i {}; i < first.len(); ++i)
-        if (first[i].source != second[i].source || first[i].priority != second[i].priority)
+bool SameAttachments(slice<UniformSourceAttachment> cached, slice<UniformSourceAttachment> sources,
+                     Option<UniformSourceAttachment> extra = {}) {
+    if (cached.len() != sources.len() + (extra ? usize(1) : usize())) return false;
+    for (usize i {}; i < cached.len(); ++i) {
+        const auto& source = i < sources.len() ? sources[i] : *extra;
+        if (cached[i].source != source.source || cached[i].priority != source.priority)
             return false;
+    }
     return true;
 }
 
@@ -296,13 +299,17 @@ void SceneUniformPreparationCache::begin(u32 scene_generation) {
 auto SceneUniformPreparationCache::prepare(ref<dyn<UniformBindingPrepareContext>>   prepare,
                                            SceneNodeId                              node,
                                            const resource_registry::PreparedShader& shader,
-                                           usize block_index, slice<String> owned_parameters)
+                                           usize block_index, slice<String> owned_parameters,
+                                           Option<UniformSourceAttachment> draw_source)
     -> Result<Arc<UniformBindingPlan>, UniformBufferUpdateError> {
     const auto& artifact = shader.physical->artifact;
     if (block_index >= artifact.uniform_blocks.len())
         return Err(UniformBufferUpdateError { "uniform block index is unavailable"_Str });
     const auto& block = artifact.uniform_blocks[block_index];
-    if (block.scope == resource::ShaderArtifactUniformBlock::Scope::Shared) owned_parameters = {};
+    if (block.scope == resource::ShaderArtifactUniformBlock::Scope::Shared) {
+        owned_parameters = {};
+        draw_source      = None();
+    }
     auto attachments = GetUniformAttachments(prepare, node, block);
     if (attachments.is_err()) return Err(attachments.unwrap_err());
     const auto key =
@@ -313,7 +320,7 @@ auto SceneUniformPreparationCache::prepare(ref<dyn<UniformBindingPrepareContext>
             if (entry.block_index != block_index ||
                 ! Arc<resource_registry::ShaderPhysical>::ptr_eq(entry.shader, shader.physical) ||
                 ! SameAttachments(entry.global.as_slice(), attachments->global) ||
-                ! SameAttachments(entry.local.as_slice(), attachments->local) ||
+                ! SameAttachments(entry.local.as_slice(), attachments->local, draw_source) ||
                 entry.owned_parameters.as_slice() != owned_parameters)
                 continue;
             entry.used = m_use;
@@ -322,6 +329,9 @@ auto SceneUniformPreparationCache::prepare(ref<dyn<UniformBindingPrepareContext>
         }
     }
     ++m_stats.misses;
+    auto local = CopyAttachments(attachments->local);
+    if (draw_source) local.push(UniformSourceAttachment(*draw_source));
+    attachments->local = local.as_slice();
     auto compiled = CompileUniformPlan(prepare,
                                        block,
                                        *attachments,
@@ -335,7 +345,7 @@ auto SceneUniformPreparationCache::prepare(ref<dyn<UniformBindingPrepareContext>
     Entry entry { shader.physical.clone(),
                   block_index,
                   CopyAttachments(attachments->global),
-                  CopyAttachments(attachments->local),
+                  rstd::move(local),
                   rstd::move(parameters),
                   plan.clone(),
                   m_use };

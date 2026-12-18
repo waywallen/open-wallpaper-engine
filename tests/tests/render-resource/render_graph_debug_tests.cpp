@@ -884,15 +884,26 @@ TEST(SceneRenderGraph, OrdersShadowAtlasWriterBeforeReceiver) {
                                    .height = i32(256),
                                    .kind   = owe::SceneRenderTargetKind::DepthSampled,
                                });
-    auto viewports = Vec<owe::SceneShadowViewport>::make();
-    viewports.push(owe::SceneShadowViewport {
-        .width  = rstd::f32(256.0f),
-        .height = rstd::f32(256.0f),
-    });
-    scene.RegisterShadowDefinition(owe::SceneShadowDefinition {
-        .target    = String::make("_rt_shadowAtlas"_str),
-        .viewports = rstd::move(viewports),
-    });
+    for (u32 batch {}; batch < u32(3); ++batch) {
+        owe::SceneShadowDefinition definition { .target = "_rt_shadowAtlas"_Str };
+        if (batch != u32(2))
+            definition.uniform_source = Some(owe::UniformSourceAttachment {
+                .source = { .index = batch, .generation = u32(1) },
+            });
+        const auto count = batch == u32(2) ? u32(1) : u32(6);
+        for (u32 view {}; view < count; ++view) {
+            const auto x = batch * u32(256) + view * u32(40);
+            definition.viewports.push(owe::SceneShadowViewport {
+                .x              = rstd::as_cast<f32>(x),
+                .width          = f32(40.0f),
+                .height         = f32(256.0f),
+                .scissor_x      = rstd::as_cast<i32>(x),
+                .scissor_width  = u32(40),
+                .scissor_height = u32(256),
+            });
+        }
+        scene.RegisterShadowDefinition(rstd::move(definition));
+    }
 
     auto caster                    = owe::SceneRef<owe::SceneNode>::make();
     caster->shadow.cast            = true;
@@ -927,12 +938,34 @@ TEST(SceneRenderGraph, OrdersShadowAtlasWriterBeforeReceiver) {
 
     Option<usize> shadow_index;
     Option<usize> receiver_index;
+    u32           shadow_draws {};
     for (usize index {}; index < order.len(); ++index) {
         auto pass = &graph->graph.passes()[usize(order[index])];
         ASSERT_NE(pass, nullptr);
-        if (pass->name == "caster-shadow"_str) shadow_index = Some(index);
+        if (pass->name == "caster-shadow"_str) {
+            auto draw = graph->draw(pass->id);
+            ASSERT_TRUE(draw);
+            const auto& params = (*draw)->parameters();
+            EXPECT_TRUE(params.depth_only);
+            EXPECT_EQ(params.output, "_rt_shadowAtlas"_str);
+            EXPECT_EQ(params.clear_depth, shadow_draws == u32());
+            EXPECT_EQ(params.instance_count, shadow_draws == u32(2) ? u32(1) : u32(6));
+            ASSERT_EQ(params.viewports.len(), rstd::as_cast<usize>(params.instance_count));
+            ASSERT_EQ(params.scissors.len(), params.viewports.len());
+            EXPECT_EQ(params.scissors[usize()].offset.x,
+                      rstd::as_cast<i32>(shadow_draws * u32(256)).to_primitive());
+            if (shadow_draws == u32(2)) {
+                EXPECT_FALSE(params.uniform_source);
+            } else {
+                ASSERT_TRUE(params.uniform_source);
+                EXPECT_EQ(params.uniform_source->source.index, shadow_draws);
+            }
+            ++shadow_draws;
+            shadow_index = Some(index);
+        }
         if (pass->name == "receiver"_str) receiver_index = Some(index);
     }
+    EXPECT_EQ(shadow_draws, u32(3));
     ASSERT_TRUE(shadow_index.is_some());
     ASSERT_TRUE(receiver_index.is_some());
     EXPECT_LT(*shadow_index, *receiver_index);

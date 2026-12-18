@@ -995,42 +995,30 @@ static void EmitPlanarReflectionNode(SceneNode* node, ExtraInfo& extra,
     }
 }
 
-static void EmitShadowPasses(ExtraInfo& extra) {
-    if (extra.render_scene == nullptr) return;
-    auto definitions = extra.render_scene->ShadowDefinitions();
-    if (definitions.is_empty()) return;
-    const auto& definition = definitions.first().unwrap().get();
-    const auto  target     = definition.target.as_str();
-    bool        first      = true;
+static void EmitShadowBatch(ExtraInfo& extra, const SceneShadowDefinition& definition) {
+    if (definition.viewports.is_empty()) return;
+    const auto target = definition.target.as_str();
 
     for (const auto& caster : extra.render_scene->ShadowCasters()) {
         const auto* item = extra.render_scene->renderItem(caster.render_item);
         if (item == nullptr || ! caster.material) continue;
         auto draw = extra.scene->ResourceIndex().resolve(item->scene_draw_item);
         if (draw.is_none() || draw->node == nullptr || draw->mesh == nullptr) continue;
-        extra.scene->ResolveMaterialTextureSources(*caster.material);
-
         EmitDraw(
             extra,
             caster.material->name.is_empty() ? "shadow"_str : caster.material->name.as_str(),
-            [&,
-             item,
-             draw,
-             material       = caster.material.clone(),
-             instance_count = caster.instance_count,
-             clear_depth    = first,
-             target](fg::PassId pass, vulkan::SceneDraw::Input& input) {
+            [&](fg::PassId pass, vulkan::SceneDraw::Input& input) {
                 auto& pdesc            = input.description;
                 input.updates.node     = Some(mut_ref<SceneNode>::from_raw_parts(draw->node));
                 pdesc.draw_item        = item->scene_draw_item;
                 pdesc.render_item      = item->id;
                 pdesc.submesh_index    = item->submesh_index;
                 pdesc.graph_pass_index = usize(pass.value);
-                input.updates.material_override = Some(material.clone());
+                input.updates.material_override = Some(caster.material.clone());
                 pdesc.depth_only                = true;
-                pdesc.instance_count            = instance_count;
+                pdesc.instance_count            = rstd::as_cast<u32>(definition.viewports.len());
+                pdesc.uniform_source            = definition.uniform_source;
                 pdesc.output                    = rstd::into(target);
-                pdesc.clear_depth               = clear_depth;
 
                 pdesc.viewports.reserve(definition.viewports.len());
                 pdesc.scissors.reserve(definition.viewports.len());
@@ -1051,20 +1039,22 @@ static void EmitShadowPasses(ExtraInfo& extra) {
                     });
                 }
 
-                AddMaterialTextureReads(*material, target, extra, pass, pdesc, true);
+                AddMaterialTextureReads(*caster.material, target, extra, pass, pdesc, true);
                 auto atlas = Remember(
                     extra,
                     extra.textures.output(
                         extra.graph, pass, SelectTexture(extra, MakeTextureDesc(extra, target))));
                 auto state = extra.textures.find(atlas);
                 if (state == nullptr) return;
+                pdesc.clear_depth = atlas.first_output();
+                if (! pdesc.clear_depth)
+                    Remember(extra, extra.textures.reuse_storage(extra.graph, atlas));
                 pdesc.depth_use     = Some(Use(extra, atlas));
                 pdesc.depth_request = state->spec.definition.valid()
                                           ? Some(state->spec.request().clone())
                                           : None<vulkan::TextureRequest>();
                 PublishTexture(extra, atlas);
             });
-        first = false;
     }
 }
 
@@ -1132,7 +1122,10 @@ auto owe::BuildSceneRenderState(Scene& scene, const RenderSceneSnapshot& render_
     HashSet<const SceneNode*> emit_skip_subtrees;
     CollectEmitSkipSubtrees(scene.RootMut().as_raw_ptr(), scene, linked_ids, emit_skip_subtrees);
 
-    EmitShadowPasses(extra);
+    for (const auto& caster : render_scene.ShadowCasters())
+        if (caster.material) scene.ResolveMaterialTextureSources(*caster.material);
+    for (const auto& definition : render_scene.ShadowDefinitions())
+        EmitShadowBatch(extra, definition);
 
     if (scene.PlanarReflectionEnabled()) {
         auto reflection = SelectTexture(extra, MakeTextureDesc(extra, WE_REFLECTION_PREFIX));

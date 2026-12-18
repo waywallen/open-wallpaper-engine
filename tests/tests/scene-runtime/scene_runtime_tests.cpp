@@ -820,19 +820,144 @@ TEST(ShadowAtlasLayout, ResolvesShadowQualityAndPcssTogether) {
     EXPECT_TRUE(ultra.Settings().pcss);
 }
 
-TEST(ShadowAtlasLayout, KeepsLightBindingsWithinTheCasterMatrixCapacity) {
+TEST(ShadowAtlasLayout, KeepsLightBindingsWithinTheReceiverTileCapacity) {
     owe::ShadowAtlasLayout layout;
-    EXPECT_FALSE(layout.Add(i32(1), owe::SceneLightType::Point));
+    EXPECT_FALSE(layout.Add(i32(1), owe::SceneLightType::Tube));
     EXPECT_TRUE(layout.Add(i32(2), owe::SceneLightType::Spot));
     EXPECT_TRUE(layout.Add(i32(3), owe::SceneLightType::Directional));
-    EXPECT_EQ(layout.ViewCount(), usize(4));
-    EXPECT_EQ(layout.Find(i32(2)).unwrap()->first_view, usize());
-    EXPECT_EQ(layout.Find(i32(3)).unwrap()->first_view, usize(1));
+    EXPECT_EQ(layout.TileCount(), usize(4));
+    EXPECT_EQ(layout.Find(i32(2)).unwrap()->first_tile, usize());
+    EXPECT_EQ(layout.Find(i32(3)).unwrap()->first_tile, usize(1));
     EXPECT_FLOAT_EQ(layout.Transform(usize())[usize(2)], 0.25f);
     EXPECT_FLOAT_EQ(layout.Transform(usize(3))[usize()], 0.75f);
     EXPECT_FALSE(layout.Add(i32(4), owe::SceneLightType::Directional));
-    EXPECT_EQ(layout.ViewCount(), usize(4));
+    EXPECT_EQ(layout.TileCount(), usize(4));
     EXPECT_TRUE(layout.Find(i32(4)).is_none());
+}
+
+TEST(ShadowAtlasLayout, PointFacesShareOneTileAndBatchPerLight) {
+    using Type = owe::SceneLightType;
+    owe::ShadowAtlasLayout layout({ .quality = owe::SceneShadowQuality::Ultra, .pcss = true });
+    ASSERT_TRUE(layout.Add(i32(1), Type::Point));
+    EXPECT_FALSE(layout.Add(i32(1), Type::Point));
+    ASSERT_TRUE(layout.Add(i32(2), Type::Point));
+    ASSERT_TRUE(layout.Add(i32(3), Type::Directional));
+    EXPECT_EQ(layout.TileCount(), usize(5));
+    ASSERT_EQ(layout.Batches().len(), usize(3));
+    const auto second = layout.Viewports(usize(1));
+    ASSERT_EQ(second.len(), usize(6));
+    for (usize i {}; i < second.len(); ++i) {
+        EXPECT_EQ(second[i].scissor_x, i32(1024) + rstd::as_cast<i32>(i % usize(2)) * i32(512));
+        EXPECT_EQ(second[i].scissor_y, rstd::as_cast<i32>(i / usize(2)) * i32(341));
+        EXPECT_EQ(second[i].scissor_width, u32(512));
+        EXPECT_EQ(second[i].scissor_height, u32(341));
+        EXPECT_EQ(second[i].height, f32(-341.0f));
+    }
+    EXPECT_FLOAT_EQ(layout.Transform(usize(1))[usize(2)], 0.2f);
+    const auto cascades = layout.Viewports(usize(2));
+    ASSERT_EQ(cascades.len(), usize(3));
+    EXPECT_EQ(cascades[usize()].scissor_x, i32(2048));
+    EXPECT_EQ(cascades[usize(2)].scissor_x, i32(4096));
+}
+
+TEST(ShadowUniformSource, PointProjectionMatchesFixedAndSoftShadowFaces) {
+    using Quality = owe::SceneShadowQuality;
+    owe::Scene scene;
+    auto       node = owe::SceneRef<owe::SceneNode>::make();
+    node->ID()      = i32(9);
+    scene.RootMut()->AppendChild(node.clone());
+    auto light = scene.RegisterLight(Box<owe::SceneLight>::make(owe::SceneLight::Desc {
+        .type = owe::SceneLightType::Point, .radius = 30.0f, .cast_shadow = true }));
+    light->setNode(node.as_ptr());
+    auto check = [&](Quality quality, bool pcss, float sx, float sy) {
+        auto layout =
+            owe::SceneRef<owe::ShadowAtlasLayout>::make(owe::SceneShadowSettings { quality, pcss });
+        ASSERT_TRUE(layout->Add(node->ID(), light->type()));
+        owe::SceneLightUniformSource typed(
+            ref<owe::Scene>::from_raw_parts(&scene), { .point = u32(1) }, layout.clone());
+        auto values = scene_test::Capture(
+            owe::SceneFrame {}, typed, owe::SceneLightUniformOutput::PointShadow);
+        ASSERT_EQ(values.size(), usize(4));
+        EXPECT_FLOAT_EQ(values[usize()], 1.0f);
+        EXPECT_FLOAT_EQ(values[usize(1)], 0.0f);
+        EXPECT_NEAR(values[usize(2)], sx, 1e-6f);
+        EXPECT_NEAR(values[usize(3)], sy, 1e-6f);
+    };
+    check(Quality::Medium, false, 0.93251508f, 0.93251508f);
+    check(Quality::High, false, 0.96568877f, 0.96568877f);
+    check(Quality::Ultra, false, 0.97927243f, 0.97927243f);
+    check(Quality::High, true, 0.95937502f, 0.93882352f);
+    check(Quality::Ultra, true, 0.96328127f, 0.94486803f);
+}
+
+TEST(ShadowUniformSource, PointCasterAxesAndMixedBatchesFollowRuntimeTransforms) {
+    using Type   = owe::SceneLightType;
+    using Output = owe::ShadowUniformOutput;
+    owe::Scene scene;
+    auto       camera =
+        owe::SceneRef<owe::SceneCamera>::make(owe::SceneCamera::MakePerspective(1, 0.1, 1000, 50));
+    auto layout = owe::SceneRef<owe::ShadowAtlasLayout>::make(
+        owe::SceneShadowSettings { .quality = owe::SceneShadowQuality::Ultra, .pcss = true });
+    auto add = [&](i32 id, Type type) {
+        auto node  = owe::SceneRef<owe::SceneNode>::make();
+        node->ID() = id;
+        scene.RootMut()->AppendChild(node.clone());
+        auto light = scene.RegisterLight(Box<owe::SceneLight>::make(owe::SceneLight::Desc {
+            .type = type, .radius = 30.0f, .outer_cone_cos = 0.5f, .cast_shadow = true }));
+        light->setNode(node.as_ptr());
+        EXPECT_TRUE(layout->Add(id, type));
+        return node;
+    };
+    auto point = add(i32(1), Type::Point);
+    point->SetTranslate({ 0, 0, -2 });
+    auto                     spot = add(i32(2), Type::Spot);
+    owe::ShadowUniformSource source(
+        camera.clone(), ref<owe::Scene>::from_raw_parts(&scene), layout.clone());
+    auto            point_batch = source.ForBatch(usize());
+    auto            spot_batch  = source.ForBatch(usize(1));
+    owe::SceneFrame frame;
+    const auto      point_matrices =
+        scene_test::Capture(frame, point_batch, Output::ViewProjectionMatrices);
+    const auto spot_matrices =
+        scene_test::Capture(frame, spot_batch, Output::ViewProjectionMatrices);
+    const auto receivers = scene_test::Capture(frame, source, Output::ViewProjectionMatrices);
+    const auto params    = scene_test::Capture(frame, source, Output::ShadowParams);
+    EXPECT_NEAR(params[usize()], 0.35f, 1e-6f);
+    EXPECT_NEAR(params[usize(1)], 0.001669449f, 1e-7f);
+    EXPECT_NEAR(params[usize(2)], 0.05008347f, 1e-7f);
+    EXPECT_FLOAT_EQ(params[usize(3)], -1.0f);
+    EXPECT_NEAR(point_matrices[usize(14)], 0.04908347f, 1e-7f);
+    EXPECT_NEAR(point_matrices[usize(8)], 0.96328127f, 1e-6f);
+    EXPECT_NEAR(point_matrices[usize(5)], 0.94486803f, 1e-6f);
+    for (usize face {}; face < usize(6); ++face) {
+        Eigen::Matrix4f view;
+        for (usize i {}; i < usize(16); ++i)
+            view.data()[i.to_primitive()] = point_matrices[face * usize(16) + i];
+        Eigen::Vector4f position { 0, 0, -2, 1 };
+        position[(face / usize(2)).to_primitive()] += face % usize(2) == usize() ? 4.0f : -4.0f;
+        const Eigen::Vector4f projected = view * position;
+        EXPECT_NEAR(projected.x(), 0.0f, 1e-6f);
+        EXPECT_NEAR(projected.y(), 0.0f, 1e-6f);
+        EXPECT_NEAR(projected.z(), params[usize(2)] - 0.001f - 4.0f * params[usize(1)], 1e-6f);
+        EXPECT_NEAR(projected.w(), 4.0f, 1e-6f);
+    }
+    for (usize i {}; i < usize(16); ++i)
+        EXPECT_FLOAT_EQ(spot_matrices[i], receivers[usize(16) + i]);
+    EXPECT_FLOAT_EQ(spot_matrices[usize(3)], 1.0f);
+    point->SetTranslate({ 3, 0, -2 });
+    ++frame.revision;
+    auto changed = scene_test::Capture(frame, point_batch, Output::ViewProjectionMatrices);
+    EXPECT_FLOAT_EQ(changed[usize(15)], -3.0f);
+    point->SetVisible(false);
+    ++frame.revision;
+    changed = scene_test::Capture(frame, point_batch, Output::ViewProjectionMatrices);
+    EXPECT_FLOAT_EQ(changed[usize(15)], 0.0f);
+    owe::SceneLightUniformSource typed(ref<owe::Scene>::from_raw_parts(&scene),
+                                       { .point = u32(1), .spot = u32(1) },
+                                       layout.clone());
+    EXPECT_FLOAT_EQ(
+        scene_test::Capture(frame, typed, owe::SceneLightUniformOutput::SpotParams)[usize(2)],
+        1.0f);
 }
 
 TEST(ShadowUniformSource, SpotPenumbraTracksOuterCone) {
