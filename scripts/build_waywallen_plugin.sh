@@ -134,6 +134,7 @@ conda activate "$ENV_PREFIX"
 set -u
 
 command -v llvm-objcopy >/dev/null || fail "llvm-objcopy not found"
+command -v patchelf >/dev/null || fail "patchelf not found"
 command -v wayland-scanner >/dev/null || fail "wayland-scanner not found"
 
 if [[ ! -d "$WAYWALLEN_SRC/.git" ]]; then
@@ -192,6 +193,15 @@ for binary in "$scene_bin" "$web_bin"; do
     llvm-objcopy --only-keep-debug "$BUNDLE_DIR/$binary" "$SYMBOLS_DIR/$binary.debug"
     llvm-objcopy --strip-unneeded "$BUNDLE_DIR/$binary"
     llvm-objcopy --add-gnu-debuglink="$SYMBOLS_DIR/$binary.debug" "$BUNDLE_DIR/$binary"
+    # The linker records the conda library directory of the build machine
+    # (/home/runner/...); keep only $ORIGIN-relative entries.
+    runpath="$(patchelf --print-rpath "$BUNDLE_DIR/$binary")"
+    kept="$(tr ':' '\n' <<< "$runpath" | grep '^\$ORIGIN' | paste -sd: - || true)"
+    if [[ -n "$kept" ]]; then
+        patchelf --set-rpath "$kept" "$BUNDLE_DIR/$binary"
+    else
+        patchelf --remove-rpath "$BUNDLE_DIR/$binary"
+    fi
 done
 symbols_path="$DIST_DIR/debug-symbols-$system_name-$host_arch.zip"
 cmake -E chdir "$BUNDLE_DIR" cmake -E tar cf "$package_path" --format=zip .
