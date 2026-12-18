@@ -46,9 +46,10 @@ void MergeProjectUserProperties(ref<Path> project_dir, rstd::json::Map& out) {
 
     (*object)->iter().for_each([&](auto entry) {
         auto [entry_key, entry_value] = entry;
-        const auto  raw_key           = entry_key->as_str();
-        const auto& value             = *entry_value;
-        auto        key               = CanonicalSceneUserPropertyKey(raw_key);
+        const auto raw_key = entry_key->as_str();
+        if (raw_key->starts_with("waywallen.media_shortcut."_str)) return;
+        const auto& value = *entry_value;
+        auto key = CanonicalSceneUserPropertyKey(raw_key);
         auto        current           = out.get(key);
         auto        descriptor = current.is_some() ? MergeUserPropertyDescriptor(value, **current)
                                                    : MakeUserPropertyDescriptor(value.clone());
