@@ -3318,7 +3318,7 @@ MediaThumbnailPalette ReadMediaThumbnailPalette(const Scene* scene, ref<str> art
             if (pixel[3] == 0) continue;
             visible.add(pixel);
             const int r = pixel[0], g = pixel[1], b = pixel[2];
-            const int hi = rstd::max(rstd::max(r, g), b);
+            const int hi = rstd::cmp::max(rstd::cmp::max(r, g), b);
             const int lo = rstd::min(rstd::min(r, g), b);
             const int chroma = hi - lo;
             if (chroma < 16) continue;
@@ -3356,7 +3356,7 @@ MediaThumbnailPalette ReadMediaThumbnailPalette(const Scene* scene, ref<str> art
     palette.text = palette.high_contrast;
     for (int i = 1; i < selected; ++i) {
         const double other = luminance(*colors[i]) + 0.05;
-        if (rstd::max(primary, other) / rstd::min(primary, other) < 4.5) continue;
+        if (rstd::cmp::max(primary, other) / rstd::min(primary, other) < 4.5) continue;
         palette.text = *colors[i];
         break;
     }
