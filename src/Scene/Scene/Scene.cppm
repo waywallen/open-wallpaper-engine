@@ -1843,7 +1843,7 @@ struct SceneDrawIndexState {
 class SceneNode : NoCopy, NoMove {
 public:
     struct ShadowParticipation {
-        bool cast { false };
+        bool     cast { false };
         Vec<u32> instance_counts;
     };
 

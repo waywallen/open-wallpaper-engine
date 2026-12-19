@@ -332,12 +332,12 @@ auto SceneUniformPreparationCache::prepare(ref<dyn<UniformBindingPrepareContext>
     auto local = CopyAttachments(attachments->local);
     if (draw_source) local.push(UniformSourceAttachment(*draw_source));
     attachments->local = local.as_slice();
-    auto compiled = CompileUniformPlan(prepare,
-                                       block,
-                                       *attachments,
-                                       artifact.matrix_convention,
-                                       artifact.matrix_abi,
-                                       owned_parameters);
+    auto compiled      = CompileUniformPlan(prepare,
+                                            block,
+                                            *attachments,
+                                            artifact.matrix_convention,
+                                            artifact.matrix_abi,
+                                            owned_parameters);
     if (compiled.is_err()) return Err(compiled.unwrap_err());
     auto plan       = compiled.unwrap();
     auto parameters = Vec<String>::with_capacity(owned_parameters.len());

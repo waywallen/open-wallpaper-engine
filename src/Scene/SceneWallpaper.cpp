@@ -661,7 +661,7 @@ void SceneRenderController::on(RenderMsg::SetScene_payload&& m) {
         Random::seed(*m.random_seed);
     }
     detachSceneAudioResponseDemandCallback();
-    m_pipeline = None();
+    m_pipeline      = None();
     m_pipeline_load = Some(rstd::move(m.load));
     if (m_terminal_error.take() && ! m_stopped) frame_timer.Run();
     m_pending_properties.clear();

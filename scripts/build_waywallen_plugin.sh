@@ -5,7 +5,6 @@ PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ENV_FILE="$PROJECT_DIR/environment.yml"
 ENV_NAME="${OWE_CONDA_ENV:-owe-plugin}"
 ENV_PREFIX="${OWE_CONDA_PREFIX:-$PROJECT_DIR/build/conda-envs/$ENV_NAME}"
-BUILD_TYPE="${BUILD_TYPE:-Release}"
 WAYWALLEN_REF="${WAYWALLEN_REF:-main}"
 WAYWALLEN_SRC="${WAYWALLEN_SRC:-$PROJECT_DIR/build/waywallen-src}"
 BRIDGE_INSTALL_DIR="${BRIDGE_INSTALL_DIR:-$PROJECT_DIR/build/waywallen-bridge-install}"
@@ -17,12 +16,12 @@ PACKAGE_NAME="open-wallpaper-engine"
 info() { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
 fail() { printf '\033[1;31mERROR:\033[0m %s\n' "$*" >&2; exit 1; }
 
-case "$BUILD_TYPE" in
-    Debug) LITO_PROFILE="${LITO_PROFILE:-debug}" ;;
-    Release) LITO_PROFILE="${LITO_PROFILE:-release}" ;;
-    RelWithDebInfo) LITO_PROFILE="${LITO_PROFILE:-relwithdebinfo}" ;;
-    *) fail "unsupported BUILD_TYPE for lito profile: $BUILD_TYPE" ;;
-esac
+profile="${LITO_PROFILE:-appimage}"
+bridge_profile="$profile"
+if [[ "$profile" == appimage ]]; then
+    # Older Waywallen refs only provide the built-in profiles.
+    bridge_profile=release
+fi
 
 host_arch="$(uname -m)"
 case "$host_arch" in
@@ -40,6 +39,9 @@ ENV_MERGED_FILE="$PROJECT_DIR/build/environment-${CONDA_TARGET}.yml"
 CONDA_TARGET_PACKAGES=(
     "clang_${CONDA_TARGET}=22"
     "clangxx_${CONDA_TARGET}=22"
+    # Vui's plugin needs std::quoted stream operators from import std.
+    "libstdcxx-devel_${CONDA_TARGET}=16"
+    "libstdcxx=16"
     "sysroot_${CONDA_TARGET}=2.28"
     "mesa-libgbm-devel-conda-${CONDA_GBM_ARCH}=23.1.4"
 )
@@ -154,25 +156,25 @@ else
 fi
 
 info "Preparing shared waywallen build dependencies"
-bash "$WAYWALLEN_SRC/scripts/build_ffmpeg.sh"
+FFMPEG_VERSION="${FFMPEG_VERSION:-n7.1.6}" bash "$WAYWALLEN_SRC/scripts/build_ffmpeg.sh"
 bash "$WAYWALLEN_SRC/scripts/copy_syslibs.sh"
 
 info "Cleaning install prefixes"
 rm -rf "$BRIDGE_INSTALL_DIR" "$BUNDLE_DIR"
 mkdir -p "$BRIDGE_INSTALL_DIR" "$BUNDLE_DIR" "$DIST_DIR"
 
-info "Building waywallen bridge"
+info "Building waywallen bridge ($bridge_profile)"
 "$LITO_BIN" -C "$WAYWALLEN_SRC" install -p waywallen-bridge \
     --no-config \
-    --profile "$LITO_PROFILE" \
+    --profile "$bridge_profile" \
     --prefix "$BRIDGE_INSTALL_DIR" \
     --config "tools.pkg-config.search-path=[\"$CONDA_PREFIX/lib/pkgconfig\"]"
 
-info "Building open-wallpaper-engine"
+info "Building open-wallpaper-engine ($profile)"
 OWE_WAYWALLEN_PLUGIN_BUNDLE_LAYOUT=ON "$LITO_BIN" install \
     -p owe-waywallen-plugin \
     --no-config \
-    --profile "$LITO_PROFILE" \
+    --profile "$profile" \
     --prefix "$BUNDLE_DIR" \
     --config "tools.pkg-config.search-path=[\"$BRIDGE_INSTALL_DIR/lib/pkgconfig\",\"$CONDA_PREFIX/lib/pkgconfig\"]"
 
@@ -193,16 +195,13 @@ for binary in "$scene_bin" "$web_bin"; do
     llvm-objcopy --only-keep-debug "$BUNDLE_DIR/$binary" "$SYMBOLS_DIR/$binary.debug"
     llvm-objcopy --strip-unneeded "$BUNDLE_DIR/$binary"
     llvm-objcopy --add-gnu-debuglink="$SYMBOLS_DIR/$binary.debug" "$BUNDLE_DIR/$binary"
-    # The linker records the conda library directory of the build machine
-    # (/home/runner/...); keep only $ORIGIN-relative entries.
-    runpath="$(patchelf --print-rpath "$BUNDLE_DIR/$binary")"
-    kept="$(tr ':' '\n' <<< "$runpath" | grep '^\$ORIGIN' | paste -sd: - || true)"
-    if [[ -n "$kept" ]]; then
-        patchelf --set-rpath "$kept" "$BUNDLE_DIR/$binary"
-    else
-        patchelf --remove-rpath "$BUNDLE_DIR/$binary"
-    fi
 done
+
+# Conda's Clang appends an absolute path after Lito's RUNPATH. Only Web ships a sibling library.
+patchelf --remove-rpath "$BUNDLE_DIR/$scene_bin"
+patchelf --shrink-rpath --allowed-rpath-prefixes '$ORIGIN' "$BUNDLE_DIR/$web_bin"
+[[ "$(patchelf --print-rpath "$BUNDLE_DIR/$web_bin")" == '$ORIGIN' ]] || fail "unexpected RUNPATH for $web_bin"
+
 symbols_path="$DIST_DIR/debug-symbols-$system_name-$host_arch.zip"
 cmake -E chdir "$BUNDLE_DIR" cmake -E tar cf "$package_path" --format=zip .
 cmake -E chdir "$SYMBOLS_DIR" cmake -E tar cf "$symbols_path" --format=zip .

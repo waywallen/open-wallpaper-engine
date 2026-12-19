@@ -233,7 +233,7 @@ void FinalizeUniformSources(SceneParseContext& context) {
     const auto& layout           = context.layer_resources->shadow_layout;
     const auto  light_source     = registrar->Register(Box<dyn<UniformSource>>::make(
         LightUniformSource { ref<Scene>::from_raw_parts(&scene), layout.clone() }));
-    auto lighting_sources = Vec<UniformSourceAttachment>::make();
+    auto        lighting_sources = Vec<UniformSourceAttachment>::make();
     lighting_sources.push(UniformSourceAttachment { .source = light_source });
     if (context.layer_resources->shader_environment.shadow_mapping) {
         ShadowUniformSource shadows { (*active_camera).clone(),

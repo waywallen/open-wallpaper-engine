@@ -105,11 +105,11 @@ public:
     }
 
 private:
-    SceneShadowSettings     m_settings;
-    Vec<ShadowLightBinding> m_lights;
-    Vec<ShadowBatch>        m_batches;
-    usize                   m_tile_count {};
-    bool                    m_has_point {};
+    SceneShadowSettings          m_settings;
+    Vec<ShadowLightBinding>      m_lights;
+    Vec<ShadowBatch>             m_batches;
+    usize                        m_tile_count {};
+    bool                         m_has_point {};
     Option<u64>                  m_light_revision;
     array<ShadowLightBinding, 6> m_active_points {};
     usize                        m_point_count {};
@@ -359,7 +359,7 @@ public:
         : m_audio_demand(rstd::move(demand)) {}
 
     Option<SceneRef<ShadowUniformSource>> shadows;
-    void SetNodeState(SceneNodeId, SceneRef<UniformNodeState>);
+    void                                  SetNodeState(SceneNodeId, SceneRef<UniformNodeState>);
     void RegisterNodeParallaxContract(const SceneNode&, i32, const wpscene::ParallaxDepthBinding&);
     bool RemoveNodeState(SceneNodeId);
     void RemoveNodeParallaxContract(const SceneNode&);
@@ -533,7 +533,7 @@ public:
     auto AcquireBindingLease() const -> Option<Box<dyn<UniformBindingLease>>> { return None(); }
 
 private:
-    ref<Scene> m_scene;
+    ref<Scene>                  m_scene;
     SceneRef<ShadowAtlasLayout> m_shadows;
 };
 
@@ -622,10 +622,10 @@ private:
     struct Frame {
         Option<u64>                 revision;
         array<array<Frustum, 6>, 6> frusta {};
-        array<float, 96>           matrices {};
-        array<float, 24>           transforms {};
-        array<float, 24>           params {};
-        array<array<float, 96>, 6> batches {};
+        array<float, 96>            matrices {};
+        array<float, 24>            transforms {};
+        array<float, 24>            params {};
+        array<array<float, 96>, 6>  batches {};
     };
     struct Caster {
         SceneRef<SceneNode>           node;

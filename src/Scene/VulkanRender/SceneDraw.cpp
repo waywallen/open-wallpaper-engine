@@ -638,12 +638,12 @@ auto SceneDraw::createUniformBufferUpdates(
                                                  updates_.material_override->as_ptr().as_raw_ptr()))
                                            : None<ref<SceneMaterial>>();
         const auto material = material_override.is_some() ? *material_override : draw->material;
-        auto        plan     = cache.prepare(prepare,
-                                             draw->node_id,
-                                             (**prepared).shader,
-                                             use.block_index,
-                                             material->customShader.owned_parameters.as_slice(),
-                                             m_desc.uniform_source);
+        auto       plan     = cache.prepare(prepare,
+                                            draw->node_id,
+                                            (**prepared).shader,
+                                            use.block_index,
+                                            material->customShader.owned_parameters.as_slice(),
+                                            m_desc.uniform_source);
         if (plan.is_err()) return Err(plan.unwrap_err());
         if (block.scope == resource::ShaderArtifactUniformBlock::Scope::Shared) {
             updates.add(Box<dyn<UniformBufferUpdate>>::make(

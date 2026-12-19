@@ -37,7 +37,7 @@ TEST(PrepareError, OwnsNestedResourceCauseAfterContextRelease) {
         error.context = { u64(17), 23, 29 };
         return owe::ScenePrepareError::Renderer(rstd::move(error));
     };
-    auto  error    = make();
+    auto error = make();
     EXPECT_TRUE(error.terminalReason().is_none());
     auto& renderer = error.as_Renderer().source;
     EXPECT_EQ(renderer.context.resource_transaction, u64(17));

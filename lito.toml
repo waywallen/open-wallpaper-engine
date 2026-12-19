@@ -17,7 +17,14 @@ members = [
 default-members = ["cli/scene", "cli/web"]
 
 [workspace.package]
-version = "0.4.2"
+version = "0.4.3"
+
+[profile.appimage]
+inherits = "release"
+lto = "thin"
+debug = "line-tables-only"
+strip = "none"
+runpath = ["$ORIGIN"]
 
 [workspace.dependencies]
 owe-core = { path = "src/Core" }
@@ -43,10 +50,10 @@ licrypto = { version = "0.2.3" }
 liffto = { version = "0.1.0" }
 vvk = { version = "0.1.2" }
 spirvto = { version = "0.1.0" }
+vrento = { version = "0.1.0" }
+vectext = { version = "0.1.0" }
+vui-host = { version = "0.1.0" }
 wavsen = { git = "https://github.com/hypengw/wavsen.git" }
-vrento = { git = "https://github.com/vecren/vrento.git" }
-vectext = { git = "https://github.com/vecren/vectext.git" }
-vui-host = { git = "https://github.com/vecren/vui.git" }
 
 [workspace.external-dependencies.pkg-config.lz4]
 module = "liblz4"

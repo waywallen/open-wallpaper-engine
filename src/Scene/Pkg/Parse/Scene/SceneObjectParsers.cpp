@@ -519,9 +519,9 @@ void ParseModelObjImpl(SceneLayerBuildContext& context, wpscene::ModelObject& mo
             (void)shadow_material.combos.insert("OWE_SHADOW_CULL"_Str, i32(1));
             if (context.layer_resources->shadow_layout->HasPoint())
                 (void)shadow_material.combos.insert("OWE_SHADOW_BATCH"_Str, i32(1));
-            shadow_material.shader = shader_info.shadow_pass.is_empty()
-                                         ? "shadowcaster"_Str
-                                         : shader_info.shadow_pass.clone();
+            shadow_material.shader     = shader_info.shadow_pass.is_empty()
+                                             ? "shadowcaster"_Str
+                                             : shader_info.shadow_pass.clone();
             shadow_material.blending   = alpha_shadow ? "alphatocoverage"_Str : "disabled"_Str;
             shadow_material.depthtest  = "enabled"_Str;
             shadow_material.depthwrite = "enabled"_Str;
@@ -551,12 +551,12 @@ void ParseModelObjImpl(SceneLayerBuildContext& context, wpscene::ModelObject& mo
                                                      GeometryStageRequirement::None,
                                                      context.load_bench);
             if (shadow_result.is_ok()) {
-                auto shadow_build         = rstd::move(shadow_result).unwrap_unchecked();
-                auto pipeline             = shadow_build.material.Pipeline();
-                pipeline.depth_clamp      = true;
-                pipeline.depth_clip       = Some(true);
-                pipeline.depth_compare    = CompareOp::Greater;
-                pipeline.depth_bias       = true;
+                auto shadow_build      = rstd::move(shadow_result).unwrap_unchecked();
+                auto pipeline          = shadow_build.material.Pipeline();
+                pipeline.depth_clamp   = true;
+                pipeline.depth_clip    = Some(true);
+                pipeline.depth_compare = CompareOp::Greater;
+                pipeline.depth_bias    = true;
                 pipeline.depth_bias_slope =
                     context.layer_resources->shadow_layout->Settings().quality ==
                             SceneShadowQuality::Ultra

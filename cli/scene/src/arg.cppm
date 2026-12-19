@@ -17,25 +17,25 @@ export namespace viewer
 using Resolution = owe::cli::Resolution;
 
 struct SceneViewerArgs {
-    PathBuf         assets_dir;
-    PathBuf         scene_path;
-    PathBuf         cache_path;
-    PathBuf         user_properties_path;
-    Option<PathBuf> screenshot_path;
-    f64             screenshot_timeout;
-    String          mouse_position;
-    String          load_bench_output;
-    String          texture_memory_output;
-    Option<u64>     random_seed;
-    Resolution      resolution;
-    i32             fps;
-    u32             msaa_samples;
+    PathBuf                  assets_dir;
+    PathBuf                  scene_path;
+    PathBuf                  cache_path;
+    PathBuf                  user_properties_path;
+    Option<PathBuf>          screenshot_path;
+    f64                      screenshot_timeout;
+    String                   mouse_position;
+    String                   load_bench_output;
+    String                   texture_memory_output;
+    Option<u64>              random_seed;
+    Resolution               resolution;
+    i32                      fps;
+    u32                      msaa_samples;
     owe::SceneShadowSettings shadows;
-    bool            enable_valid_layer;
-    bool            async_pipelines;
-    bool            texture_system;
-    bool            graphviz;
-    bool            stdin_json;
+    bool                     enable_valid_layer;
+    bool                     async_pipelines;
+    bool                     texture_system;
+    bool                     graphviz;
+    bool                     stdin_json;
 };
 
 SceneViewerArgs ParseSceneViewerArgs(int argc, char** argv);

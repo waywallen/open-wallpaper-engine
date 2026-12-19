@@ -207,22 +207,20 @@ bool MaterialHasUniform(const SceneMaterial& material, ref<str> uniform_name) {
            material.customShader.variant->Description().default_uniforms.contains_key(uniform_name);
 }
 
-void SyncSolidLayerTextureColor(Scene&                                   scene,
-                                const Scene::MaterialTextureUserBinding& binding) {
+void SyncSolidLayerTextureColor(Scene& scene, const Scene::MaterialTextureUserBinding& binding) {
     if (binding.solid_color_node.is_none() || ! binding.material || binding.slot != u32() ||
         binding.fallback.as_str() != "util/white"_str)
         return;
 
-    const auto& material = *binding.material;
-    const bool  replaced = ! material.textures.is_empty() &&
-                           ! material.textures[usize()].is_empty() &&
-                           material.textures[usize()].as_str() != binding.fallback.as_str();
-    const Eigen::Vector3f target =
-        replaced ? Eigen::Vector3f::Ones()
-                 : Eigen::Vector3f(binding.solid_base_color[usize()],
-                                   binding.solid_base_color[usize(1)],
-                                   binding.solid_base_color[usize(2)]);
-    SceneNode& node = **binding.solid_color_node;
+    const auto& material         = *binding.material;
+    const bool  replaced         = ! material.textures.is_empty() &&
+                                   ! material.textures[usize()].is_empty() &&
+                                   material.textures[usize()].as_str() != binding.fallback.as_str();
+    const Eigen::Vector3f target = replaced ? Eigen::Vector3f::Ones()
+                                            : Eigen::Vector3f(binding.solid_base_color[usize()],
+                                                              binding.solid_base_color[usize(1)],
+                                                              binding.solid_base_color[usize(2)]);
+    SceneNode&            node   = **binding.solid_color_node;
     node.SetBaseColor(target, node.BaseAlpha());
     if (node.IsColorOverridden()) return;
 

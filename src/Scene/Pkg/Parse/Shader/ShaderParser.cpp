@@ -2956,7 +2956,7 @@ String ShaderParser::PreShaderHeader(ref<str> src, const Combos& combos, ShaderT
     auto normalized_mul   = NormalizeLeadingIntegerMulLiteral(normalized_audio.as_str());
     if (combos.contains_key("SHADOW_PCSS_ENABLED"_str))
         normalized_mul = LowerShadowDepthReads(rstd::move(normalized_mul));
-    auto user_src         = normalized_mul.as_str();
+    auto user_src = normalized_mul.as_str();
 
     // All stages route through glslang's HLSL frontend.
     String pre;

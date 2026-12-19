@@ -3339,13 +3339,13 @@ MediaThumbnailPalette ReadMediaThumbnailPalette(const Scene* scene, ref<str> art
     for (int row = 0; row < rows; ++row) {
         const auto y = static_cast<rstd::size_t>(2 * row + 1) * mip.height / (2 * rows);
         for (int col = 0; col < columns; ++col) {
-            const auto x = static_cast<rstd::size_t>(2 * col + 1) * mip.width / (2 * columns);
+            const auto  x     = static_cast<rstd::size_t>(2 * col + 1) * mip.width / (2 * columns);
             const auto* pixel = rgba + 4 * (y * mip.width + x);
             if (pixel[3] == 0) continue;
             visible.add(pixel);
             const int r = pixel[0], g = pixel[1], b = pixel[2];
-            const int hi = rstd::cmp::max(rstd::cmp::max(r, g), b);
-            const int lo = rstd::min(rstd::min(r, g), b);
+            const int hi     = rstd::cmp::max(rstd::cmp::max(r, g), b);
+            const int lo     = rstd::min(rstd::min(r, g), b);
             const int chroma = hi - lo;
             if (chroma < 16) continue;
             const int hue = hi == r ? g - b : hi == g ? b - r + 2 * chroma : r - g + 4 * chroma;
@@ -3669,7 +3669,7 @@ void JsRuntime::SetMediaStatus(const MediaStatus& status) {
     const bool properties_changed = first || prev.title != status.title ||
                                     prev.artist != status.artist || prev.album != status.album ||
                                     prev.album_artist != status.album_artist;
-    const bool artwork_changed = first || prev.art_url != status.art_url;
+    const bool artwork_changed    = first || prev.art_url != status.art_url;
     const bool thumbnail_changed =
         artwork_changed || prev.previous_art_url != status.previous_art_url;
     if (artwork_changed)

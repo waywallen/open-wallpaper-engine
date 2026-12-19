@@ -4531,7 +4531,8 @@ TEST(ScriptMedia, ExtractsAndReusesThumbnailPaletteUntilArtworkChanges) {
     auto directory = rstd::fs::TempDir::make("owe-media-palette"_str).unwrap();
     auto path      = rstd::path::PathBuf::from(directory.path()).join("cover.ppm"_str);
     // Three dark reds, two greens, and one blue.
-    const auto cover = "P6\n6 1\n255\n" "\x80\0\0\x80\0\0\x80\0\0\0\xff\0\0\xff\0\0\0\xff"_bytes;
+    const auto cover = "P6\n6 1\n255\n"
+                       "\x80\0\0\x80\0\0\x80\0\0\0\xff\0\0\xff\0\0\0\xff"_bytes;
     ASSERT_TRUE(rstd::fs::write(path.as_path(), cover).is_ok());
     owe::fs::VFS vfs;
     owe::Scene   scene;
@@ -4553,7 +4554,7 @@ TEST(ScriptMedia, ExtractsAndReusesThumbnailPaletteUntilArtworkChanges) {
     ASSERT_NE(fs, nullptr);
 
     MediaStatus status { .art_url = String::make(path.as_path().as_os_str().to_str().unwrap()) };
-    auto observe = [&] {
+    auto        observe = [&] {
         rt.SetMediaStatus(status);
         rt.TickAll();
         return LastScalar(fs);

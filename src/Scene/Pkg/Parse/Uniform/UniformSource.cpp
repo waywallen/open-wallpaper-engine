@@ -1412,7 +1412,7 @@ auto BuildSpotProjection(const SceneLight& light) -> SpotProjection {
     view.block<3, 1>(0, 3) = -view.block<3, 3>(0, 0) * transform.block<3, 1>(0, 3);
     const auto cosine =
         rstd::cmp::min(rstd::cmp::max(light.desc().outer_cone_cos, 0.001f), 0.999999f);
-    const double fov = f64(static_cast<double>(cosine)).acos().to_primitive() * 2.0;
+    const double   fov        = f64(static_cast<double>(cosine)).acos().to_primitive() * 2.0;
     const Matrix4d projection = Perspective(fov, 1.0, light.radius(), 0.05);
     // Normalize spot penumbra to a 60-degree field of view.
     const double penumbra =
@@ -1587,7 +1587,7 @@ void ShadowUniformSource::Update(Frame& frame) const {
         }
         light_node->UpdateTrans();
         if (! valid_camera) continue;
-        const Matrix3d  light_frame = light_node->ModelTrans().block<3, 3>(0, 0);
+        const Matrix3d light_frame = light_node->ModelTrans().block<3, 3>(0, 0);
         if (! light_frame.allFinite() || light_frame.colwise().squaredNorm().minCoeff() <= 1e-12) {
             continue;
         }
@@ -1603,14 +1603,14 @@ void ShadowUniformSource::Update(Frame& frame) const {
             rstd::cmp::max(0.001, f64(m_camera->FarClip()).abs().to_primitive());
         const double shared_depth = static_cast<double>(light->desc().cascade_distances[1]) * 4.0;
         for (usize cascade {}; cascade < usize(3); ++cascade) {
-            const float     authored = light->desc().cascade_distances[cascade.to_primitive()];
-            const double    distance = authored > 0.0f ? static_cast<double>(authored) : camera_far;
-            const Vector3d  center   = camera_transform.eye + lateral * (distance * 0.5);
-            const auto      texel    = f64(distance / m_shadows->TileExtent().to_primitive());
-            const Vector3d  snapped  = center -
-                                       axis_x * (f64(axis_x.dot(center)) % texel).to_primitive() -
-                                       axis_y * (f64(axis_y.dot(center)) % texel).to_primitive();
-            view.block<3, 1>(0, 3)   = -view.block<3, 3>(0, 0) * snapped;
+            const float    authored = light->desc().cascade_distances[cascade.to_primitive()];
+            const double   distance = authored > 0.0f ? static_cast<double>(authored) : camera_far;
+            const Vector3d center   = camera_transform.eye + lateral * (distance * 0.5);
+            const auto     texel    = f64(distance / m_shadows->TileExtent().to_primitive());
+            const Vector3d snapped  = center -
+                                      axis_x * (f64(axis_x.dot(center)) % texel).to_primitive() -
+                                      axis_y * (f64(axis_y.dot(center)) % texel).to_primitive();
+            view.block<3, 1>(0, 3)  = -view.block<3, 3>(0, 0) * snapped;
 
             const double half_extent = distance * 0.5;
             // WE shares the middle cascade's depth range with the near cascade.
@@ -1622,14 +1622,14 @@ void ShadowUniformSource::Update(Frame& frame) const {
             const auto offset                = ((*binding)->first_tile + cascade) * usize(4);
             shadow_params[offset]            = light->desc().penumbra;
             shadow_params[offset + usize(1)] = static_cast<float>(depth_span / distance);
-            const Eigen::Matrix4f matrix = (Eigen::Ortho(-half_extent,
-                                                         half_extent,
-                                                         -half_extent,
-                                                         half_extent,
-                                                         -depth_span * 0.5,
-                                                         depth_span * 0.5) *
-                                            view)
-                                               .cast<float>();
+            const Eigen::Matrix4f matrix     = (Eigen::Ortho(-half_extent,
+                                                             half_extent,
+                                                             -half_extent,
+                                                             half_extent,
+                                                             -depth_span * 0.5,
+                                                             depth_span * 0.5) *
+                                                view)
+                                                   .cast<float>();
             for (usize value {}; value < usize(16); ++value) {
                 matrix_values[((*binding)->first_tile + cascade) * usize(16) + value] =
                     matrix.data()[value.to_primitive()];

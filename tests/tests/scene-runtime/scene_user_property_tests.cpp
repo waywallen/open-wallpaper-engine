@@ -639,44 +639,38 @@ TEST(SceneUserProperty, SolidLayerWhiteFallbackResetsTintOnTextureReplaceAndRest
     ASSERT_TRUE(rstd::fs::create_dir(project.join("models"_str).as_path()).is_ok());
     ASSERT_TRUE(rstd::fs::create_dir(project.join("materials"_str).as_path()).is_ok());
     ASSERT_TRUE(rstd::fs::create_dir(project.join("shaders"_str).as_path()).is_ok());
-    ASSERT_TRUE(rstd::fs::write(
-                    project.join("shaders/solid_test.vert"_str).as_path(),
-                    "attribute vec3 a_Position;\n"
-                    "attribute vec2 a_TexCoord;\n"
-                    "varying vec2 v_TexCoord;\n"
-                    "void main() {\n"
-                    "  v_TexCoord = a_TexCoord;\n"
-                    "  gl_Position = vec4(a_Position, 1.0);\n"
-                    "}\n"_bytes)
+    ASSERT_TRUE(rstd::fs::write(project.join("shaders/solid_test.vert"_str).as_path(),
+                                "attribute vec3 a_Position;\n"
+                                "attribute vec2 a_TexCoord;\n"
+                                "varying vec2 v_TexCoord;\n"
+                                "void main() {\n"
+                                "  v_TexCoord = a_TexCoord;\n"
+                                "  gl_Position = vec4(a_Position, 1.0);\n"
+                                "}\n"_bytes)
                     .is_ok());
-    ASSERT_TRUE(rstd::fs::write(
-                    project.join("shaders/solid_test.frag"_str).as_path(),
-                    "uniform sampler2D g_Texture0;\n"
-                    "uniform vec4 g_Color4;\n"
-                    "varying vec2 v_TexCoord;\n"
-                    "void main() {\n"
-                    "  gl_FragColor = texSample2D(g_Texture0, v_TexCoord) * g_Color4;\n"
-                    "}\n"_bytes)
+    ASSERT_TRUE(rstd::fs::write(project.join("shaders/solid_test.frag"_str).as_path(),
+                                "uniform sampler2D g_Texture0;\n"
+                                "uniform vec4 g_Color4;\n"
+                                "varying vec2 v_TexCoord;\n"
+                                "void main() {\n"
+                                "  gl_FragColor = texSample2D(g_Texture0, v_TexCoord) * g_Color4;\n"
+                                "}\n"_bytes)
                     .is_ok());
     ASSERT_TRUE(
         rstd::fs::write(
             project.join("materials/solid_test.json"_str).as_path(),
             R"JSON({"passes":[{"blending":"translucent","cullmode":"nocull","depthtest":"disabled","depthwrite":"disabled","shader":"solid_test","textures":["util/white"]}]})JSON"_bytes)
             .is_ok());
-    ASSERT_TRUE(
-        rstd::fs::write(
-            project.join("models/solid.json"_str).as_path(),
-            R"JSON({"material":"materials/solid_test.json","solidlayer":true})JSON"_bytes)
-            .is_ok());
-    ASSERT_TRUE(
-        rstd::fs::write(
-            project.join("models/nonsolid.json"_str).as_path(),
-            R"JSON({"material":"materials/solid_test.json","solidlayer":false})JSON"_bytes)
-            .is_ok());
-    ASSERT_TRUE(
-        rstd::fs::write(
-            project.join("scene.json"_str).as_path(),
-            R"JSON({
+    ASSERT_TRUE(rstd::fs::write(
+                    project.join("models/solid.json"_str).as_path(),
+                    R"JSON({"material":"materials/solid_test.json","solidlayer":true})JSON"_bytes)
+                    .is_ok());
+    ASSERT_TRUE(rstd::fs::write(
+                    project.join("models/nonsolid.json"_str).as_path(),
+                    R"JSON({"material":"materials/solid_test.json","solidlayer":false})JSON"_bytes)
+                    .is_ok());
+    ASSERT_TRUE(rstd::fs::write(project.join("scene.json"_str).as_path(),
+                                R"JSON({
                 "camera":{},
                 "general":{},
                 "objects":[
@@ -706,7 +700,7 @@ TEST(SceneUserProperty, SolidLayerWhiteFallbackResetsTintOnTextureReplaceAndRest
                     }
                 ]
             })JSON"_bytes)
-            .is_ok());
+                    .is_ok());
 
     wavsen::audio::SoundManager sound;
     auto                        result = owe::LoadScene(
@@ -731,23 +725,23 @@ TEST(SceneUserProperty, SolidLayerWhiteFallbackResetsTintOnTextureReplaceAndRest
     ASSERT_NE(solid_mat, nullptr);
     ASSERT_NE(non_solid_mat, nullptr);
 
-    auto expect_color = [](const owe::SceneMaterial& mat, const owe::SceneNode& node, float rgb,
-                           float alpha) {
-        auto color4 = mat.customShader.constValues.get("g_Color4"_str);
-        auto color3 = mat.customShader.constValues.get("g_Color"_str);
-        ASSERT_TRUE(color4.is_some());
-        ASSERT_TRUE(color3.is_some());
-        EXPECT_FLOAT_EQ((**color4)[usize(0)], rgb);
-        EXPECT_FLOAT_EQ((**color4)[usize(1)], rgb);
-        EXPECT_FLOAT_EQ((**color4)[usize(2)], rgb);
-        EXPECT_FLOAT_EQ((**color4)[usize(3)], alpha);
-        EXPECT_FLOAT_EQ((**color3)[usize(0)], rgb);
-        EXPECT_FLOAT_EQ((**color3)[usize(1)], rgb);
-        EXPECT_FLOAT_EQ((**color3)[usize(2)], rgb);
-        EXPECT_FLOAT_EQ(node.BaseColor().x(), rgb);
-        EXPECT_FLOAT_EQ(node.BaseColor().y(), rgb);
-        EXPECT_FLOAT_EQ(node.BaseColor().z(), rgb);
-    };
+    auto expect_color =
+        [](const owe::SceneMaterial& mat, const owe::SceneNode& node, float rgb, float alpha) {
+            auto color4 = mat.customShader.constValues.get("g_Color4"_str);
+            auto color3 = mat.customShader.constValues.get("g_Color"_str);
+            ASSERT_TRUE(color4.is_some());
+            ASSERT_TRUE(color3.is_some());
+            EXPECT_FLOAT_EQ((**color4)[usize(0)], rgb);
+            EXPECT_FLOAT_EQ((**color4)[usize(1)], rgb);
+            EXPECT_FLOAT_EQ((**color4)[usize(2)], rgb);
+            EXPECT_FLOAT_EQ((**color4)[usize(3)], alpha);
+            EXPECT_FLOAT_EQ((**color3)[usize(0)], rgb);
+            EXPECT_FLOAT_EQ((**color3)[usize(1)], rgb);
+            EXPECT_FLOAT_EQ((**color3)[usize(2)], rgb);
+            EXPECT_FLOAT_EQ(node.BaseColor().x(), rgb);
+            EXPECT_FLOAT_EQ(node.BaseColor().y(), rgb);
+            EXPECT_FLOAT_EQ(node.BaseColor().z(), rgb);
+        };
 
     // 1. Initial fallback state keeps authored placeholder color.
     EXPECT_EQ(solid_mat->textures[usize()].as_str(), "util/white"_str);
@@ -769,7 +763,7 @@ TEST(SceneUserProperty, SolidLayerWhiteFallbackResetsTintOnTextureReplaceAndRest
     struct Color4Sink {
         owe::UniformValue value;
         bool              written { false };
-        bool Wants(owe::UniformOutputId out) const {
+        bool              Wants(owe::UniformOutputId out) const {
             return out == owe::ToUniformOutput(owe::ColorUniformOutput::Color4);
         }
         auto Write(owe::UniformOutputId, owe::UniformValueView v)
@@ -803,9 +797,9 @@ TEST(SceneUserProperty, SolidLayerWhiteFallbackResetsTintOnTextureReplaceAndRest
             .frame     = rstd::ref<owe::SceneFrame>::from_raw_parts(&scene.Runtime().Frame()),
             .resources = rstd::dyn<owe::UniformResourceView>::from_ref(resources),
         };
-        Color4Sink sink_impl;
-        auto       ctx  = rstd::dyn<owe::UniformUpdateContext>::from_ref(ctx_impl);
-        auto       sink = rstd::dyn<owe::UniformValueSink>::from_ref(sink_impl);
+        Color4Sink              sink_impl;
+        auto                    ctx  = rstd::dyn<owe::UniformUpdateContext>::from_ref(ctx_impl);
+        auto                    sink = rstd::dyn<owe::UniformValueSink>::from_ref(sink_impl);
         owe::ColorUniformSource source(node.clone());
         EXPECT_TRUE(source.Evaluate(ctx.as_ref(), sink.as_mut_ref()).is_ok());
         EXPECT_TRUE(sink_impl.written);
