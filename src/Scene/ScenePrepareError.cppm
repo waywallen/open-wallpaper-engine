@@ -10,6 +10,16 @@ using PrepareOutcome = vulkan::PrepareOutcome;
 class ScenePrepareError {
     RSTD_ENUM(ScenePrepareError, (GraphBuild, (vrento::fg::Error source;)),
               (Renderer, (vulkan::RenderPrepareError source;)))
+public:
+    auto terminalReason() const -> Option<String> {
+        if (! is_Renderer() || ! as_Renderer().source.is_Resources()) return None();
+        const auto& resource = as_Renderer().source.as_Resources().source;
+        if (resource.kind != vrento::resource::ResourceErrorKind::Unsupported ||
+            resource.textures.is_empty())
+            return None();
+        return Some(rstd::format(
+            "cannot load texture '{}': {}", resource.textures[usize()].name, resource.message));
+    }
 };
 class ScenePrepareFailure {
     u64                     attempt_;

@@ -760,10 +760,14 @@ void VulkanRender::requestFrameCapture(FrameCaptureCallback callback) {
 }
 
 void VulkanRender::cancelFrameCapture() {
-    if (! pImpl->m_capture_callback) return;
+    failFrameCapture({ FrameCaptureErrorKind::Cancelled, "frame capture cancelled"_Str });
+}
+
+bool VulkanRender::failFrameCapture(FrameCaptureError error) {
+    if (! pImpl->m_capture_callback) return false;
     auto callback = pImpl->m_capture_callback.take().unwrap();
-    callback->call_once(
-        Err(FrameCaptureError { FrameCaptureErrorKind::Cancelled, "frame capture cancelled"_Str }));
+    callback->call_once(Err(rstd::move(error)));
+    return true;
 }
 
 auto VulkanRender::Impl::preparationReady() -> Result<PrepareOutcome, RenderPrepareError> {

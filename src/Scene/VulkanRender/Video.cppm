@@ -1144,9 +1144,13 @@ auto OpenMediaRuntime(Arc<Mutex<MediaRegistry::State>> state, MediaRegistry::Sta
                                                                /*loop=*/false,
                                                                producer,
                                                                opts);
-    if (dec_r.is_err())
+    if (dec_r.is_err()) {
+        auto error = rstd::move(dec_r).unwrap_err();
         return Err(
-            MediaError::decoder(MediaOperation::Open, rstd::move(dec_r).unwrap_err().message));
+            MediaError::decoder(MediaOperation::Open,
+                                rstd::move(error.message),
+                                error.kind == wavsen::video::Error::Kind::DecoderUnavailable));
+    }
     runtime.decoder = rstd::Some(rstd::move(dec_r).unwrap());
 #if __is_target_os(macos)
     if ((*runtime.decoder)->kind() != wavsen::video::FrameKind::VideoToolbox) {
@@ -1301,9 +1305,13 @@ void MediaRegistry::Clear() const {
 export namespace owe::video
 {
 inline auto ResourceFailure(MediaError error) -> vrento::resource::ResourceError {
-    return vrento::resource::ResourceError::external(
-        rstd::format("media operation={}", int(error.operation)),
-        Box<dyn<rstd::error::Error>>::make(rstd::move(error)));
+    const bool unavailable = error.cause.is_Decoder() && error.cause.as_Decoder().unavailable;
+    auto       message     = unavailable ? error.cause.as_Decoder().message.clone()
+                                         : rstd::format("media operation={}", int(error.operation));
+    auto       failure     = vrento::resource::ResourceError::external(
+        rstd::move(message), Box<dyn<rstd::error::Error>>::make(rstd::move(error)));
+    if (unavailable) failure.kind = vrento::resource::ResourceErrorKind::Unsupported;
+    return failure;
 }
 struct WavsenTextureFactory {
     MediaRegistry media;

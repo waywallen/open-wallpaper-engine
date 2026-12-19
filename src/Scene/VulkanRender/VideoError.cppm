@@ -19,8 +19,9 @@ enum class MediaOperation
     Convert
 };
 class MediaCause {
-    RSTD_ENUM(MediaCause, (Texture, (vrento::texture::Error error;)), (Decoder, (String message;)),
-              (Invalid, (String detail;)), (Backend, (vrento::vulkan::BackendError error;)))
+    RSTD_ENUM(MediaCause, (Texture, (vrento::texture::Error error;)),
+              (Decoder, (String message; bool unavailable;)), (Invalid, (String detail;)),
+              (Backend, (vrento::vulkan::BackendError error;)))
 };
 struct MediaError {
     MediaOperation operation;
@@ -29,8 +30,9 @@ struct MediaError {
                            MediaOperation         operation = MediaOperation::Prepare) -> MediaError {
         return { operation, MediaCause::Texture(rstd::move(error)) };
     }
-    static auto decoder(MediaOperation operation, String message) -> MediaError {
-        return { operation, MediaCause::Decoder(rstd::move(message)) };
+    static auto decoder(MediaOperation operation, String message, bool unavailable = false)
+        -> MediaError {
+        return { operation, MediaCause::Decoder(rstd::move(message), unavailable) };
     }
 };
 } // namespace owe::video

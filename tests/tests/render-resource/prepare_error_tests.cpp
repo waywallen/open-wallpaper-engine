@@ -3,10 +3,27 @@ import rstd;
 import wescene.scene_ref;
 import wescene.scene_render_pipeline;
 import wescene.shader_compile;
+import wescene.video;
 
 using namespace rstd::prelude;
 using namespace rstd::literals;
 using rstd::sync::Arc;
+
+TEST(PrepareError, UnavailableDecoderStopsTexturePreparation) {
+    auto reason = [](bool unavailable) {
+        auto resource = owe::video::ResourceFailure(owe::video::MediaError::decoder(
+            owe::video::MediaOperation::Open, "no decoder for codec hevc"_Str, unavailable));
+        resource.textures.push({ .name = "video-layer"_Str });
+        auto error = owe::vulkan::RenderPrepareError::Resources(
+            owe::vulkan::ResourcePrepareOperation::Continue, rstd::move(resource));
+        return owe::ScenePrepareError::Renderer(rstd::move(error)).terminalReason();
+    };
+    EXPECT_FALSE(reason(false).is_some());
+    auto failure = reason(true);
+    ASSERT_TRUE(failure.is_some());
+    EXPECT_TRUE(failure->as_str().contains("video-layer"_str));
+    EXPECT_TRUE(failure->as_str().contains("hevc"_str));
+}
 
 TEST(PrepareError, OwnsNestedResourceCauseAfterContextRelease) {
     auto make = [] {
@@ -21,6 +38,7 @@ TEST(PrepareError, OwnsNestedResourceCauseAfterContextRelease) {
         return owe::ScenePrepareError::Renderer(rstd::move(error));
     };
     auto  error    = make();
+    EXPECT_TRUE(error.terminalReason().is_none());
     auto& renderer = error.as_Renderer().source;
     EXPECT_EQ(renderer.context.resource_transaction, u64(17));
     EXPECT_EQ(renderer.context.compilation, 23u);

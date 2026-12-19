@@ -152,6 +152,7 @@ public:
     bool frameSubmitted() const;
     void requestFrameCapture(FrameCaptureCallback);
     void cancelFrameCapture();
+    bool failFrameCapture(FrameCaptureError);
     bool maintainResources();
 
     void configureRenderTargets(Scene&);

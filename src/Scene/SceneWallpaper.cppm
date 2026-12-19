@@ -66,6 +66,7 @@ struct SceneWallpaperConfig {
     SceneShadowSettings                 shadows;
     bool                                graphviz { false };
     Option<u64>                         random_seed;
+    Option<Box<dyn<FnMut<void(String)>>>> on_preparation_failure;
 };
 
 class SceneRuntimeController;

@@ -90,6 +90,7 @@ class MainMsg final {
               (LoadBenchBatch,
                (Option<SceneLoadBenchHandle> context; rstd::bench::probe::ProbeBatch batch;)),
               (LoadBenchFinish, (Option<SceneLoadBenchHandle> context;)),
+              (PreparationFailed, (Arc<SceneLoadState> load; String message; bool captured;)),
               (FirstFrame, (Option<SceneLoadBenchHandle>           context;
                             Option<rstd::bench::probe::ProbeBatch> batch;)),
               (Shutdown))
@@ -193,6 +194,7 @@ public:
     void on(MainMsg::LoadBenchBatch_payload&&);
     void on(MainMsg::LoadBenchFinish_payload&&);
     void on(MainMsg::FirstFrame_payload&&);
+    void on(MainMsg::PreparationFailed_payload&&);
 
     bool isGenGraphviz() const { return m_config.graphviz; }
 
@@ -325,9 +327,12 @@ private:
     }
     void applyPendingChanges();
     void applyMediaStatus();
+    void preparationFailed(const ScenePrepareError&);
 
     SceneRuntimeController&     m_main;
     Option<Arc<SceneLoadState>> m_scene_load;
+    Option<Arc<SceneLoadState>> m_pipeline_load;
+    Option<String>              m_terminal_error;
 
     Box<vulkan::VulkanRender>                 m_render;
     Option<Box<Scene>>                        m_scene_owner;
@@ -485,7 +490,7 @@ void SceneRenderController::stop() {
 
 void SceneRenderController::on(RenderMsg::Stop_payload&& m) {
     m_stopped = m.stop;
-    if (m.stop)
+    if (m.stop || m_terminal_error)
         frame_timer.Stop();
     else
         frame_timer.Run();
@@ -511,9 +516,9 @@ void SceneRenderController::applyPendingChanges() {
 void SceneRenderController::onDraw() {
     if (m_pending_swapchain && ! m_render->framePending()) on(m_pending_swapchain.take().unwrap());
     if (m_pending_scene && ! m_render->framePending()) on(m_pending_scene.take().unwrap());
-    applyPendingChanges();
+    if (! m_terminal_error) applyPendingChanges();
     frame_timer.FrameBegin();
-    if (m_pipeline.is_some() && m_scene && renderInited()) {
+    if (! m_terminal_error && m_pipeline.is_some() && m_scene && renderInited()) {
         const bool first_draw = ! m_first_frame_ok;
         auto       load_bench = loadBenchView();
         auto       first_frame_span =
@@ -555,7 +560,7 @@ void SceneRenderController::onDraw() {
             return (*m_pipeline)->prepare(fi, load_bench);
         }();
         if (prepared.is_err() || *prepared != PrepareOutcome::Ready) {
-            if (prepared.is_err()) ReportScenePreparationError(prepared.unwrap_err());
+            if (prepared.is_err()) preparationFailed(prepared.unwrap_err());
             frame_timer.FrameEnd();
             return;
         }
@@ -595,6 +600,22 @@ void SceneRenderController::onDraw() {
     frame_timer.FrameEnd();
 }
 
+void SceneRenderController::preparationFailed(const ScenePrepareError& error) {
+    if (m_terminal_error) return;
+    m_terminal_error = error.terminalReason();
+    if (! m_terminal_error) {
+        ReportScenePreparationError(error);
+        return;
+    }
+    frame_timer.Stop();
+    if (! m_pipeline_load || ! (*m_pipeline_load)->active.load()) return;
+    bool captured = m_render->failFrameCapture(
+        { FrameCaptureErrorKind::Unsupported, m_terminal_error->clone() });
+    if (m_main_tx)
+        (void)m_main_tx->send(MainMsg::PreparationFailed(
+            m_pipeline_load->clone(), m_terminal_error->clone(), captured));
+}
+
 void SceneRenderController::on(RenderMsg::SetFillMode_payload&& m) {
     m_fillmode = m.mode;
     if (frameBusy()) {
@@ -609,9 +630,9 @@ void SceneRenderController::on(RenderMsg::SetFillMode_payload&& m) {
 void SceneRenderController::rebuildRenderGraph(vulkan::RenderGraphResourceRetention retention,
                                                bool                                 evict_meshes,
                                                SceneLoadBenchRecorderView           load_bench) {
-    if (m_pipeline) {
+    if (m_pipeline && ! m_terminal_error) {
         auto result = (*m_pipeline)->rebuild(retention, evict_meshes, load_bench);
-        if (result.is_err()) ReportScenePreparationError(result.unwrap_err());
+        if (result.is_err()) preparationFailed(result.unwrap_err());
     }
 }
 
@@ -637,6 +658,8 @@ void SceneRenderController::on(RenderMsg::SetScene_payload&& m) {
     }
     detachSceneAudioResponseDemandCallback();
     m_pipeline = None();
+    m_pipeline_load = Some(rstd::move(m.load));
+    if (m_terminal_error.take() && ! m_stopped) frame_timer.Run();
     m_pending_properties.clear();
     m_scene               = nullptr;
     m_uniform_input       = nullptr;
@@ -675,7 +698,7 @@ void SceneRenderController::on(RenderMsg::SetMouseParallax_payload&& m) {
 }
 
 void SceneRenderController::on(RenderMsg::SetUserProperty_payload&& m) {
-    if (! m_scene) return;
+    if (! m_scene || m_terminal_error) return;
     if (frameBusy()) {
         for (auto& pending : m_pending_properties) {
             if (pending.key == m.key) {
@@ -715,7 +738,7 @@ void SceneRenderController::on(RenderMsg::SetUserProperty_payload&& m) {
         auto refresh_span =
             SceneLoadSpan(load_bench, &SceneLoadProbeIds::render_user_property_refresh);
         auto result = (*m_pipeline)->refreshMaterials();
-        if (result.is_err()) ReportScenePreparationError(result.unwrap_err());
+        if (result.is_err()) preparationFailed(result.unwrap_err());
     }
 }
 
@@ -726,7 +749,7 @@ void SceneRenderController::on(RenderMsg::SetMediaStatus_payload&& m) {
 }
 
 void SceneRenderController::applyMediaStatus() {
-    if (! m_scene || frameBusy() || ! m_media_status ||
+    if (! m_scene || m_terminal_error || frameBusy() || ! m_media_status ||
         ! rstd::exchange(m_media_status_pending, false))
         return;
     const auto& status = *m_media_status;
@@ -741,7 +764,7 @@ void SceneRenderController::applyMediaStatus() {
         RuntimeTextureProperty(status.previous_art_url.as_str()));
     if (renderInited() && (m_pipeline.is_some() && (*m_pipeline)->hasGraph())) {
         auto result = (*m_pipeline)->refreshMaterials();
-        if (result.is_err()) ReportScenePreparationError(result.unwrap_err());
+        if (result.is_err()) preparationFailed(result.unwrap_err());
     }
 }
 
@@ -840,7 +863,7 @@ void SceneRenderController::on(RenderMsg::SwapchainReady_payload&& m) {
     if (extent_changed && m_scene && (m_pipeline.is_some() && (*m_pipeline)->hasGraph())) {
         rebuildRenderGraph(vulkan::RenderGraphResourceRetention::KeepSceneTextures, false);
     }
-    if (m_stopped) {
+    if (m_stopped || m_terminal_error) {
         frame_timer.Stop();
         if (extent_changed && m_tx) (void)m_tx->send(RenderMsg::Draw());
     } else
@@ -856,6 +879,12 @@ void SceneRenderController::on(RenderMsg::RequestPreparationDiagnostics_payload&
 }
 
 void SceneRenderController::on(RenderMsg::RequestFrameCapture_payload&& m) {
+    if (m_terminal_error && m_pipeline_load && m_scene_load &&
+        Arc<SceneLoadState>::ptr_eq(*m_pipeline_load, *m_scene_load)) {
+        m.cb->call_once(Err(
+            FrameCaptureError { FrameCaptureErrorKind::Unsupported, m_terminal_error->clone() }));
+        return;
+    }
     m_render->requestFrameCapture(rstd::move(m.cb));
     if (m_tx) (void)m_tx->send(RenderMsg::Draw());
 }
@@ -1028,6 +1057,7 @@ void SceneRuntimeController::startMainLoop() {
                 RSTD_CASE_PAYLOAD(LoadBenchBatch, value) { on(rstd::move(value)); }
                 RSTD_CASE_PAYLOAD(LoadBenchFinish, value) { on(rstd::move(value)); }
                 RSTD_CASE_PAYLOAD(FirstFrame, value) { on(rstd::move(value)); }
+                RSTD_CASE_PAYLOAD(PreparationFailed, value) { on(rstd::move(value)); }
                 RSTD_CASE(Shutdown) {
                     m_sound_manager->shutdown();
                     finishLoadBench();
@@ -1236,6 +1266,16 @@ void SceneRuntimeController::on(MainMsg::LoadBenchFinish_payload&& m) {
         BenchContext(m_load_bench).run_id() == BenchContext(m.context).run_id()) {
         finishLoadBench();
     }
+}
+
+void SceneRuntimeController::on(MainMsg::PreparationFailed_payload&& m) {
+    if (! m_loading_scene || ! Arc<SceneLoadState>::ptr_eq(*m_loading_scene, m.load)) return;
+    m.load->active.store(false);
+    finishLoadBench();
+    if (m_config.on_preparation_failure)
+        (*m_config.on_preparation_failure)->operator()(rstd::move(m.message));
+    else if (! m.captured)
+        rstd_error("{}", m.message);
 }
 
 void SceneRuntimeController::on(MainMsg::FirstFrame_payload&& m) {

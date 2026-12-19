@@ -1111,7 +1111,7 @@ void reader_loop(HostState& s) {
 
 namespace waywallen
 {
-int run(int argc, char** argv) {
+static int run_session(int argc, char** argv, Mutex<Option<String>>& failure) {
     ww_renderer_log_init();
 
     Options opts = parse_args(argc, argv);
@@ -1282,7 +1282,13 @@ int run(int argc, char** argv) {
         });
     }
 
-    wp.configure(scene_config(opts, load_bench));
+    auto config = scene_config(opts, load_bench);
+    config.on_preparation_failure =
+        Some(Box<dyn<FnMut<void(String)>>>::make([&host, &failure](String message) {
+            *failure.lock().unwrap() = Some(rstd::move(message));
+            signal_shutdown(host);
+        }));
+    wp.configure(rstd::move(config));
 
     // The factory runs inside VulkanRender::init after the GPU is picked
     // and the VkDevice is created; that's when ww_bridge_pool_create can
@@ -1428,5 +1434,15 @@ int run(int argc, char** argv) {
     ww_bridge_close(host.sock);
 
     return 0;
+}
+
+int run(int argc, char** argv) {
+    Mutex<Option<String>> failure { None() };
+    int                   status = run_session(argc, argv, failure);
+    // Waywallen keeps the final stderr line as the renderer exit reason.
+    auto reason = failure.lock().unwrap();
+    if (! *reason) return status;
+    rstd::io::eprintln("Scene preparation failed: {}", **reason);
+    return 1;
 }
 } // namespace waywallen

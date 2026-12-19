@@ -166,6 +166,7 @@ int RunPreview(int argc, char** argv) {
     auto         texture_memory = args.texture_system ? owe::TextureMemorySession::System()
                                                       : owe::TextureMemorySession::VirtualMemory();
     Atomic<bool> audio_response_demand { false };
+    Atomic<bool> preparation_failed { false };
     auto         wallpaper = Some(Box<owe::SceneWallpaper>::make(texture_memory.options()));
     auto*        psw       = &**wallpaper;
 
@@ -179,6 +180,13 @@ int RunPreview(int argc, char** argv) {
     }
 
     owe::SceneWallpaperConfig config;
+    if (! screenshot) {
+        config.on_preparation_failure =
+            Some(Box<dyn<FnMut<void(String)>>>::make([&preparation_failed](String message) {
+                eprintln("Scene preparation failed: {}", message);
+                preparation_failed.store(true, Ordering::Release);
+            }));
+    }
     config.assets_dir      = rstd::move(args.assets_dir);
     config.source_pkg_path = rstd::move(args.scene_path);
     config.graphviz        = args.graphviz;
@@ -347,7 +355,7 @@ int RunPreview(int argc, char** argv) {
 #else
         constexpr auto event_wait = 33u;
 #endif
-        while (true) {
+        while (! preparation_failed.load(Ordering::Acquire)) {
             if (window) {
                 auto events = (**window).wait(event_wait);
                 if (events.is_err()) {
@@ -366,6 +374,7 @@ int RunPreview(int argc, char** argv) {
         }
     }
     wallpaper = None();
+    if (preparation_failed.load(Ordering::Acquire)) exit_code = 1;
     if (! args.texture_memory_output.is_empty()) {
         auto            stats = texture_memory.statistics();
         rstd::json::Map fields;
