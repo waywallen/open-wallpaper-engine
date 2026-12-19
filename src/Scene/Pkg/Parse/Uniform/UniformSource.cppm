@@ -297,7 +297,8 @@ struct UniformNodeConfigDraft {
     bool                          ride_parent_parallax { false };
     bool                          use_camera_eye_position { false };
     Option<array<float, 3>>       eye_position_override;
-    Option<ModelBounds>           shadow_bounds;
+    Option<ModelBounds>           mesh_bounds;
+    Option<SceneRef<PuppetLayer>> shadow_puppet;
     bool                          vertices_in_world_space { false };
     bool                          reverse_depth { false };
     Option<SceneRef<SceneNode>>   effect_projection_node;
@@ -588,11 +589,13 @@ public:
     auto ForBatch(usize batch) const -> ShadowUniformSource {
         return ShadowUniformSource(*this, Some(batch));
     }
-    auto ForCaster(SceneRef<SceneNode> node, const Option<ModelBounds>& bounds) const
+    auto ForCaster(SceneRef<SceneNode> node, const Option<ModelBounds>& mesh_bounds,
+                   const Option<SceneRef<PuppetLayer>>& puppet = None()) const
         -> ShadowUniformSource {
         ShadowUniformSource source(*this, None());
         Caster              caster { rstd::move(node) };
-        if (bounds) caster.bounds = Some(ModelBounds(*bounds));
+        if (mesh_bounds) caster.mesh_bounds = Some(ModelBounds(*mesh_bounds));
+        if (puppet) caster.puppet = Some((*puppet).clone());
         source.m_caster = Some(rstd::move(caster));
         return source;
     }
@@ -625,10 +628,11 @@ private:
         array<array<float, 96>, 6> batches {};
     };
     struct Caster {
-        SceneRef<SceneNode>     node;
-        Option<ModelBounds>     bounds;
-        mutable Option<u64>     revision;
-        mutable array<float, 8> indices {};
+        SceneRef<SceneNode>           node;
+        Option<ModelBounds>           mesh_bounds;
+        Option<SceneRef<PuppetLayer>> puppet;
+        mutable Option<u64>           revision;
+        mutable array<float, 8>       indices {};
     };
     void                        SelectViews(const Frame&, const Caster&) const;
     void                        Update(Frame&) const;

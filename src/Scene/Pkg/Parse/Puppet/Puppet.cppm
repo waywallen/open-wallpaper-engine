@@ -15,6 +15,22 @@ export namespace owe
 
 class PuppetLayer;
 
+struct ModelBounds {
+    Eigen::Vector3f center;
+    Eigen::Vector3f half_extent;
+};
+
+class ModelBoundsBuilder {
+public:
+    bool Include(const Eigen::Vector3f& minimum, const Eigen::Vector3f& maximum);
+    auto Finish() const -> Option<ModelBounds>;
+
+private:
+    Eigen::Vector3f m_minimum;
+    Eigen::Vector3f m_maximum;
+    bool            m_initialized {};
+};
+
 class Puppet {
 public:
     enum class PlayMode
@@ -246,6 +262,7 @@ public:
     };
 
     void prepared(slice<AnimationLayer>);
+    auto Bounds(const Option<ModelBounds>& mesh) const -> Option<ModelBounds>;
 
     // Borrowed until this instance is evaluated, prepared, or destroyed again.
     slice<Eigen::Affine3f>  genFrame(double time) noexcept;

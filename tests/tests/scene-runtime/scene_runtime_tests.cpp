@@ -778,15 +778,16 @@ TEST(ShadowUniformSource, UsesAuthoredCascadeExtentAndLightObjectFrame) {
     auto            matrices =
         scene_test::Capture(frame, source, owe::ShadowUniformOutput::ViewProjectionMatrices);
     ASSERT_EQ(matrices.size(), usize(96));
-    EXPECT_NEAR(matrices[usize(8)], 0.2f, 1e-6f);
-    EXPECT_NEAR(matrices[usize(5)], 0.2f, 1e-6f);
-    EXPECT_NEAR(matrices[usize(2)], -1.0f / 120.0f, 1e-6f);
-    EXPECT_NEAR(matrices[usize(12)], 1.0f, 1e-6f);
+    constexpr float axis = 0.99830814f;
+    EXPECT_NEAR(matrices[usize(8)], axis * 0.2f, 1e-6f);
+    EXPECT_NEAR(matrices[usize(5)], axis * 0.2f, 1e-6f);
+    EXPECT_NEAR(matrices[usize(2)], -axis / 120.0f, 1e-6f);
+    EXPECT_NEAR(matrices[usize(12)], axis, 1e-6f);
     EXPECT_NEAR(matrices[usize(14)], 0.5f, 1e-6f);
-    EXPECT_NEAR(matrices[usize(16 + 8)], 2.0f / 30.0f, 1e-6f);
-    EXPECT_NEAR(matrices[usize(16 + 2)], -1.0f / 120.0f, 1e-6f);
-    EXPECT_NEAR(matrices[usize(32 + 2)], -1.0f / 120.0f, 1e-6f);
-    EXPECT_NEAR(matrices[usize(32 + 8)], 0.05f, 1e-6f);
+    EXPECT_NEAR(matrices[usize(16 + 8)], axis * 2.0f / 30.0f, 1e-6f);
+    EXPECT_NEAR(matrices[usize(16 + 2)], -axis / 120.0f, 1e-6f);
+    EXPECT_NEAR(matrices[usize(32 + 2)], -axis / 120.0f, 1e-6f);
+    EXPECT_NEAR(matrices[usize(32 + 8)], axis * 0.05f, 1e-6f);
     EXPECT_FLOAT_EQ(matrices[usize(48)], 0.0f);
 
     auto params = scene_test::Capture(frame, source, owe::ShadowUniformOutput::ShadowParams);
@@ -1014,6 +1015,77 @@ TEST(ShadowUniformSource, CasterKeepsSparseFaceIndicesAndTracksMotion) {
     check({ -4, 0, 0 }, u32(), 0);
 }
 
+TEST(ShadowUniformSource, CasterBoundsFollowVisiblePuppetLayersIncludingZeroBlend) {
+    owe::Scene scene;
+    auto       camera = owe::SceneRef<owe::SceneCamera>::make(
+        owe::SceneCamera::MakePerspective(1.0, 0.1, 1000.0, 50.0));
+    camera->SetLookAt(Eigen::Vector3d::Zero(), -Eigen::Vector3d::UnitZ(), Eigen::Vector3d::UnitY());
+    auto layout = owe::SceneRef<owe::ShadowAtlasLayout>::make();
+    ASSERT_TRUE(layout->Add(i32(1), owe::SceneLightType::Point));
+    auto lamp  = owe::SceneRef<owe::SceneNode>::make();
+    lamp->ID() = i32(1);
+    auto light = scene.RegisterLight(Box<owe::SceneLight>::make(owe::SceneLight::Desc {
+        .type = owe::SceneLightType::Point, .radius = 30.0f, .cast_shadow = true }));
+    light->setNode(lamp.as_ptr());
+    owe::ShadowUniformSource source(
+        camera.clone(), ref<owe::Scene>::from_raw_parts(&scene), layout.clone());
+
+    auto puppet = Arc<owe::Puppet>::make();
+    auto draft  = puppet.get_mut().unwrap();
+    draft->bones.emplace_back();
+    auto add_clip = [&](int id, float x, float size, bool valid) {
+        auto& anim    = draft->anims.emplace_back();
+        anim.id       = id;
+        anim.mode     = owe::Puppet::PlayMode::Loop;
+        anim.fps      = 30;
+        anim.length   = 60;
+        anim.has_aabb = valid;
+        anim.aabb_min = { x - size, -size, -size };
+        anim.aabb_max = { x + size, size, size };
+    };
+    add_clip(1, -4, 0.1f, true);
+    add_clip(2, 4, 0.1f, true);
+    add_clip(3, 0, 100, true);
+    add_clip(4, 0, 0, true);
+    add_clip(5, 0, 0, false);
+    draft->prepared();
+
+    owe::PuppetLayer::AnimationLayer layers[] = {
+        { .id = 1, .layer_id = 11 },
+        { .id = 2, .blend = 0.0 },
+        { .id = 4 },
+        { .id = 5, .visible = false, .layer_id = 15 },
+    };
+    auto layer = owe::SceneRef<owe::PuppetLayer>::make(puppet.clone());
+    layer->prepared(slice<owe::PuppetLayer::AnimationLayer>::from_raw_parts(layers, usize(4)));
+    auto state = owe::SceneRef<owe::SceneAnimationLayer>::make("right"_Str);
+    state->SetBlend(0.0f);
+    layer->SetRuntimeAnimationLayer(usize(1), state.clone());
+    owe::Mdl mdl;
+    auto&    mesh = mdl.meshes.emplace_back();
+    mesh.positions.push({ -0.1f, -0.1f, 3.9f });
+    mesh.positions.push({ 0.1f, 0.1f, 4.1f });
+    mdl.puppet             = Some(puppet.clone());
+    auto            model  = owe::SceneRef<owe::SceneNode>::make();
+    auto            caster = source.ForCaster(model.clone(), mdl.MeshBounds(), Some(layer.clone()));
+    owe::SceneFrame frame;
+    auto            check = [&](u32 count, float packed) {
+        ++frame.revision;
+        auto indices = scene_test::Capture(frame, caster, owe::ShadowUniformOutput::ViewIndices);
+        EXPECT_EQ(model->shadow.instance_counts[usize()], count);
+        EXPECT_FLOAT_EQ(indices[usize()], packed);
+    };
+    check(u32(6), 181896);
+    state->SetVisible(false);
+    check(u32(1), 1);
+    layer->SetAnimationVisible(i32(11), false);
+    check(u32(1), 4);
+    state->SetVisible(true);
+    check(u32(1), 0);
+    layer->SetAnimationVisible(i32(15), true);
+    check(u32(6), 181896);
+}
+
 TEST(ShadowUniformSource, CameraCullsAndCompactsPointLightsAcrossAllConsumers) {
     using Output = owe::ShadowUniformOutput;
     using Type   = owe::SceneLightType;
@@ -1164,22 +1236,24 @@ TEST(ShadowUniformSource, SpotAndDirectionalReceiversUseTheirOwnViewportRanges) 
     EXPECT_FLOAT_EQ(dir_params[usize(1)], 1.0f);
 }
 
-TEST(ShadowUniformSource, DirectionalCascadeUsesSeparateLateralAndDepthCenters) {
+TEST(ShadowUniformSource, DirectionalCascadesMatchRotatedLightAtFinalEye) {
     owe::Scene scene;
     auto       camera = owe::SceneRef<owe::SceneCamera>::make(
         owe::SceneCamera::MakePerspective(1.0, 0.1, 1000.0, 50.0));
     camera->SetLookAt(
-        Eigen::Vector3d::Zero(), Eigen::Vector3d(1.0, 0.0, 1.0), Eigen::Vector3d::UnitY());
+        { -4.088191, 1.77446, -9.673468 }, { 3, 0, 1.18551 }, Eigen::Vector3d::UnitY());
     auto light_node  = owe::SceneRef<owe::SceneNode>::make();
     light_node->ID() = i32(1);
+    light_node->SetRotation({ 2.93859f, 3.40339f, 2.71591f });
     scene.RootMut()->AppendChild(light_node.clone());
     auto light = scene.RegisterLight(Box<owe::SceneLight>::make(owe::SceneLight::Desc {
         .type              = owe::SceneLightType::Directional,
-        .cascade_distances = { 4.0f, 8.0f, 12.0f },
+        .cascade_distances = { 4.46f, 8.41f, 24.23f },
         .cast_shadow       = true,
     }));
     light->setNode(light_node.as_ptr());
-    auto shadows = owe::SceneRef<owe::ShadowAtlasLayout>::make();
+    auto shadows = owe::SceneRef<owe::ShadowAtlasLayout>::make(
+        owe::SceneShadowSettings { .quality = owe::SceneShadowQuality::Ultra });
     ASSERT_TRUE(shadows->Add(i32(1), owe::SceneLightType::Directional));
     owe::ShadowUniformSource source(
         rstd::move(camera), ref<owe::Scene>::from_raw_parts(&scene), rstd::move(shadows));
@@ -1187,19 +1261,26 @@ TEST(ShadowUniformSource, DirectionalCascadeUsesSeparateLateralAndDepthCenters) 
     const auto matrices = scene_test::Capture(
         owe::SceneFrame {}, source, owe::ShadowUniformOutput::ViewProjectionMatrices);
     ASSERT_EQ(matrices.size(), usize(96));
-    const float     diagonal       = static_cast<float>(1.0 / rstd::f64(2.0).sqrt().to_primitive());
-    const float     half_texel_ndc = 1.0f / owe::ShadowAtlasLayout().TileExtent().to_primitive();
-    EXPECT_NEAR(matrices[usize(12)], -diagonal, half_texel_ndc);
-    EXPECT_NEAR(matrices[usize(14)], 0.5f + diagonal / 32.0f, 1e-6f);
-    EXPECT_NEAR(matrices[usize(16 + 12)], -diagonal, half_texel_ndc);
-    EXPECT_NEAR(matrices[usize(16 + 14)], 0.5f + diagonal / 16.0f, 1e-6f);
+    EXPECT_NEAR(matrices[usize(12)], 2.9325297f, 1e-5f);
+    EXPECT_NEAR(matrices[usize(13)], -0.67268813f, 1e-5f);
+    EXPECT_NEAR(matrices[usize(14)], 0.2979666f, 1e-5f);
+    EXPECT_NEAR(matrices[usize(28)], 1.2420357f, 1e-5f);
+    EXPECT_NEAR(matrices[usize(29)], -0.33926883f, 1e-5f);
+    EXPECT_NEAR(matrices[usize(30)], 0.2979666f, 1e-5f);
+    EXPECT_NEAR(matrices[usize(44)], -0.001949798f, 1e-5f);
+    EXPECT_NEAR(matrices[usize(45)], -0.09359139f, 1e-5f);
+    EXPECT_NEAR(matrices[usize(46)], 0.31300309f, 1e-5f);
+    auto       batch  = source.ForBatch(usize());
+    const auto caster = scene_test::Capture(
+        owe::SceneFrame {}, batch, owe::ShadowUniformOutput::ViewProjectionMatrices);
+    for (usize i {}; i < usize(48); ++i) EXPECT_FLOAT_EQ(caster[i], matrices[i]);
 }
 
-TEST(ShadowUniformSource, DirectionalCascadeKeepsTexelPhaseInLightRigSpace) {
+TEST(ShadowUniformSource, DirectionalCascadeTruncatesInWorldSpace) {
     owe::Scene scene;
     auto       camera = owe::SceneRef<owe::SceneCamera>::make(
         owe::SceneCamera::MakePerspective(1.0, 0.1, 1000.0, 50.0));
-    camera->SetLookAt(Eigen::Vector3d::Zero(), -Eigen::Vector3d::UnitZ(), Eigen::Vector3d::UnitY());
+    camera->SetLookAt({ 0, -0.21875, 16.21875 }, { 0, -0.21875, 0 }, Eigen::Vector3d::UnitY());
     auto rig         = owe::SceneRef<owe::SceneNode>::make();
     auto light_node  = owe::SceneRef<owe::SceneNode>::make();
     light_node->ID() = i32(1);
@@ -1216,22 +1297,21 @@ TEST(ShadowUniformSource, DirectionalCascadeKeepsTexelPhaseInLightRigSpace) {
     owe::ShadowUniformSource source(
         rstd::move(camera), ref<owe::Scene>::from_raw_parts(&scene), rstd::move(shadows));
 
-    const auto tile_extent = owe::ShadowAtlasLayout().TileExtent().to_primitive();
     owe::SceneFrame frame;
-    const auto      grid_x = [&](float rig_z) {
+    const auto      check = [&]() {
         ++frame.revision;
         const auto matrices =
             scene_test::Capture(frame, source, owe::ShadowUniformOutput::ViewProjectionMatrices);
-        const float projected_x = matrices[usize(8)] * (rig_z - 3.03125f) + matrices[usize(12)];
-        return (0.5f * projected_x + 0.5f) * tile_extent;
+        EXPECT_NEAR(matrices[usize(12)], -0.99830814f / 128.0f, 1e-7f);
+        EXPECT_NEAR(matrices[usize(13)], 0.99830814f / 128.0f, 1e-7f);
     };
-    const auto initial = grid_x(0.0f);
+    check();
     light_node->SetTranslate({ 0.0f, 0.0f, 0.03125f });
-    EXPECT_FLOAT_EQ(grid_x(0.0f), initial);
+    check();
     rig->SetTranslate({ 0.0f, 0.0f, 0.03125f });
-    EXPECT_FLOAT_EQ(grid_x(0.03125f), initial);
+    check();
     rig->SetTranslate({ 0.0f, 0.0f, 0.21875f });
-    EXPECT_FLOAT_EQ(grid_x(0.21875f), initial + 2.0f);
+    check();
 }
 
 TEST(VolumetricUniformSource, SpotConeUsesShadowSlotAndRuntimeLightParameters) {

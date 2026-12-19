@@ -3999,6 +3999,67 @@ TEST(ImageEffectCamera, PassthroughFollowsActiveProjectionAndTransforms) {
     }
 }
 
+TEST(SceneCameraParsing, WrapLoopClosesCameraCurvesAtTheAuthoredEnd) {
+    using namespace rstd::prelude;
+    auto document = owe::wpscene::ParseSceneDocumentJson(R"JSON({
+        "camera": {"eye":"0 0 5","center":"0 0 0","up":"0 1 0"},
+        "general": {"orthogonalprojection":null,"fov":50,"nearz":0.01,"farz":1000},
+        "objects": [{"id":1,"camera":"default","path":"orbit.json","queuemode":"sequential"}]
+    })JSON"_str,
+                                                         24);
+    ASSERT_TRUE(document);
+    auto temporary = rstd::fs::TempDir::make("owe-camera-path"_str).unwrap();
+    auto root      = rstd::path::PathBuf::from(temporary.path().as_os_str().to_os_string());
+    ASSERT_TRUE(rstd::fs::write(root.join("orbit.json"_str).as_path(), R"JSON({
+        "paths": [{
+            "options":{"fps":10,"length":20,"mode":"single","wraploop":false},
+            "eye":{"c0":[{"frame":2,"value":0},{"frame":10,"value":10}]}
+        },{
+            "options":{"fps":10,"length":20,"mode":"loop","wraploop":true},
+            "eye":{
+                "c0":[{"frame":2,"value":0,"front":{"x":0.5,"y":4}},
+                      {"frame":10,"value":10,"front":{"x":0.5,"y":0}},
+                      {"frame":30,"value":100}],
+                "c1":[{"frame":0,"value":1,"step":true},{"frame":10,"value":3}],
+                "c2":[{"frame":0,"value":5}]
+            },
+            "fov":[{"frame":0,"value":40},{"frame":10,"value":60},
+                   {"frame":20,"value":90,"back":{"x":-1,"y":12}}]
+        }]
+    })JSON"_bytes)
+                    .is_ok());
+    auto assets = owe::fs::make_physical_fs(
+        owe::fs::Path(rstd::cppstd::as_str(WAYWALLEN_ASSETS_DIR).unwrap()));
+    ASSERT_TRUE(assets);
+    owe::fs::VFS vfs;
+    ASSERT_TRUE(vfs.mount("/assets"_str, rstd::move(assets).unwrap()));
+    ASSERT_TRUE(vfs.mount("/assets"_str, owe::fs::make_physical_fs(temporary.path()).unwrap()));
+    wavsen::audio::SoundManager sound;
+    owe::SceneParser            parser;
+    auto parsed = parser.Parse("camera-loop"_str,
+                               ref<owe::wpscene::SceneDocument>::from_raw_parts(&*document),
+                               mut_ref<owe::fs::VFS>::from_raw_parts(&vfs),
+                               mut_ref<wavsen::audio::SoundManager>::from_raw_parts(&sound));
+    ASSERT_TRUE(parsed);
+    auto& scene  = *parsed->scene;
+    auto  camera = scene.CameraHandle("global_perspective"_str).unwrap();
+    scene.TickCameraPaths();
+    scene.PassFrameTime(1.5);
+    scene.TickCameraPaths();
+    EXPECT_DOUBLE_EQ(camera->Transforms().eye.x(), 10.0);
+    scene.PassFrameTime(2.0);
+    scene.TickCameraPaths();
+    EXPECT_NEAR(camera->Transforms().eye.x(), 3.5, 1e-5);
+    EXPECT_DOUBLE_EQ(camera->Transforms().eye.y(), 3.0);
+    EXPECT_DOUBLE_EQ(camera->Transforms().eye.z(), 5.0);
+    EXPECT_DOUBLE_EQ(camera->Fov(), 50.0);
+    scene.PassFrameTime(0.5);
+    scene.TickCameraPaths();
+    EXPECT_DOUBLE_EQ(camera->Transforms().eye.x(), 0.0);
+    EXPECT_DOUBLE_EQ(camera->Transforms().eye.y(), 1.0);
+    EXPECT_DOUBLE_EQ(camera->Fov(), 40.0);
+}
+
 TEST(SceneCameraParsing, OrthographicPathSharesViewPlaneMotionWithPerspectiveLayers) {
     using namespace rstd::prelude;
     auto document = owe::wpscene::ParseSceneDocumentJson(R"JSON({

@@ -113,6 +113,36 @@ static BindLinear DecomposeBindLinear(const Matrix3f& linear) {
     return { q, scale };
 }
 
+bool ModelBoundsBuilder::Include(const Vector3f& minimum, const Vector3f& maximum) {
+    if (! minimum.allFinite() || ! maximum.allFinite() || (minimum.array() > maximum.array()).any())
+        return false;
+    m_minimum     = m_initialized ? m_minimum.cwiseMin(minimum).eval() : minimum;
+    m_maximum     = m_initialized ? m_maximum.cwiseMax(maximum).eval() : maximum;
+    m_initialized = true;
+    return true;
+}
+
+auto ModelBoundsBuilder::Finish() const -> Option<ModelBounds> {
+    if (! m_initialized || (m_maximum - m_minimum).isZero()) return None();
+    return Some(ModelBounds { (m_minimum + m_maximum) * 0.5f, (m_maximum - m_minimum) * 0.5f });
+}
+
+auto PuppetLayer::Bounds(const Option<ModelBounds>& mesh) const -> Option<ModelBounds> {
+    ModelBoundsBuilder result;
+    for (const auto& layer : m_layers) {
+        if (! layer.anim || ! layer.Visible()) continue;
+        const auto& animation = *layer.anim;
+        // Older clips have no bounds and may move outside the mesh.
+        if (! animation.has_aabb) return None();
+        const Vector3f minimum(animation.aabb_min.data()), maximum(animation.aabb_max.data());
+        if (minimum.x() >= maximum.x()) continue;
+        if (! result.Include(minimum, maximum)) return None();
+    }
+    auto bounds = result.Finish();
+    if (! bounds && mesh) return Some(ModelBounds(*mesh));
+    return bounds;
+}
+
 void Puppet::prepared() {
     for (usize i {}; i < bones.len(); ++i) {
         auto& b = bones[i];

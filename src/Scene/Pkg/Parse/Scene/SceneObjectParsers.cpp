@@ -445,7 +445,6 @@ void ParseModelObjImpl(SceneLayerBuildContext& context, wpscene::ModelObject& mo
 
     UniformNodeConfigDraft svData;
     svData.SetParallaxContract(model_obj.parallax, model_obj.id);
-    if (node->shadow.cast) svData.shadow_bounds = mdl.Bounds();
     svData.use_camera_eye_position = true;
     if (context.layer_resources->orthographic_scene) {
         svData.eye_position_override = Some(array<float, 3> {
@@ -459,6 +458,10 @@ void ParseModelObjImpl(SceneLayerBuildContext& context, wpscene::ModelObject& mo
         model_puppet_layer =
             Some(MakePuppetLayer((*mdl.puppet).clone(), model_obj.puppet_layers.as_slice()));
         RegisterPuppetLayer(context, node.as_ptr(), (*model_puppet_layer).clone());
+    }
+    if (node->shadow.cast) {
+        svData.mesh_bounds = mdl.MeshBounds();
+        if (model_puppet_layer) svData.shadow_puppet = Some((*model_puppet_layer).clone());
     }
 
     for (const auto& mdl_mesh : mdl.meshes) {

@@ -82,7 +82,8 @@ bool RegisterUniformNodeSources(Scene& scene, const SceneRef<UniformSceneState>&
     (void)writer->AttachNode(*node_id, texture, i32());
     if (node->shadow.cast && uniform_state->shadows) {
         const auto caster = registrar->Register(Box<dyn<UniformSource>>::make(
-            (*uniform_state->shadows)->ForCaster(node.clone(), config.shadow_bounds)));
+            (*uniform_state->shadows)
+                ->ForCaster(node.clone(), config.mesh_bounds, config.shadow_puppet)));
         (void)writer->AttachNode(*node_id, caster, i32());
     }
     return true;

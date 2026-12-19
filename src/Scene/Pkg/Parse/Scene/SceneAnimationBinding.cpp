@@ -65,6 +65,21 @@ Vec<SceneAnimationEvent> ToSceneAnimationEvents(slice<wpscene::AnimEvent> events
     return result;
 }
 
+void CloseCameraAxis(Vec<SceneAnimationKey>& keys, i32 end) {
+    while (keys.len() > usize(1) && keys.last().unwrap()->frame > end) (void)keys.pop();
+    if (keys.len() < usize(2)) return;
+
+    // WE closes at the clip end even when the first key starts after frame zero.
+    if (keys.last().unwrap()->frame < end) keys.push(SceneAnimationKey { .frame = end });
+    const auto& first = keys[usize()];
+    auto&       last  = keys.last_mut().unwrap().get_mut();
+    last.value        = first.value;
+    last.step         = first.step;
+    last.back_enabled = first.front_enabled;
+    last.back_x       = -first.front_x;
+    last.back_y       = -first.front_y;
+}
+
 SceneAnimationCurve BuildSceneAnimationCurve(const owe::wpscene::AnimCurve& curve) {
     return SceneAnimationCurve {
         .c0       = ToSceneAnimationAxis(curve.c0.as_slice()),
@@ -586,9 +601,15 @@ void owe::LoadCameraObjectPath(SceneLayerBuildContext& context, const wpscene::C
         auto assign = [&](Option<Arc<SceneAnimationCurve>>& destination,
                           const Option<wpscene::AnimCurve>& source) {
             if (source.is_none()) return;
-            auto curve  = Arc<SceneAnimationCurve>::make(ToSceneAnimationCurve(*source));
-            clip.length = rstd::cmp::max(curve->EndFrame(), clip.length);
-            destination = Some(rstd::move(curve));
+            auto curve = ToSceneAnimationCurve(*source);
+            if (authored.options.wraploop && authored.options.length > i32()) {
+                CloseCameraAxis(curve.c0, clip.length);
+                CloseCameraAxis(curve.c1, clip.length);
+                CloseCameraAxis(curve.c2, clip.length);
+            } else {
+                clip.length = rstd::cmp::max(curve.EndFrame(), clip.length);
+            }
+            destination = Some(Arc<SceneAnimationCurve>::make(rstd::move(curve)));
         };
         assign(clip.eye, authored.eye);
         assign(clip.center, authored.center);

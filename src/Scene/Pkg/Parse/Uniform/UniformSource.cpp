@@ -918,6 +918,15 @@ auto ShadowAtlasLayout::Viewports(usize batch_index) const -> Vec<SceneShadowVie
 
 namespace
 {
+auto DirectionalShadowAxis(const Vector3d& axis) -> Vector3d {
+    // WE uses one inverse square root iteration for the view matrix, after snapping.
+    const auto squared = static_cast<float>(axis.squaredNorm());
+    if (! f32(squared).is_finite()) return axis.normalized();
+    const auto  bits     = f32(squared).to_bits().to_primitive();
+    const float estimate = f32::from_bits(u32(0x5f375a86u - (bits >> 1))).to_primitive();
+    return axis * (estimate * (1.5f - 0.5f * squared * estimate * estimate));
+}
+
 struct PointProjection {
     Matrix4d matrix { Matrix4d::Zero() };
     float    penumbra {};
@@ -1502,10 +1511,11 @@ bool ShadowUniformSource::Frustum::Intersects(const Vector3f& center, float radi
 }
 
 void ShadowUniformSource::SelectViews(const Frame& frame, const Caster& caster) const {
-    auto&       node    = *caster.node;
-    const auto& bounds  = caster.bounds;
-    auto&       counts  = node.shadow.instance_counts;
-    const auto  batches = m_shadows->Batches();
+    auto&       node = *caster.node;
+    const auto& bounds =
+        caster.puppet ? (*caster.puppet)->Bounds(caster.mesh_bounds) : caster.mesh_bounds;
+    auto&      counts  = node.shadow.instance_counts;
+    const auto batches = m_shadows->Batches();
     counts.resize(batches.len(), u32());
     Vector3f center = Vector3f::Zero();
     float    radius = 0;
@@ -1578,47 +1588,29 @@ void ShadowUniformSource::Update(Frame& frame) const {
         light_node->UpdateTrans();
         if (! valid_camera) continue;
         const Matrix3d  light_frame = light_node->ModelTrans().block<3, 3>(0, 0);
-        Eigen::Vector3d view_x      = light_frame.col(2);
-        Eigen::Vector3d view_y      = light_frame.col(1);
-        Eigen::Vector3d view_z      = light_frame.col(0);
-        if (! view_x.allFinite() || ! view_y.allFinite() || ! view_z.allFinite() ||
-            view_x.squaredNorm() <= 1e-12 || view_y.squaredNorm() <= 1e-12 ||
-            view_z.squaredNorm() <= 1e-12) {
+        if (! light_frame.allFinite() || light_frame.colwise().squaredNorm().minCoeff() <= 1e-12) {
             continue;
         }
-        view_x.normalize();
-        view_y.normalize();
-        view_z.normalize();
-
-        // Keep texel phase in the light rig's space, independent of the light's local position.
-        Vector3d grid_origin = Vector3d::Zero();
-        if (const auto* parent = light_node->Parent()) {
-            grid_origin = parent->ModelTrans().block<3, 1>(0, 3);
-        }
-        const auto snap_offset = [grid_origin](const Vector3d& axis,
-                                               const Vector3d& center,
-                                               double          texel_size) {
-            const auto texels = f64(axis.dot(grid_origin - center) / texel_size);
-            return texels.is_finite() ? (texels.round() - texels).to_primitive() * texel_size : 0.0;
-        };
+        const Vector3d axis_x  = light_frame.col(2).normalized();
+        const Vector3d axis_y  = light_frame.col(1).normalized();
+        const Vector3d axis_z  = light_frame.col(0).normalized();
+        const Vector3d lateral = forward - axis_z * axis_z.dot(forward);
+        Matrix4d       view    = Matrix4d::Identity();
+        view.block<1, 3>(0, 0) = DirectionalShadowAxis(light_frame.col(2)).transpose();
+        view.block<1, 3>(1, 0) = DirectionalShadowAxis(light_frame.col(1)).transpose();
+        view.block<1, 3>(2, 0) = DirectionalShadowAxis(light_frame.col(0)).transpose();
         const double camera_far =
             rstd::cmp::max(0.001, f64(m_camera->FarClip()).abs().to_primitive());
         const double shared_depth = static_cast<double>(light->desc().cascade_distances[1]) * 4.0;
         for (usize cascade {}; cascade < usize(3); ++cascade) {
             const float     authored = light->desc().cascade_distances[cascade.to_primitive()];
             const double    distance = authored > 0.0f ? static_cast<double>(authored) : camera_far;
-            const Vector3d  lateral_center = camera_transform.eye + forward * (distance * 0.5);
-            const Vector3d  depth_center   = camera_transform.eye + forward * (distance * 0.25);
-            const double    texel_size     = distance / m_shadows->TileExtent().to_primitive();
-            Eigen::Matrix4d view       = Eigen::Matrix4d::Identity();
-            view.block<1, 3>(0, 0)     = view_x.transpose();
-            view.block<1, 3>(1, 0)     = view_y.transpose();
-            view.block<1, 3>(2, 0)     = view_z.transpose();
-            view(0, 3) =
-                -view_x.dot(lateral_center) + snap_offset(view_x, lateral_center, texel_size);
-            view(1, 3) =
-                -view_y.dot(lateral_center) + snap_offset(view_y, lateral_center, texel_size);
-            view(2, 3) = -view_z.dot(depth_center);
+            const Vector3d  center   = camera_transform.eye + lateral * (distance * 0.5);
+            const auto      texel    = f64(distance / m_shadows->TileExtent().to_primitive());
+            const Vector3d  snapped  = center -
+                                       axis_x * (f64(axis_x.dot(center)) % texel).to_primitive() -
+                                       axis_y * (f64(axis_y.dot(center)) % texel).to_primitive();
+            view.block<3, 1>(0, 3)   = -view.block<3, 3>(0, 0) * snapped;
 
             const double half_extent = distance * 0.5;
             // WE shares the middle cascade's depth range with the near cascade.
