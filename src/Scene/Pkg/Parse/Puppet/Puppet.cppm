@@ -120,7 +120,7 @@ public:
     };
 
     // Per-bone, per-frame curve (anim.length + 1 samples). Reused by both the
-    // mdla>=3 blend_curves block and mdla==6 scalar_curves
+    // mdla>=3 blend_curves block and mdla>=6 scalar_curves
     // (draw order values).
     struct BoneFrameCurve {
         Vec<float> values;
@@ -173,7 +173,7 @@ public:
         array<float, 3> aabb_min {};
         array<float, 3> aabb_max {};
         bool            has_aabb { false };
-        // MDLA v6 per-bone draw order curves, sampled independently of TRS.
+        // MDLA v6+ per-bone draw order curves, sampled independently of TRS.
         Vec<BoneFrameCurve> scalar_curves;
         // Source animation and frame range for editor-created clips.
         Option<AnimSourceClip> source_clip;

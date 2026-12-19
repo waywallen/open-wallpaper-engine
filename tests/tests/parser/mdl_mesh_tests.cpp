@@ -153,6 +153,42 @@ TEST(MdlPuppet, AnimationIdsAboveOneHundredThousandAreParsed) {
     EXPECT_TRUE(found);
 }
 
+TEST(MdlPuppet, Mdlv26KeepsAnimatedFaceAttachment) {
+    auto path = rstd::format("{}/2963361426/scene.pkg",
+                             rstd::cppstd::as_str(WAYWALLEN_WORKSHOP_DIR).unwrap());
+    auto pkg  = owe::fs::WPPkgFs::open(owe::fs::Path(path.as_str()));
+    if (pkg.is_err()) GTEST_SKIP() << "workshop 2963361426 is not available";
+    owe::fs::VFS vfs;
+    ASSERT_TRUE(vfs.mount("/assets"_str, pkg->mount_handle()).is_ok());
+    owe::Mdl model;
+    ASSERT_TRUE(owe::MdlParser::Parse("models/kirby/kirby.mdl"_str, vfs, model));
+    ASSERT_EQ(model.header.mdlv, 26);
+    EXPECT_TRUE(model.mesh_groups.is_empty());
+    EXPECT_EQ(model.mdls, 4);
+    EXPECT_EQ(model.mdla, 7);
+    ASSERT_TRUE(model.puppet.is_some());
+    const auto& puppet = *model.puppet;
+    ASSERT_EQ(puppet->bones.len(), usize(40));
+    auto face = puppet->attachmentIndex("Face"_str);
+    ASSERT_TRUE(face.is_some());
+    EXPECT_EQ(puppet->attachments[*face].bone_index, 28);
+    ASSERT_EQ(puppet->anims.len(), usize(27));
+    EXPECT_EQ(puppet->anims[usize(1)].id, 2);
+    EXPECT_EQ(puppet->anims[usize(26)].id, 38);
+    EXPECT_TRUE(puppet->anims[usize(26)].source_clip.is_some());
+    owe::PuppetLayer                 layer(puppet.clone());
+    owe::PuppetLayer::AnimationLayer idle { .id = 1 };
+    layer.prepared(slice<owe::PuppetLayer::AnimationLayer>::from_raw_parts(&idle, usize(1)));
+    const auto start    = layer.attachmentTransform(*face, 0.0);
+    auto       playback = layer.AnimationPlaybackAt(usize());
+    ASSERT_TRUE(playback.is_some());
+    (*playback)->SetFrame(12.0f);
+    const auto later = layer.attachmentTransform(*face, 0.5);
+    ASSERT_TRUE(start.is_some() && later.is_some());
+    EXPECT_TRUE(start->matrix().allFinite() && later->matrix().allFinite());
+    EXPECT_FALSE(start->matrix().isApprox(later->matrix(), 1e-5f));
+}
+
 TEST(MdlPuppet, ZeroLengthTreasureClipCanBeEvaluated) {
     auto path = rstd::format("{}/3371684680/scene.pkg",
                              rstd::cppstd::as_str(WAYWALLEN_WORKSHOP_DIR).unwrap());
@@ -1431,6 +1467,94 @@ TEST(MdlMesh, MeshFlagPayloadUsesBitOne) {
         ASSERT_EQ(mesh.positions.len(), usize(1));
         EXPECT_FLOAT_EQ(mesh.positions[usize()][usize()], 1.0f);
     }
+}
+
+TEST(MdlMesh, Mdlv26GroupsAndMdla7ExtensionsRespectBlockBoundaries) {
+    auto         temporary = rstd::fs::TempDir::make("owe-mdl-groups"_str).unwrap();
+    auto         root      = rstd::path::PathBuf::from(temporary.path().as_os_str().to_os_string());
+    owe::fs::VFS vfs;
+    auto         mount = owe::fs::make_physical_fs(temporary.path());
+    ASSERT_TRUE(mount.is_ok());
+    ASSERT_TRUE(vfs.mount("/assets"_str, rstd::move(mount).unwrap()).is_ok());
+
+    Vec<u8> bytes;
+    auto    append = [&](ref<str> text) {
+        bytes.extend_from_slice(text.as_bytes());
+    };
+    auto word = [&](unsigned value) {
+        for (unsigned shift = 0; shift < 32; shift += 8) bytes.push(u8((value >> shift) & 255));
+    };
+    auto zeros = [&](unsigned count) {
+        bytes.resize(bytes.len() + usize(count), u8());
+    };
+    auto offset = [&] {
+        return static_cast<unsigned>(bytes.len().to_primitive());
+    };
+    append("MDLV0026\0"_str);
+    word(1);
+    word(1);
+    word(1);
+    append("mesh.json\0"_str);
+    zeros(4 + 24); // flags and bounds
+    word(1);
+    zeros(4 + 4 + 2 + 4); // empty vertices, indices, parts and masks
+    word(0);
+    word(1);
+    zeros(2); // selected entry
+    word(1);
+    word(1);
+    const auto index = bytes.len();
+    word(0);
+    append("MDLS0001\0"_str);
+    word(offset() + 8);
+    word(0);
+    append("MDLA0007\0"_str);
+    const auto end = bytes.len();
+    word(0);
+    word(2);
+    auto animation = [&](unsigned id) {
+        word(id);
+        word(0);
+        append("clip\0loop\0"_str);
+        word(0x41c00000);           // 24 fps
+        zeros(12 + 4 + 2 + 24 + 1); // no tracks, bounds, draw order
+        word(0);                    // events
+    };
+    animation(1);
+    word(1);
+    word(2);
+    word(0);
+    const auto size = bytes.len();
+    word(3);
+    append("abc"_str);
+    animation(2);
+    word(0);
+    zeros(12);
+    for (unsigned i = 0; i < 4; ++i) bytes[end + usize(i)] = u8((offset() >> (8 * i)) & 255);
+    bytes.push(u8());
+    auto parse = [&](owe::Mdl& mdl) {
+        return rstd::fs::write(root.join("test.mdl"_str).as_path(), bytes.as_slice()).is_ok() &&
+               owe::MdlParser::Parse("test.mdl"_str, vfs, mdl);
+    };
+    owe::Mdl valid;
+    ASSERT_TRUE(parse(valid));
+    ASSERT_EQ(valid.mesh_groups.len(), usize(1));
+    ASSERT_EQ(valid.mesh_groups[usize()].entries.len(), usize(1));
+    ASSERT_EQ(valid.mesh_groups[usize()].entries[usize()].len(), usize(1));
+    EXPECT_EQ(valid.mesh_groups[usize()].entries[usize()][usize()], 0u);
+    ASSERT_TRUE(valid.puppet.is_some());
+    ASSERT_EQ((*valid.puppet)->anims.len(), usize(2));
+    EXPECT_EQ((*valid.puppet)->anims[usize(1)].id, 2);
+
+    bytes[size] = u8(255);
+    owe::Mdl bad_extension;
+    ASSERT_TRUE(parse(bad_extension));
+    ASSERT_TRUE(bad_extension.puppet.is_some());
+    EXPECT_TRUE((*bad_extension.puppet)->anims.is_empty());
+    bytes[size]  = u8(3);
+    bytes[index] = u8(1);
+    owe::Mdl bad_index;
+    EXPECT_FALSE(parse(bad_index));
 }
 
 TEST(MdlMesh, BlockVersionsUseBoundedDecimalPrefixes) {

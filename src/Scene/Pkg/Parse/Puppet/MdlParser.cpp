@@ -217,8 +217,7 @@ bool is_animation_tail_boundary(fs::BinaryReader& f, bool has_next_animation, ui
     return off + 4 == end && peek_uint32_at(f, off, padding) && padding == 0;
 }
 
-bool ParseAnimEvents(fs::BinaryReader& f, Vec<Puppet::AnimEvent>& out, bool has_next_animation,
-                     uint32_t end_offset) {
+bool ParseAnimEvents(fs::BinaryReader& f, Vec<Puppet::AnimEvent>& out, uint32_t end_offset) {
     auto end = static_cast<rstd::ptrdiff_t>(end_offset);
     if (f.Tell() + 4 > end) return false;
 
@@ -235,9 +234,22 @@ bool ParseAnimEvents(fs::BinaryReader& f, Vec<Puppet::AnimEvent>& out, bool has_
         if (json.is_none()) return false;
         event.event_json = rstd::move(*json);
     }
-    if (! is_animation_tail_boundary(f, has_next_animation, end_offset)) return false;
-
     out = rstd::move(events);
+    return true;
+}
+
+bool SkipAnimExtensions(fs::BinaryReader& f, uint32_t end_offset) {
+    const auto end = static_cast<rstd::ptrdiff_t>(end_offset);
+    if (f.Tell() + 4 > end) return false;
+    const auto count = f.ReadUint32();
+    if (count > (end - f.Tell()) / 12) return false;
+    for (uint32_t i = 0; i < count; ++i) {
+        if (f.Tell() + 12 > end) return false;
+        f.ReadUint32(); // kind
+        f.ReadUint32();
+        const auto size = f.ReadInt32();
+        if (size < 0 || size > end - f.Tell() || ! f.SeekCur(size)) return false;
+    }
     return true;
 }
 
@@ -416,6 +428,34 @@ bool ParseMesh(fs::BinaryReader& f, const MdlHeader& header, Mdl::Mesh& mesh, re
         }
         if (header.mdlv > 21) {
             ParseMasks(f, mesh);
+        }
+    }
+    return true;
+}
+
+bool ParseMeshGroups(fs::BinaryReader& f, Mdl& mdl) {
+    if (f.remaining() < u64(8)) return false;
+    mdl.model_flags        = f.ReadUint32();
+    const auto group_count = f.ReadUint32();
+    if (u64(group_count) > f.remaining() / u64(14)) return false;
+    ResetDefault(mdl.mesh_groups, usize(group_count));
+    for (auto& group : mdl.mesh_groups) {
+        if (f.remaining() < u64(6)) return false;
+        group.selected   = f.ReadUint16();
+        const auto count = f.ReadUint32();
+        if (count == 0 || u64(count) > f.remaining() / u64(8) ||
+            (group.selected != 0xffff && group.selected >= count))
+            return false;
+        ResetDefault(group.entries, usize(count));
+        for (auto& indices : group.entries) {
+            if (f.remaining() < u64(4)) return false;
+            const auto length = f.ReadUint32();
+            if (length == 0 || u64(length) > f.remaining() / u64(4)) return false;
+            ResetDefault(indices, usize(length));
+            for (auto& index : indices) {
+                index = f.ReadUint32();
+                if (index >= mdl.header.mesh_count) return false;
+            }
         }
     }
     return true;
@@ -705,6 +745,7 @@ bool ParseAnimTransMainTrack(fs::BinaryReader& f, Vec<float>& out, int32_t lengt
 
 bool ParseAnimation(fs::BinaryReader& f, Puppet::Animation& anim, int mdla_ver,
                     uint32_t mdla_end_offset, bool has_next_animation, ref<str> path) {
+    if (mdla_ver >= 7 && f.Tell() + 24 > mdla_end_offset) return false;
     anim.id           = f.ReadInt32();
     anim.unk_after_id = f.ReadUint32();
 
@@ -718,6 +759,8 @@ bool ParseAnimation(fs::BinaryReader& f, Puppet::Animation& anim, int mdla_ver,
     anim.flags     = f.ReadUint32();
 
     uint32_t b_num = f.ReadUint32();
+    if (mdla_ver >= 7 && (f.Tell() > mdla_end_offset || b_num > (mdla_end_offset - f.Tell()) / 8))
+        return false;
     ResetDefault(anim.bone_tracks, usize(b_num));
     for (uint32_t ti = 0; ti < b_num; ++ti) {
         auto& track        = anim.bone_tracks[usize(ti)];
@@ -825,10 +868,8 @@ bool ParseAnimation(fs::BinaryReader& f, Puppet::Animation& anim, int mdla_ver,
         anim.has_aabb = true;
     }
 
-    if (mdla_ver == 6) {
-        if (next_is_anim_bone_curves(f)) {
-            if (! ParseAnimBoneCurves(f, anim.scalar_curves, b_num)) return false;
-        }
+    if (mdla_ver >= 7 || (mdla_ver == 6 && next_is_anim_bone_curves(f))) {
+        if (! ParseAnimBoneCurves(f, anim.scalar_curves, b_num)) return false;
     }
 
     if ((anim.flags & MDLA_ANIM_FLAG_SOURCE_CLIP) != 0) {
@@ -840,7 +881,8 @@ bool ParseAnimation(fs::BinaryReader& f, Puppet::Animation& anim, int mdla_ver,
     }
 
     auto events_offset = f.Tell();
-    if (! ParseAnimEvents(f, anim.events, has_next_animation, mdla_end_offset)) {
+    if (! ParseAnimEvents(f, anim.events, mdla_end_offset) ||
+        (mdla_ver < 7 && ! is_animation_tail_boundary(f, has_next_animation, mdla_end_offset))) {
         anim.events.clear();
         f.SeekSet(events_offset);
         rstd_error("Animation {} has an invalid event list at 0x{:X} in {}",
@@ -849,7 +891,12 @@ bool ParseAnimation(fs::BinaryReader& f, Puppet::Animation& anim, int mdla_ver,
                    path);
         return false;
     }
-    if (next_is_anim_record_padding(f, mdla_end_offset)) {
+    if (mdla_ver >= 7) {
+        if (! SkipAnimExtensions(f, mdla_end_offset)) {
+            rstd_error("Animation {} has invalid extensions in {}", anim.name, path);
+            return false;
+        }
+    } else if (next_is_anim_record_padding(f, mdla_end_offset)) {
         uint32_t record_padding_zero = f.ReadUint32();
         if (record_padding_zero != 0) {
             rstd_info("Animation {} record_padding_zero expected 0, got {}",
@@ -881,7 +928,14 @@ bool ParseMDLA(fs::BinaryReader& f, Mdl& mdl, int version, ref<str> path) {
     uint32_t end_offset = f.ReadUint32();
 
     uint32_t anim_num = f.ReadUint32();
-    auto&    anims    = mdl.puppet->get_mut().unwrap()->anims;
+    if (version >= 7) {
+        if (end_offset > f.Size() || end_offset < f.Tell()) return false;
+        if (anim_num > (end_offset - f.Tell()) / 24) {
+            f.SeekSet(end_offset);
+            return false;
+        }
+    }
+    auto& anims = mdl.puppet->get_mut().unwrap()->anims;
     ResetDefault(anims, usize(anim_num));
     bool  ok = true;
     usize animation_index {};
@@ -894,6 +948,8 @@ bool ParseMDLA(fs::BinaryReader& f, Mdl& mdl, int version, ref<str> path) {
         ++animation_index;
     }
 
+    // MDLA 7 adds block-wide tables after the last animation.
+    if (version >= 7) return f.SeekSet(end_offset) && ok;
     if (end_offset > 0 && static_cast<uint32_t>(f.Tell()) + 4 == end_offset) {
         uint32_t final_padding_zero = f.ReadUint32();
         if (final_padding_zero != 0) {
@@ -1041,6 +1097,18 @@ bool MdlParser::Parse(ref<str> path, fs::VFS& vfs, Mdl& mdl) {
     ResetDefault(mdl.meshes, usize(mdl.header.mesh_count));
     for (auto& m : mdl.meshes) {
         if (! ParseMesh(f, mdl.header, m, path)) return false;
+    }
+    if (mdl.header.mdlv >= 26) {
+        if (! ParseMeshGroups(f, mdl)) {
+            rstd_error("Invalid MDLV mesh groups in {}", path);
+            return false;
+        }
+        if ((mdl.model_flags & 0xc) != 0) {
+            rstd_warn("Unsupported MDLV model flags 0x{:X} in {}; keeping static meshes",
+                      mdl.model_flags,
+                      path);
+            return true;
+        }
     }
 
     // Consume the 9-byte VersionTag for blocks whose body parser expects to

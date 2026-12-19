@@ -77,6 +77,13 @@ struct Mdl {
     Vec<Mesh> meshes;
     auto      MeshBounds() const -> Option<ModelBounds>;
 
+    struct MeshGroup {
+        rstd::uint16_t           selected { 0xffff };
+        Vec<Vec<rstd::uint32_t>> entries;
+    };
+    rstd::uint32_t model_flags {};
+    Vec<MeshGroup> mesh_groups;
+
     rstd::int32_t mdls { 1 };
     rstd::int32_t mdla { 1 };
     rstd::int32_t mdle { 0 }; // 0 = section not present
