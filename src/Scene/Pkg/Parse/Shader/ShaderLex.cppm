@@ -130,16 +130,13 @@ public:
         return false;
     }
     bool MatchPunct(ref<str> s) noexcept {
-        if (m_pos + s.size() > m_src.size()) return false;
-        if (*m_src.get(m_pos, m_pos + s.size()) != s) return false;
+        if (! StartsWith(s)) return false;
         m_pos += s.size();
         return true;
     }
     // Match a keyword at an identifier boundary, so "uniform" does not match "uniformly".
     bool MatchKeyword(ref<str> kw) noexcept {
-        if (m_pos + kw.size() > m_src.size()) return false;
-        if (*m_src.get(m_pos, m_pos + kw.size()) != kw) return false;
-        if (m_pos + kw.size() < m_src.size() && IsIdCont(ByteAt(m_pos + kw.size()))) return false;
+        if (! StartsWith(kw) || IsIdCont(Peek(kw.size()))) return false;
         m_pos += kw.size();
         return true;
     }
@@ -167,6 +164,12 @@ public:
     void  Restore(Saved s) noexcept { m_pos = s.pos; }
 
 private:
+    bool StartsWith(ref<str> text) const noexcept {
+        // A fixed-length probe can end inside a UTF-8 character.
+        auto rest = m_src.get(m_pos, m_src.size());
+        return rest.is_some() && (*rest).starts_with(text);
+    }
+
     char ByteAt(usize pos) const noexcept { return static_cast<char>(m_src[pos].to_primitive()); }
 
     ref<str> m_src;

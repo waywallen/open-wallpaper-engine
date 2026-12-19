@@ -78,6 +78,23 @@ TEST(ShaderLex, MatchKeywordRespectsIdentBoundary) {
     }
 }
 
+TEST(ShaderLex, KeywordProbeAcrossUtf8CommentKeepsCursor) {
+    Cursor c("#define SMOOTH_CURVE A_SMOOTH_CURVE // 兼容"_str);
+    ASSERT_TRUE(c.MatchHashDirective("define"_str));
+    c.SkipHSpace();
+    auto start = c.Pos();
+    EXPECT_FALSE(c.MatchKeyword("VAR_POINT_PARAMS_PROJECTION_INFO"_str));
+    EXPECT_EQ(c.Pos(), start);
+    EXPECT_TRUE(c.MatchKeyword("SMOOTH_CURVE"_str));
+}
+
+TEST(ShaderLex, PunctuationProbeAcrossUtf8KeepsCursor) {
+    Cursor c("/中"_str);
+    EXPECT_FALSE(c.MatchPunct("//"_str));
+    EXPECT_EQ(c.Pos(), usize());
+    EXPECT_TRUE(c.MatchPunct("/"_str));
+}
+
 TEST(ShaderLex, ReadArraySuffix) {
     {
         Cursor c("[42] rest"_str);
