@@ -103,6 +103,7 @@ public:
     void setFillMode(FillMode);
     void setSpeed(float);
     void setMouseParallax(bool);
+    void setMediaControlCallback(MediaControlCallback);
     void setMediaStatus(MediaStatus);
     void setAudioClientIdentity(SceneAudioClientIdentity);
     void setAudioResponseDemandCallback(AudioResponseDemandCallback);

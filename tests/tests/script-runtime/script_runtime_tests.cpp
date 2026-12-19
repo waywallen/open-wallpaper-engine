@@ -1714,6 +1714,125 @@ TEST(ScriptCursor, ClickRestartsNamedAnimationLayer) {
     EXPECT_EQ(LastScalar(fs), 1000.0);
 }
 
+TEST(ScriptCursor, MediaShortcutRequiresExplicitBindingAndHost) {
+    owe::SceneNode node;
+    node.SetTranslate({ 500.0f, 500.0f, 0.0f });
+    node.SetSize({ 200.0f, 200.0f });
+    int       sends {};
+    JsRuntime rt;
+    auto      fi             = MakeFi();
+    fi.cursor_in_window      = true;
+    fi.cursor_x              = 500.0f / 1920.0f;
+    fi.cursor_y              = 500.0f / 1080.0f;
+    fi.mouse_buttons_pressed = 1;
+    rt.SetFrameInputs(fi);
+    rt.SetUserProperty("play"_str,
+                       owe::ParseJson(R"({"type":"usershortcut","value":"next"})"_str).unwrap());
+    rt.SetUserProperty("waywallen.media_shortcut.fake"_str,
+                       owe::ParseJson(R"({"value":"previous"})"_str).unwrap());
+    auto* fs = rt.MakeFieldScript(
+        R"JS(
+            let sent = false;
+            export function cursorClick() {
+                engine.openUserShortcut("fake");
+                engine.openUserShortcut("play\0suffix");
+                sent = engine.openUserShortcut("play");
+            }
+            export function update() {
+                engine.openUserShortcut("play");
+                return (sent ? 1 : 0) + (engine.userProperties.play.isbound ? 2 : 0);
+            }
+        )JS"_str,
+        "test/media_control"_str,
+        FieldKind::Scalar,
+        owe::MakeObject(),
+        owe::IntoJson(0),
+        &node);
+    ASSERT_NE(fs, nullptr);
+    rt.TickAll();
+    EXPECT_EQ(LastScalar(fs), 0.0);
+    const auto bind = [&](ref<str> patch) {
+        rt.SetUserProperty("waywallen.media_shortcut.play"_str, owe::ParseJson(patch).unwrap());
+    };
+    bind(R"({"value":"play-pause"})"_str);
+    rt.TickAll();
+    EXPECT_EQ(LastScalar(fs), 2.0);
+    rt.SetMediaControlCallback(owe::MediaControlCallback::make([&](owe::MediaControl action) {
+        EXPECT_TRUE(action == owe::MediaControl::PlayPause);
+        ++sends;
+        return true;
+    }));
+    fi.mouse_buttons_pressed = 2;
+    rt.SetFrameInputs(fi);
+    rt.TickAll();
+    EXPECT_EQ(sends, 0);
+    fi.mouse_buttons_pressed = 1;
+    rt.SetFrameInputs(fi);
+    rt.TickAll();
+    EXPECT_EQ(LastScalar(fs), 3.0);
+    EXPECT_EQ(sends, 1);
+    bind(R"({"value":"unsupported"})"_str);
+    rt.TickAll();
+    EXPECT_EQ(LastScalar(fs), 0.0);
+    bind(R"({"value":"next"})"_str);
+    bind(R"({"value":""})"_str);
+    rt.TickAll();
+    EXPECT_EQ(LastScalar(fs), 0.0);
+    EXPECT_EQ(sends, 1);
+}
+
+TEST(ScriptCursor, MediaShortcutSharedAcrossHandlersAndFrames) {
+    owe::SceneNode node;
+    node.SetTranslate({ 500.0f, 500.0f, 0.0f });
+    node.SetSize({ 200.0f, 200.0f });
+    int       sends {};
+    JsRuntime rt;
+    rt.SetFrameInputs(MakeFi());
+    rt.SetMediaControlCallback(owe::MediaControlCallback::make([&](owe::MediaControl action) {
+        EXPECT_TRUE(action == (sends == 0 ? owe::MediaControl::Next : owe::MediaControl::Previous));
+        ++sends;
+        return true;
+    }));
+    rt.SetUserProperty("waywallen.media_shortcut.skip"_str,
+                       owe::ParseJson(R"({"value":"next"})"_str).unwrap());
+    rt.SetUserProperty("skip"_str, owe::ParseJson(R"({"type":"usershortcut"})"_str).unwrap());
+    auto* fs = rt.MakeFieldScript(
+        R"JS(
+            let presses = 0;
+            export function cursorDown() { if (++presses == 1) engine.openUserShortcut("skip"); }
+            export function cursorClick() { if (presses == 1) engine.openUserShortcut("skip"); }
+            export function cursorUp() { engine.openUserShortcut("skip"); }
+            export function update() { engine.openUserShortcut("skip"); return presses; }
+        )JS"_str,
+        "test/media_control_release"_str,
+        FieldKind::Scalar,
+        owe::MakeObject(),
+        owe::IntoJson(0),
+        &node);
+    ASSERT_NE(fs, nullptr);
+    auto tick = [&](bool down) {
+        auto fi                   = MakeFi();
+        fi.cursor_in_window       = true;
+        fi.cursor_x               = 500.0f / 1920.0f;
+        fi.cursor_y               = 500.0f / 1080.0f;
+        fi.mouse_buttons_pressed  = down;
+        fi.mouse_buttons_down     = down;
+        fi.mouse_buttons_released = ! down;
+        rt.SetFrameInputs(fi);
+        rt.TickAll();
+    };
+    tick(true);
+    EXPECT_EQ(sends, 1);
+    tick(false);
+    EXPECT_EQ(sends, 1);
+    rt.SetUserProperty("waywallen.media_shortcut.skip"_str,
+                       owe::ParseJson(R"({"value":"previous"})"_str).unwrap());
+    tick(true);
+    EXPECT_EQ(sends, 1);
+    tick(false);
+    EXPECT_EQ(sends, 2);
+}
+
 TEST(ScriptCursor, ClickOutsideIsIgnored) {
     owe::SceneNode node;
     node.SetTranslate({ 500.0f, 500.0f, 0.0f });

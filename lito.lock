@@ -66,6 +66,7 @@ name = "owe-cli-common"
 version = "0.4.2"
 dependencies = [
   "owe-audio",
+  "owe-core",
   "rstd-log",
   "rstd-std",
   "vvk",

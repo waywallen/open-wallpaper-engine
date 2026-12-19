@@ -43,6 +43,9 @@ local function properties()
         finish = { type = "groupend" },
         photo = { type = "file" },
         speed = { type = "slider", value = 2 },
+        play = { type = "usershortcut", text = "Player", value = "next", order = 4, condition = "enabled" },
+        ["waywallen.media_shortcut.play"] = { type = "textinput", value = "previous" },
+        ["waywallen.media_shortcut.fake"] = { type = "textinput", value = "next" },
     }
     for i, input in ipairs(invalid_paths) do
         rows["invalid" .. i] = { type = "image", image = input }
@@ -69,7 +72,8 @@ local ctx = {
         if path == dependent.resource then
             return { dependency = "1", preset = {
                 banner = "ignored", line = "ignored", finish = "ignored",
-                photo = "files/photo.png", speed = 3,
+                photo = "files/photo.png", speed = 3, play = "previous",
+                ["waywallen.media_shortcut.play"] = "next",
             } }
         end
         return { general = { properties = properties() } }
@@ -78,6 +82,15 @@ local ctx = {
 
 for _, entry in ipairs({ scene, dependent, { wp_type = "web", resource = base } }) do
     local schema = wallpaper.properties(entry, ctx)
+    if entry.wp_type == "scene" then
+        local shortcut = schema["waywallen.media_shortcut.play"]
+        assert(not schema.play and not schema["waywallen.media_shortcut.fake"])
+        assert(shortcut.type == "combo" and shortcut.value == "" and shortcut.text:match("Player$"))
+        assert(shortcut.order == 4 and shortcut.condition == "enabled" and #shortcut.options == 4)
+        for i, value in ipairs({ "", "play-pause", "previous", "next" }) do
+            assert(shortcut.options[i].value == value and shortcut.options[i].label)
+        end
+    end
     assert(schema.banner.image == picture and schema.banner.alignment == "fit")
     assert(schema.alias.image == picture and schema.alias.alignment == "center")
     assert(not schema.missing and not schema.directory and not schema.escape)
@@ -88,6 +101,7 @@ for _, entry in ipairs({ scene, dependent, { wp_type = "web", resource = base } 
 end
 local defaults = wallpaper.apply(dependent, ctx).default_user_properties
 assert(defaults.photo == attachment and defaults.speed == "3")
+assert(not defaults.play and not defaults["waywallen.media_shortcut.play"])
 assert(not defaults.banner and not defaults.line and not defaults.finish)
 
 paths[base .. "/assets"] = base .. "-other/assets"

@@ -31,6 +31,11 @@ BridgeSession::~BridgeSession() {
     if (m_send_socket >= 0) ::close(m_send_socket);
 }
 
+bool BridgeSession::requestMediaControl(owe::MediaControl action) const {
+    auto lock = m_send_mutex.lock().unwrap();
+    return ww_request_media_control(m_send_socket, action);
+}
+
 int BridgeSession::advertiseCaps(uint32_t width, uint32_t height, uint32_t mem_hints) const {
     auto lock = m_send_mutex.lock().unwrap();
     return ww_bridge_pool_advertise_caps(m_pool, m_send_socket, width, height, mem_hints);

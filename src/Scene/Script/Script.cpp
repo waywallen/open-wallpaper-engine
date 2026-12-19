@@ -77,6 +77,11 @@ struct MediaThumbnailPalette {
 struct EngineHostState {
     FrameInputs                     inputs;
     MediaStatus                     media;
+    Option<MediaControlCallback>    media_control;
+    HashMap<String, MediaControl>   media_shortcuts;
+    HashSet<String>                 user_shortcuts;
+    bool                            shortcut_available {};
+    bool                            shortcut_event {};
     MediaThumbnailPalette           media_palette;
     bool                            media_initialized { false };
     owe::Scene*                     scene { nullptr };
@@ -990,6 +995,25 @@ JSValue EngineRegisterAsset(JSContext* ctx, JSValueConst /*this_val*/, int argc,
     return JS_NewObject(ctx);
 }
 
+JSValue EngineOpenUserShortcut(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    auto* host = static_cast<EngineHostState*>(JS_GetContextOpaque(ctx));
+    if (! host || ! host->media_control || ! host->shortcut_event || ! host->shortcut_available ||
+        argc != 1 || ! JS_IsString(argv[0]))
+        return JS_NewBool(ctx, false);
+    size_t      length {};
+    const char* name = JS_ToCStringLen(ctx, &length, argv[0]);
+    if (! name) return JS_EXCEPTION;
+    const auto           key = rstd::cppstd::as_str(name);
+    Option<MediaControl> action;
+    if (key && key->len().to_primitive() == length && host->user_shortcuts.contains(*key)) {
+        if (auto binding = host->media_shortcuts.get(*key)) action = Some(MediaControl(**binding));
+    }
+    JS_FreeCString(ctx, name);
+    if (! action) return JS_NewBool(ctx, false);
+    host->shortcut_available = false;
+    return JS_NewBool(ctx, (*host->media_control)->operator()(*action));
+}
+
 void InstallEngineGlobal(JSContext* ctx) {
     // Run the bootstrap to create createScriptProperties + skeleton engine.
     const char* bootstrap = programs::BootstrapSource();
@@ -1036,6 +1060,7 @@ void InstallEngineGlobal(JSContext* ctx) {
     define_fn("clearTimeout", EngineClearDeferred, 1);
     define_fn("clearInterval", EngineClearDeferred, 1);
     define_fn("registerAsset", EngineRegisterAsset, 1);
+    define_fn("openUserShortcut", EngineOpenUserShortcut, 1);
 
     // A handful of corpus scripts call setTimeout/clearTimeout bare (no
     // `engine.` prefix). Mirror onto globalThis so they resolve.
@@ -3562,8 +3587,33 @@ void JsRuntime::SetGeneralSettings(const Json& changes) {
     }
 }
 
+static Option<MediaControl> ParseMediaShortcut(const Json& property) {
+    auto value = property.get("value"_str);
+    if (! value) return None();
+    auto text = (*value)->as_str();
+    if (! text) return None();
+    if (*text == "play-pause"_str) return Some(MediaControl::PlayPause);
+    if (*text == "previous"_str) return Some(MediaControl::Previous);
+    if (*text == "next"_str) return Some(MediaControl::Next);
+    return None();
+}
+
 void JsRuntime::SetUserProperty(ref<str> key, const Json& property) {
     if (! m_impl->ctx) return;
+    auto& host = m_impl->host;
+    if (auto name = key.strip_prefix(MediaShortcutPrefix)) {
+        key = *name;
+        if (auto action = ParseMediaShortcut(property))
+            (void)host.media_shortcuts.insert(String::make(key), *action);
+        else
+            (void)host.media_shortcuts.remove(key);
+        // Bindings and declarations can arrive in either order.
+        if (! host.user_shortcuts.contains(key)) return;
+    } else if (auto type = property.get("type"_str)) {
+        auto text = (*type)->as_str();
+        if (text && *text == "usershortcut"_str)
+            (void)host.user_shortcuts.insert(String::make(key));
+    }
     auto key_bytes = Vec<u8>::from(key.as_bytes());
     key_bytes.push(u8());
     const char* key_str =
@@ -3578,12 +3628,17 @@ void JsRuntime::SetUserProperty(ref<str> key, const Json& property) {
         JS_DefinePropertyValueStr(
             ctx, engine, "userProperties", JS_DupValue(ctx, props), JS_PROP_C_W_E);
     }
-    JS_DefinePropertyValueStr(
-        ctx, props, key_str, UserPropertyValueToJs(ctx, property), JS_PROP_C_W_E);
+    const auto make_value = [&] {
+        if (! host.user_shortcuts.contains(key)) return UserPropertyValueToJs(ctx, property);
+        JSValue shortcut = JS_NewObject(ctx);
+        JS_SetPropertyStr(
+            ctx, shortcut, "isbound", JS_NewBool(ctx, host.media_shortcuts.get(key).is_some()));
+        return shortcut;
+    };
+    JS_DefinePropertyValueStr(ctx, props, key_str, make_value(), JS_PROP_C_W_E);
 
     JSValue changed = JS_NewObject(ctx);
-    JS_DefinePropertyValueStr(
-        ctx, changed, key_str, UserPropertyValueToJs(ctx, property), JS_PROP_C_W_E);
+    JS_DefinePropertyValueStr(ctx, changed, key_str, make_value(), JS_PROP_C_W_E);
     const auto script_count = m_impl->scripts.len();
     for (usize index {}; index < script_count; ++index) {
         auto* fs = m_impl->scripts[index].get();
@@ -3595,6 +3650,10 @@ void JsRuntime::SetUserProperty(ref<str> key, const Json& property) {
     JS_FreeValue(ctx, props);
     JS_FreeValue(ctx, engine);
     JS_FreeValue(ctx, global);
+}
+
+void JsRuntime::SetMediaControlCallback(MediaControlCallback callback) {
+    m_impl->host.media_control = Some(rstd::move(callback));
 }
 
 void JsRuntime::SetMediaStatus(const MediaStatus& status) {
@@ -3871,7 +3930,8 @@ void JsRuntime::TickAll(slice<owe::SceneAnimationEventDispatch> animation_events
     const auto               btn_pressed    = input.mouse_buttons_pressed & cursor_buttons;
     const auto               btn_release    = input.mouse_buttons_released & cursor_buttons;
     const auto held_buttons = input.mouse_buttons_down & cursor_buttons & ~btn_release;
-    bool       capturing    = false;
+    if (btn_pressed & 1u) m_impl->host.shortcut_available = true;
+    bool capturing = false;
 
     // Node animations run before scripts; cached script returns must not erase their values.
     for (usize index {}; index < script_count; ++index) {
@@ -3953,6 +4013,7 @@ void JsRuntime::TickAll(slice<owe::SceneAnimationEventDispatch> animation_events
         if (pressed_here) {
             for (int b = 0; b < 3; ++b) {
                 if (pressed_here & (1u << b)) {
+                    m_impl->host.shortcut_event = b == 0;
                     InvokeEventCallback(ctx,
                                         I->module_ns,
                                         "cursorDown",
@@ -3965,14 +4026,17 @@ void JsRuntime::TickAll(slice<owe::SceneAnimationEventDispatch> animation_events
                                         ensure_ev(b),
                                         m_impl.get(),
                                         I->sha.as_str());
+                    m_impl->host.shortcut_event = false;
                 }
             }
         }
         if (released_here) {
             for (int b = 0; b < 3; ++b) {
                 if (released_here & (1u << b)) {
+                    m_impl->host.shortcut_event = b == 0;
                     InvokeEventCallback(
                         ctx, I->module_ns, "cursorUp", ensure_ev(b), m_impl.get(), I->sha.as_str());
+                    m_impl->host.shortcut_event = false;
                 }
             }
         }
@@ -3980,6 +4044,7 @@ void JsRuntime::TickAll(slice<owe::SceneAnimationEventDispatch> animation_events
             InvokeEventCallback(
                 ctx, I->module_ns, "cursorLeave", ensure_ev(-1), m_impl.get(), I->sha.as_str());
     }
+    if (! (held_buttons & 1u)) m_impl->host.shortcut_available = false;
     if (! JS_IsUndefined(ev_shared)) JS_FreeValue(ctx, ev_shared);
 
     for (const auto& dispatch : animation_events) {

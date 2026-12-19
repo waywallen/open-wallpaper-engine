@@ -1122,6 +1122,7 @@ static int run_session(int argc, char** argv, Mutex<Option<String>>& failure) {
 
     ::prctl(PR_SET_PDEATHSIG, SIGTERM);
 
+    bool      media_control {};
     HostState host;
     host.sock = ww_bridge_connect(
         CString::make(Vec<u8>::from(opts.ipc_path.as_str().as_bytes())).unwrap().as_ptr());
@@ -1181,6 +1182,7 @@ static int run_session(int argc, char** argv, Mutex<Option<String>>& failure) {
                 die("render extent exceeds scene output limits"_str);
             rstd_info("waywallen-wescene-renderer: render extent {}x{}", opts.width, opts.height);
         }
+        media_control = ww_has_media_control(init);
         if (const char* v = kv_get(init.settings, "fps"); v && *v) {
             if (auto n = parse_u32_value(v)) opts.initial_fps = n->to_primitive();
         }
@@ -1375,6 +1377,13 @@ static int run_session(int argc, char** argv, Mutex<Option<String>>& failure) {
     // Bridge sends ready + release_syncobj + format_caps in one go.
     auto session = host.session.upgrade();
     if (! session) die("bridge session expired before advertise"_str);
+    if (media_control) {
+        wp.setMediaControlCallback(
+            owe::MediaControlCallback::make([weak = session.downgrade()](owe::MediaControl action) {
+                auto live = weak.upgrade();
+                return live && live->requestMediaControl(action);
+            }));
+    }
     if (int rc = session->advertiseCaps(
             opts.width, opts.height, WW_MEM_HINT_DEVICE_LOCAL | WW_MEM_HINT_HOST_VISIBLE);
         rc != 0)

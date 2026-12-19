@@ -452,3 +452,19 @@ msgstr "网页"
 #: main.lua:29
 msgid "Workshop"
 msgstr "创意工坊"
+
+#: wallpaper_engine/wallpaper.lua:260
+msgid "Unbound"
+msgstr "未绑定"
+
+#: wallpaper_engine/wallpaper.lua:261
+msgid "Play/Pause"
+msgstr "播放/暂停"
+
+#: wallpaper_engine/wallpaper.lua:262
+msgid "Previous track"
+msgstr "上一曲"
+
+#: wallpaper_engine/wallpaper.lua:263
+msgid "Next track"
+msgstr "下一曲"

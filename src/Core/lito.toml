@@ -18,6 +18,7 @@ sources = [
   "src/Core/TextureMemory.cppm",
   "src/Core/Json.cppm",
   "src/Core/Json.cpp",
+  "src/Core/MediaControl.cppm",
   "src/Core/UserProperty.cppm",
   "src/Core/UserProperty.cpp",
   "src/Core/eigen.cppm",

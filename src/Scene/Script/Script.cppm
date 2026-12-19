@@ -246,6 +246,7 @@ public:
 
     // Dispatch Wallpaper Engine media callbacks for the current media
     // snapshot. Call from the renderer owner thread.
+    void SetMediaControlCallback(MediaControlCallback callback);
     void SetMediaStatus(const MediaStatus& status);
 
     using BoneIndexResolver = Box<dyn<FnMut<uint32_t(owe::SceneNode*, ref<str>)>>>;
@@ -425,6 +426,7 @@ void TickSceneScripts(owe::Scene& scene, const FrameInputs& fi);
 // No-op when the scene has no script runtime.
 void SetSceneUserProperty(owe::Scene& scene, ref<str> key, const Json& property);
 
+void SetSceneMediaControlCallback(owe::Scene& scene, MediaControlCallback callback);
 void SetSceneMediaStatus(owe::Scene& scene, const MediaStatus& status);
 
 // Forward `SetPersistence` to the ScriptScene attached to `scene`. No-op

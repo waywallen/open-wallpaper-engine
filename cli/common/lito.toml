@@ -11,6 +11,7 @@ archive = "owe-cli-common"
 
 [dependencies]
 owe-audio = { workspace = true }
+owe-core = { workspace = true, pub = true, condition = 'feature.waywallen && target.os == "linux"' }
 rstd-std = { workspace = true }
 rstd-log = { workspace = true, condition = 'feature.waywallen && target.os == "linux"' }
 vvk = { workspace = true, pub = true, condition = 'feature.waywallen && target.os == "linux"' }

@@ -125,6 +125,7 @@ local PROPERTY_KEY_MAP = {
     schemecolor = "waywallen.scheme_color"
 }
 
+local SHORTCUT_PREFIX = "waywallen.media_shortcut."
 local DISPLAY_TYPES = { text = true, group = true, groupend = true, divider = true, image = true }
 local IMAGE_EXTS = {
     png = true, jpg = true, jpeg = true, webp = true, gif = true,
@@ -217,7 +218,8 @@ local function apply_preset_defaults(ctx, resolved, props, report)
         local property = props[key]
         local wire
         if type(property) == "table" and type(property.type) == "string" and
-            not DISPLAY_TYPES[property.type:lower()] and
+            not DISPLAY_TYPES[property.type:lower()] and property.type ~= "usershortcut" and
+            key:sub(1, #SHORTCUT_PREFIX) ~= SHORTCUT_PREFIX and
             (resolved.wp_type ~= "video" or key == "waywallen.scheme_color") then
             if property.type == "color" then
                 wire = color_wire_value(value)
@@ -244,12 +246,35 @@ local function apply_preset_defaults(ctx, resolved, props, report)
     return defaults
 end
 
+local function prepare_shortcuts(props)
+    local bindings = {}
+    for key, property in pairs(props) do
+        if key:sub(1, #SHORTCUT_PREFIX) == SHORTCUT_PREFIX then
+            props[key] = nil
+        elseif type(property) == "table" and property.type == "usershortcut" then
+            props[key] = nil
+            bindings[SHORTCUT_PREFIX .. key] = {
+                type = "combo", text = property.text or key, value = "",
+                order = property.order, index = property.index, condition = property.condition,
+                options = {
+                    { label = tr("Unbound"), value = "" },
+                    { label = tr("Play/Pause"), value = "play-pause" },
+                    { label = tr("Previous track"), value = "previous" },
+                    { label = tr("Next track"), value = "next" },
+                },
+            }
+        end
+    end
+    for key, binding in pairs(bindings) do props[key] = binding end
+end
+
 local function resolve_properties(entry, ctx, report)
     local resolved, err = project_util.resolver(ctx).entry(entry)
     if not resolved then error(err) end
     local props = project_properties(resolved.manifest)
     if not props then return resolved, nil, {} end
     map_property_keys(props)
+    if entry.wp_type == "scene" then prepare_shortcuts(props) end
     local defaults = apply_preset_defaults(ctx, resolved, props, report)
     if entry.wp_type == "scene" and defaults.language == nil then
         local selected = language.preferred_value(props, ctx)

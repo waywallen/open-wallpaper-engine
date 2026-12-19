@@ -452,3 +452,19 @@ msgstr "Веб"
 #: main.lua:29
 msgid "Workshop"
 msgstr "Мастерская"
+
+#: wallpaper_engine/wallpaper.lua:260
+msgid "Unbound"
+msgstr "Не назначено"
+
+#: wallpaper_engine/wallpaper.lua:261
+msgid "Play/Pause"
+msgstr "Воспроизведение/пауза"
+
+#: wallpaper_engine/wallpaper.lua:262
+msgid "Previous track"
+msgstr "Предыдущий трек"
+
+#: wallpaper_engine/wallpaper.lua:263
+msgid "Next track"
+msgstr "Следующий трек"

@@ -7,6 +7,12 @@ module;
 #include <waywallen-bridge/pool.h>
 #include <waywallen-bridge/probe_vk.h>
 
+#if defined(WW_BRIDGE_HAS_MEDIA_CONTROL)
+// Older IPC v3 installations may predate this optional entry point.
+extern "C" int ww_bridge_request_media_control(int, waywallen_media_control_t)
+    __attribute__((weak));
+#endif
+
 #define ww_resolution_apply_cap        OWE_ww_resolution_apply_cap
 #define ww_resolution_apply_short_edge OWE_ww_resolution_apply_short_edge
 #define ww_resolution_sanitize         OWE_ww_resolution_sanitize
@@ -49,8 +55,36 @@ enum : uint32_t
 export module owe.cli.waywallen.bridge;
 
 export import vvk;
+export import owe.media_control;
 import rstd;
 import rstd.log;
+
+export inline bool ww_has_media_control(const waywallen_renderer_init_t& init) {
+#if defined(WW_BRIDGE_HAS_CAPS) && defined(WW_BRIDGE_HAS_MEDIA_CONTROL)
+    return ww_bridge_request_media_control && ww_bridge_has_cap(&init, "media-control");
+#else
+    (void)init;
+    return false;
+#endif
+}
+
+export inline bool ww_request_media_control(int sock, owe::MediaControl action) {
+#if defined(WW_BRIDGE_HAS_MEDIA_CONTROL)
+    if (! ww_bridge_request_media_control) return false;
+    switch (action) {
+    case owe::MediaControl::PlayPause:
+        return ww_bridge_request_media_control(sock, WAYWALLEN_MEDIA_CONTROL_PLAY_PAUSE) == 0;
+    case owe::MediaControl::Previous:
+        return ww_bridge_request_media_control(sock, WAYWALLEN_MEDIA_CONTROL_PREVIOUS) == 0;
+    case owe::MediaControl::Next:
+        return ww_bridge_request_media_control(sock, WAYWALLEN_MEDIA_CONTROL_NEXT) == 0;
+    }
+#else
+    (void)sock;
+    (void)action;
+#endif
+    return false;
+}
 
 export inline constexpr uint32_t WW_BRIDGE_SUPPORTED_PROTOCOL_VERSION =
     OWE_WW_BRIDGE_SUPPORTED_PROTOCOL_VERSION;

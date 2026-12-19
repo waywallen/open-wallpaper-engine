@@ -26,6 +26,7 @@ public:
 
     bool valid() const noexcept { return m_pool != nullptr && m_send_socket >= 0; }
 
+    bool requestMediaControl(owe::MediaControl action) const;
     int  advertiseCaps(rstd::uint32_t width, rstd::uint32_t height, rstd::uint32_t mem_hints) const;
     int  applyDirective(const ww_pool_directive_t& directive) const;
     int  prepareTarget(const ww_pool_directive_t& directive, rstd::uint32_t width,

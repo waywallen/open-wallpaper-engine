@@ -55,6 +55,7 @@ class RenderMsg final {
                 Option<SceneLoadBenchHandle> load_bench; Option<u64> random_seed;)),
               (SetFillMode, (FillMode mode;)), (SetSpeed, (f32 speed;)),
               (SetMouseParallax, (bool enabled;)), (SetUserProperty, (String key; Json property;)),
+              (SetMediaControlCallback, (MediaControlCallback callback;)),
               (SetMediaStatus, (MediaStatus status;)),
               (SetAudioResponseDemandCallback, (AudioResponseDemandCallback callback;)),
               (SetAudioResponseEnabled, (bool enabled;)),
@@ -266,6 +267,7 @@ public:
     void on(RenderMsg::SetSpeed_payload&&);
     void on(RenderMsg::SetMouseParallax_payload&&);
     void on(RenderMsg::SetUserProperty_payload&&);
+    void on(RenderMsg::SetMediaControlCallback_payload&&);
     void on(RenderMsg::SetMediaStatus_payload&&);
     void on(RenderMsg::SetAudioResponseDemandCallback_payload&&);
     void on(RenderMsg::SetAudioResponseEnabled_payload&&);
@@ -353,6 +355,7 @@ private:
     double                                    m_frame_delta {};
     Option<Instant>                           m_maintenance_deadline;
     Vec<RenderMsg::SetUserProperty_payload>   m_pending_properties;
+    Option<MediaControlCallback>              m_media_control_callback;
     Option<MediaStatus>                       m_media_status;
     bool                                      m_media_status_pending {};
     bool                                      m_pending_view_config {};
@@ -432,6 +435,7 @@ void SceneRenderController::start() {
                 RSTD_CASE_PAYLOAD(SetSpeed, value) { on(rstd::move(value)); }
                 RSTD_CASE_PAYLOAD(SetMouseParallax, value) { on(rstd::move(value)); }
                 RSTD_CASE_PAYLOAD(SetUserProperty, value) { on(rstd::move(value)); }
+                RSTD_CASE_PAYLOAD(SetMediaControlCallback, value) { on(rstd::move(value)); }
                 RSTD_CASE_PAYLOAD(SetMediaStatus, value) { on(rstd::move(value)); }
                 RSTD_CASE_PAYLOAD(SetAudioResponseDemandCallback, value) { on(rstd::move(value)); }
                 RSTD_CASE_PAYLOAD(SetAudioResponseEnabled, value) { on(rstd::move(value)); }
@@ -671,6 +675,8 @@ void SceneRenderController::on(RenderMsg::SetScene_payload&& m) {
     m_scene_audio_response.end();
     m_first_frame_ok = false;
     if (m_scene) {
+        if (m_media_control_callback)
+            script::SetSceneMediaControlCallback(*m_scene, m_media_control_callback->clone());
         m_scene->AudioDemand()->SetEnabled(m_audio_response_enabled);
         m_scene->AudioDemand()->SetCallback(
             CloneAudioResponseDemandCallback(m_audio_response_demand_callback));
@@ -740,6 +746,11 @@ void SceneRenderController::on(RenderMsg::SetUserProperty_payload&& m) {
         auto result = (*m_pipeline)->refreshMaterials();
         if (result.is_err()) preparationFailed(result.unwrap_err());
     }
+}
+
+void SceneRenderController::on(RenderMsg::SetMediaControlCallback_payload&& m) {
+    m_media_control_callback = Some(rstd::move(m.callback));
+    if (m_scene) script::SetSceneMediaControlCallback(*m_scene, m_media_control_callback->clone());
 }
 
 void SceneRenderController::on(RenderMsg::SetMediaStatus_payload&& m) {
@@ -1483,6 +1494,10 @@ void SceneWallpaper::setSpeed(float speed) { m_runtime->post(MainMsg::SetSpeed(f
 
 void SceneWallpaper::setMouseParallax(bool enabled) {
     m_runtime->post(MainMsg::SetMouseParallax(enabled));
+}
+
+void SceneWallpaper::setMediaControlCallback(MediaControlCallback callback) {
+    m_runtime->post(RenderMsg::SetMediaControlCallback(rstd::move(callback)));
 }
 
 void SceneWallpaper::setMediaStatus(MediaStatus status) {
