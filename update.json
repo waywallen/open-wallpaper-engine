@@ -1,13 +1,13 @@
 {
-  "version": "0.4.2",
+  "version": "0.4.3",
   "entry_version": 5,
   "spawn_version": 10,
   "x86_64": {
-    "zip_url": "https://github.com/waywallen/open-wallpaper-engine/releases/download/v0.4.2/open-wallpaper-engine-0.4.2-linux-x86_64.zip",
-    "sha256": "9c392469e002912d62dbcd96a6b06401f1ce6028041c4767371eed94e898e227"
+    "zip_url": "https://github.com/waywallen/open-wallpaper-engine/releases/download/v0.4.3/open-wallpaper-engine-0.4.3-linux-x86_64.zip",
+    "sha256": "ff6e85cca59acd1780b4e1bfeccd945e25f7ea4488f8518fb6201c89cd1a4ec9"
   },
   "aarch64": {
-    "zip_url": "https://github.com/waywallen/open-wallpaper-engine/releases/download/v0.4.2/open-wallpaper-engine-0.4.2-linux-aarch64.zip",
-    "sha256": "d189a72333bbd41389323668c4b9fe40c60a0fac3865b875753e69a513bf039c"
+    "zip_url": "https://github.com/waywallen/open-wallpaper-engine/releases/download/v0.4.3/open-wallpaper-engine-0.4.3-linux-aarch64.zip",
+    "sha256": "7c541b6738cec9913e94b8c836d30da54e8359bbf7ac58e34aec1e071953a113"
   }
 }
