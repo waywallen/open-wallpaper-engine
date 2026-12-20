@@ -237,6 +237,62 @@ void SyncSolidLayerTextureColor(Scene& scene, const Scene::MaterialTextureUserBi
         scene.SetMaterialShaderValue(*binding.material, G_COLOR, color3);
 }
 
+void SyncUserPictureCoverUv(Scene& scene, const Scene::MaterialTextureUserBinding& binding) {
+    if (binding.cover_uv.is_none() || ! binding.material || binding.slot != u32()) return;
+
+    const auto& material = *binding.material;
+    const auto& cover_uv = *binding.cover_uv;
+    if (! cover_uv.mesh) return;
+
+    const auto current =
+        material.textures.is_empty() ? ""_str : material.textures[usize()].as_str();
+    const bool user_picture = ! current.is_empty() && current != binding.fallback.as_str();
+
+    array<float, 2> uv_extent { 1.0f, 1.0f };
+    array<float, 2> uv_origin { 0.0f, 0.0f };
+    if (! current.is_empty()) {
+        auto parsed = scene.ParseImageHeader(current);
+        if (parsed.is_ok()) {
+            const auto& header = *parsed;
+            bool        atlas_sprite {};
+            if (material.hasSprite && header.isSprite && header.spriteAnim.numFrames() != usize() &&
+                material.customShader.variant.is_some()) {
+                auto spritesheet = material.customShader.variant->Description().resolved_combos.get(
+                    WE_CB_SPRITESHEET);
+                atlas_sprite = spritesheet.is_some() && (**spritesheet).as_str() == "1"_str;
+            }
+            if (! cover_uv.nopadding && ! atlas_sprite && header.mipmap_larger &&
+                header.width > 0 && header.height > 0) {
+                uv_extent = {
+                    static_cast<float>(header.mapWidth) / static_cast<float>(header.width),
+                    static_cast<float>(header.mapHeight) / static_cast<float>(header.height),
+                };
+            }
+            if (user_picture) {
+                float width {};
+                float height {};
+                if (header.isSprite && header.spriteAnim.numFrames() != usize()) {
+                    const auto& frame = header.spriteAnim.GetCurFrame();
+                    width             = frame.width;
+                    height            = frame.height;
+                } else {
+                    width = static_cast<float>(header.width > 0 ? header.width : header.mapWidth);
+                    height =
+                        static_cast<float>(header.height > 0 ? header.height : header.mapHeight);
+                }
+                if (width > 0.0f && height > 0.0f) {
+                    const auto cover = CoverUvExtent(cover_uv.layer_size, { width, height });
+                    for (usize axis {}; axis < usize(2); ++axis) {
+                        uv_origin[axis] = uv_extent[axis] * (1.0f - cover[axis]) / 2.0f;
+                        uv_extent[axis] *= cover[axis];
+                    }
+                }
+            }
+        }
+    }
+    (void)cover_uv.mesh->SetCardTexCoords(uv_origin, uv_extent);
+}
+
 Vec<SceneMaterialId> ApplyTextureProperty(Scene& scene, ref<str> key, const Json& property) {
     Vec<SceneMaterialId> changed;
     auto                 bindings = scene.MaterialTextureUserBindings(key);
@@ -250,6 +306,7 @@ Vec<SceneMaterialId> ApplyTextureProperty(Scene& scene, ref<str> key, const Json
         auto next     = texture->is_empty() ? binding.fallback.as_str() : texture->as_str();
         auto mutation = scene.SetMaterialTextureSlot(*binding.material, binding.slot, next);
         SyncSolidLayerTextureColor(scene, binding);
+        SyncUserPictureCoverUv(scene, binding);
         if (mutation.changed && mutation.material.is_some()) {
             PushUniqueMaterial(changed, *mutation.material);
         }

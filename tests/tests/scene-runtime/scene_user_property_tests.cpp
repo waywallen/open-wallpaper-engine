@@ -834,3 +834,150 @@ TEST(SceneUserProperty, SolidLayerWhiteFallbackResetsTintOnTextureReplaceAndRest
     EXPECT_FLOAT_EQ(restored_eval[usize(2)], 0.11765f);
     EXPECT_FLOAT_EQ(restored_eval[usize(3)], 0.4f);
 }
+
+TEST(SceneUserProperty, LiveSceneTextureUpdatesCoverUvAndRestoresOnClear) {
+    auto directory = rstd::fs::TempDir::make("owe-live-cover-uv"_str).unwrap();
+    auto project   = rstd::path::PathBuf::from(directory.path());
+    ASSERT_TRUE(rstd::fs::create_dir(project.join("models"_str).as_path()).is_ok());
+    ASSERT_TRUE(rstd::fs::create_dir(project.join("materials"_str).as_path()).is_ok());
+    ASSERT_TRUE(rstd::fs::create_dir(project.join("shaders"_str).as_path()).is_ok());
+    ASSERT_TRUE(rstd::fs::write(project.join("shaders/cover_test.vert"_str).as_path(),
+                                "attribute vec3 a_Position;\n"
+                                "attribute vec2 a_TexCoord;\n"
+                                "varying vec2 v_TexCoord;\n"
+                                "void main() {\n"
+                                "  v_TexCoord = a_TexCoord;\n"
+                                "  gl_Position = vec4(a_Position, 1.0);\n"
+                                "}\n"_bytes)
+                    .is_ok());
+    ASSERT_TRUE(rstd::fs::write(project.join("shaders/cover_test.frag"_str).as_path(),
+                                "uniform sampler2D g_Texture0;\n"
+                                "varying vec2 v_TexCoord;\n"
+                                "void main() {\n"
+                                "  gl_FragColor = texSample2D(g_Texture0, v_TexCoord);\n"
+                                "}\n"_bytes)
+                    .is_ok());
+    ASSERT_TRUE(
+        rstd::fs::write(
+            project.join("materials/cover_test.json"_str).as_path(),
+            R"JSON({"passes":[{"blending":"translucent","cullmode":"nocull","depthtest":"disabled","depthwrite":"disabled","shader":"cover_test","textures":["util/white"]}]})JSON"_bytes)
+            .is_ok());
+    ASSERT_TRUE(rstd::fs::write(
+                    project.join("models/bg.json"_str).as_path(),
+                    R"JSON({"material":"materials/cover_test.json","solidlayer":true})JSON"_bytes)
+                    .is_ok());
+    ASSERT_TRUE(rstd::fs::write(project.join("scene.json"_str).as_path(),
+                                R"JSON({
+                "camera":{},
+                "general":{},
+                "objects":[
+                    {
+                        "id":1,
+                        "name":"CustomBg",
+                        "image":"models/bg.json",
+                        "size":"3840 2160",
+                        "instance":{
+                            "textures":["util/white"],
+                            "usertextures":["backgroundimage"]
+                        }
+                    },
+                    {
+                        "id":2,
+                        "name":"SystemCover",
+                        "image":"models/bg.json",
+                        "size":"3840 2160",
+                        "instance":{
+                            "textures":["util/white"],
+                            "usertextures":[{"type":"system","name":"$mediaThumbnail"}]
+                        }
+                    }
+                ]
+            })JSON"_bytes)
+                    .is_ok());
+
+    wavsen::audio::SoundManager sound;
+    auto                        result = owe::LoadScene(
+        {
+            .source_pkg_path = project.join("scene.pkg"_str),
+            .assets_dir      = project.clone(),
+        },
+        mut_ref<wavsen::audio::SoundManager>::from_raw_parts(&sound));
+    ASSERT_TRUE(result.is_ok()) << rstd::cppstd::to_string(result.unwrap_err().message);
+    auto  loaded = rstd::move(result).unwrap();
+    auto& scene  = *loaded.parsed.scene;
+
+    auto register_image = [&](ref<str> name, int w, int h) {
+        auto image            = rstd::sync::Arc<owe::Image>::make();
+        auto raw              = image.get_mut().unwrap();
+        raw->header.width     = w;
+        raw->header.height    = h;
+        raw->header.mapWidth  = w;
+        raw->header.mapHeight = h;
+        scene.RegisterRuntimeImage(String::make(name), image.clone());
+    };
+    register_image("tex/ultrawide"_str, 5120, 1440);
+    register_image("tex/portrait"_str, 1080, 1920);
+
+    auto* bg_node  = scene.RootMut()->FindByName("CustomBg"_str);
+    auto* sys_node = scene.RootMut()->FindByName("SystemCover"_str);
+    ASSERT_NE(bg_node, nullptr);
+    ASSERT_NE(sys_node, nullptr);
+    auto* bg_mesh  = bg_node->Mesh();
+    auto* sys_mesh = sys_node->Mesh();
+    ASSERT_NE(bg_mesh, nullptr);
+    ASSERT_NE(sys_mesh, nullptr);
+
+    auto expect_uv = [](const owe::SceneMesh& mesh, float u0, float v0, float u1, float v1) {
+        ASSERT_EQ(mesh.VertexCount(), usize(1));
+        const auto& vertex = mesh.GetVertexArray(usize());
+        ASSERT_EQ(vertex.VertexCount(), usize(4));
+        auto byte_offset = vertex.AttributeOffset("a_TexCoord"_str);
+        ASSERT_TRUE(byte_offset.is_some());
+        const usize  offset = *byte_offset / usize(sizeof(float));
+        const usize  stride = vertex.OneSize();
+        const float* data   = vertex.Data();
+        ASSERT_NE(data, nullptr);
+        const rstd::array<float, 8> expected { u0, v0, u0, v1, u1, v0, u1, v1 };
+        for (usize i {}; i < usize(4); ++i) {
+            const usize base = i * stride + offset;
+            EXPECT_FLOAT_EQ(data[base.to_primitive()], expected[i * usize(2)]);
+            EXPECT_FLOAT_EQ(data[(base + usize(1)).to_primitive()],
+                            expected[i * usize(2) + usize(1)]);
+        }
+    };
+
+    // Prime the cached geometry snapshot before live updates.
+    auto before_snapshot = bg_mesh->CaptureGeometry(u32());
+    ASSERT_TRUE(before_snapshot.is_some());
+    expect_uv(*bg_mesh, 0.0f, 0.0f, 1.0f, 1.0f);
+    expect_uv(*sys_mesh, 0.0f, 0.0f, 1.0f, 1.0f);
+
+    // 1. Live 32:9 image onto a 16:9 layer center-crops horizontally (u in [0.25, 0.75]).
+    auto wide =
+        rstd::json::from_str(R"({"type":"scenetexture","value":"tex/ultrawide"})"_str).unwrap();
+    (void)owe::SceneUserPropertyApplier::Apply(scene, "backgroundimage"_str, wide);
+    expect_uv(*bg_mesh, 0.25f, 0.0f, 0.75f, 1.0f);
+    EXPECT_NE(bg_mesh->DirtyFlags() & owe::SceneMeshDirtyLayout, owe::SceneMeshDirtyNone);
+    auto after_snapshot = bg_mesh->CaptureGeometry(u32());
+    ASSERT_TRUE(after_snapshot.is_some());
+    EXPECT_NE(before_snapshot->vertexContent(usize()).as_slice(),
+              after_snapshot->vertexContent(usize()).as_slice());
+
+    // 2. Switching live to a tall 9:16 image center-crops vertically (cover = {1.0, 81/256}).
+    auto tall =
+        rstd::json::from_str(R"({"type":"scenetexture","value":"tex/portrait"})"_str).unwrap();
+    (void)owe::SceneUserPropertyApplier::Apply(scene, "backgroundimage"_str, tall);
+    expect_uv(*bg_mesh, 0.0f, 175.0f / 512.0f, 1.0f, 337.0f / 512.0f);
+
+    // 3. Clearing back to fallback restores full [0, 1] UVs.
+    auto cleared = rstd::json::from_str(R"({"type":"scenetexture","value":""})"_str).unwrap();
+    (void)owe::SceneUserPropertyApplier::Apply(scene, "backgroundimage"_str, cleared);
+    expect_uv(*bg_mesh, 0.0f, 0.0f, 1.0f, 1.0f);
+
+    // 4. System media texture bindings are left untouched (no cover_uv attached).
+    auto sys_bindings = scene.MaterialTextureUserBindings("$mediaThumbnail"_str);
+    ASSERT_EQ(sys_bindings.len(), usize(1));
+    EXPECT_TRUE(sys_bindings[usize()].cover_uv.is_none());
+    (void)owe::SceneUserPropertyApplier::ApplyTexture(scene, "$mediaThumbnail"_str, wide);
+    expect_uv(*sys_mesh, 0.0f, 0.0f, 1.0f, 1.0f);
+}

@@ -1248,6 +1248,8 @@ public:
         return changed;
     }
 
+    bool SetCardTexCoords(array<float, 2> uv_origin, array<float, 2> uv_extent);
+
     SceneRef<SceneMesh> CloneInstance() const {
         auto clone         = SceneRef<SceneMesh>::make(m_dynamic);
         clone->m_primitive = m_primitive;
@@ -3307,13 +3309,27 @@ public:
     bool  ApplyUserPropertyBindings(ref<str> key, const Json& property);
     usize RemoveNodeUserBindings(SceneNodeId owner);
 
+    struct MaterialTextureCoverUv {
+        SceneRef<SceneMesh> mesh;
+        array<float, 2>     layer_size { 0.0f, 0.0f };
+        bool                nopadding { false };
+        auto                clone() const -> MaterialTextureCoverUv {
+            return {
+                .mesh       = mesh.clone(),
+                .layer_size = layer_size,
+                .nopadding  = nopadding,
+            };
+        }
+    };
+
     struct MaterialTextureUserBinding {
-        SceneRef<SceneMaterial>     material;
-        u32                         slot { 0 };
-        String                      fallback;
-        Option<SceneRef<SceneNode>> solid_color_node;
-        array<float, 3>             solid_base_color { 1.0f, 1.0f, 1.0f };
-        auto                        clone() const -> MaterialTextureUserBinding {
+        SceneRef<SceneMaterial>        material;
+        u32                            slot { 0 };
+        String                         fallback;
+        Option<SceneRef<SceneNode>>    solid_color_node;
+        array<float, 3>                solid_base_color { 1.0f, 1.0f, 1.0f };
+        Option<MaterialTextureCoverUv> cover_uv;
+        auto                           clone() const -> MaterialTextureUserBinding {
             return {
                 .material         = material.clone(),
                 .slot             = slot,
@@ -3321,6 +3337,8 @@ public:
                 .solid_color_node = solid_color_node.is_some() ? Some((*solid_color_node).clone())
                                                                : None<SceneRef<SceneNode>>(),
                 .solid_base_color = solid_base_color,
+                .cover_uv =
+                    cover_uv.is_some() ? Some(cover_uv->clone()) : None<MaterialTextureCoverUv>(),
             };
         }
     };

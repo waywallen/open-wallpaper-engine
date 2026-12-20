@@ -847,7 +847,8 @@ String ResolveMaterialTextureFallback(Scene& scene, const wpscene::Material& fal
 void RegisterMaterialUserTextureIndex(Scene* pScene, const SceneRef<SceneMaterial>& stable_mat,
                                       const wpscene::Material& fallback_material,
                                       const ShaderInfo& shader_info, SceneNodeId owner,
-                                      Option<SceneRef<SceneNode>> solid_color_node) {
+                                      Option<SceneRef<SceneNode>>           solid_color_node,
+                                      Option<Scene::MaterialTextureCoverUv> cover_uv) {
     if (! pScene || ! stable_mat) return;
     for (usize i {}; i < fallback_material.usertextures.len(); ++i) {
         auto key = UserTexturePropertyKey(fallback_material.usertextures[i]);
@@ -867,6 +868,9 @@ void RegisterMaterialUserTextureIndex(Scene* pScene, const SceneRef<SceneMateria
             const auto& base         = (*solid_color_node)->BaseColor();
             binding.solid_color_node = Some((*solid_color_node).clone());
             binding.solid_base_color = { base.x(), base.y(), base.z() };
+        }
+        if (cover_uv.is_some() && i == usize(0) && fallback_material.usertextures[i].is_string()) {
+            binding.cover_uv = Some(cover_uv->clone());
         }
         pScene->RegisterMaterialTextureUserBinding(rstd::move(*key), rstd::move(binding), owner);
     }
@@ -1166,7 +1170,8 @@ void WireMaterialShaderValueScripts(SceneLayerBuildContext&        context,
 void RegisterMaterialBindings(Scene& scene, const SceneRef<SceneMaterial>& material,
                               const wpscene::Material& authored, const ShaderInfo& shader_info,
                               Option<ref<wpscene::Material>> user_texture_fallback,
-                              SceneNodeId owner, Option<SceneRef<SceneNode>> solid_color_node) {
+                              SceneNodeId owner, Option<SceneRef<SceneNode>> solid_color_node,
+                              Option<Scene::MaterialTextureCoverUv> cover_uv) {
     RegisterShaderUserVarIndexImpl(&scene, material, authored, shader_info, owner);
     if (user_texture_fallback.is_some()) {
         RegisterMaterialUserTextureIndex(&scene,
@@ -1174,7 +1179,8 @@ void RegisterMaterialBindings(Scene& scene, const SceneRef<SceneMaterial>& mater
                                          **user_texture_fallback,
                                          shader_info,
                                          owner,
-                                         rstd::move(solid_color_node));
+                                         rstd::move(solid_color_node),
+                                         rstd::move(cover_uv));
     }
 }
 
