@@ -32,6 +32,7 @@ auto EnsureSceneUserPropertyState(Scene&) -> SceneUserPropertyState&;
 ref<str>                CanonicalSceneUserPropertyKey(ref<str> key);
 Option<array<float, 3>> ResolveSceneUserPropertyColor(const Json&);
 Option<float>           ResolveSceneUserPropertyScalar(const Json&);
+Option<array<float, 3>> ResolveSceneUserPropertyScale(const Json&, array<float, 3> current);
 
 class SceneUserPropertyApplier {
 public:

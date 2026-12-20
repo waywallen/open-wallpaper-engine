@@ -834,3 +834,134 @@ TEST(SceneUserProperty, SolidLayerWhiteFallbackResetsTintOnTextureReplaceAndRest
     EXPECT_FLOAT_EQ(restored_eval[usize(2)], 0.11765f);
     EXPECT_FLOAT_EQ(restored_eval[usize(3)], 0.4f);
 }
+
+TEST(SceneUserProperty, AppliesInitialAndRuntimeLayerScaleUserBindings) {
+    auto directory = rstd::fs::TempDir::make("owe-layer-scale-user-binding"_str).unwrap();
+    auto project   = rstd::path::PathBuf::from(directory.path());
+    ASSERT_TRUE(rstd::fs::create_dir(project.join("models"_str).as_path()).is_ok());
+    ASSERT_TRUE(rstd::fs::create_dir(project.join("materials"_str).as_path()).is_ok());
+    ASSERT_TRUE(rstd::fs::create_dir(project.join("shaders"_str).as_path()).is_ok());
+    ASSERT_TRUE(rstd::fs::write(project.join("shaders/scale_test.vert"_str).as_path(),
+                                "attribute vec3 a_Position;\n"
+                                "attribute vec2 a_TexCoord;\n"
+                                "varying vec2 v_TexCoord;\n"
+                                "void main() {\n"
+                                "  v_TexCoord = a_TexCoord;\n"
+                                "  gl_Position = vec4(a_Position, 1.0);\n"
+                                "}\n"_bytes)
+                    .is_ok());
+    ASSERT_TRUE(rstd::fs::write(project.join("shaders/scale_test.frag"_str).as_path(),
+                                "uniform sampler2D g_Texture0;\n"
+                                "varying vec2 v_TexCoord;\n"
+                                "void main() {\n"
+                                "  gl_FragColor = texSample2D(g_Texture0, v_TexCoord);\n"
+                                "}\n"_bytes)
+                    .is_ok());
+    ASSERT_TRUE(
+        rstd::fs::write(
+            project.join("materials/scale_test.json"_str).as_path(),
+            R"JSON({"passes":[{"blending":"translucent","cullmode":"nocull","depthtest":"disabled","depthwrite":"disabled","shader":"scale_test","textures":["util/white"]}]})JSON"_bytes)
+            .is_ok());
+    ASSERT_TRUE(rstd::fs::write(
+                    project.join("models/bg.json"_str).as_path(),
+                    R"JSON({"material":"materials/scale_test.json","solidlayer":true})JSON"_bytes)
+                    .is_ok());
+    ASSERT_TRUE(rstd::fs::write(project.join("scene.json"_str).as_path(),
+                                R"JSON({
+                "camera":{},
+                "general":{},
+                "objects":[
+                    {
+                        "id":1,
+                        "name":"ScaledImage",
+                        "image":"models/bg.json",
+                        "size":"3840 2160",
+                        "scale":{"user":"imagescale","value":"1.01 1.01 1.01"}
+                    },
+                    {
+                        "id":2,
+                        "name":"ScaledGroup",
+                        "solid":true,
+                        "scale":{"user":"groupscale","value":"1 1 1"}
+                    },
+                    {
+                        "id":3,
+                        "name":"ScriptedScaleImage",
+                        "image":"models/bg.json",
+                        "size":"64 64",
+                        "scale":{
+                            "user":"scriptscale",
+                            "script":"export function init() { thisLayer.scale = new Vec3(0.25, 0.5, 1.0); }",
+                            "value":"1 1 1"
+                        }
+                    }
+                ]
+            })JSON"_bytes)
+                    .is_ok());
+
+    auto initial_properties = rstd::json::Map::make();
+    initial_properties.insert("imagescale"_Str, rstd::json::from_str(R"("1.34")"_str).unwrap());
+    initial_properties.insert(
+        "groupscale"_Str, rstd::json::from_str(R"({"type":"slider","value":2.0})"_str).unwrap());
+    initial_properties.insert("scriptscale"_Str, rstd::json::from_str(R"("5.0")"_str).unwrap());
+
+    wavsen::audio::SoundManager sound;
+    auto                        result = owe::LoadScene(
+        {
+            .source_pkg_path = project.join("scene.pkg"_str),
+            .assets_dir      = project.clone(),
+            .user_properties = rstd::move(initial_properties),
+        },
+        mut_ref<wavsen::audio::SoundManager>::from_raw_parts(&sound));
+    ASSERT_TRUE(result.is_ok()) << rstd::cppstd::to_string(result.unwrap_err().message);
+    auto  loaded = rstd::move(result).unwrap();
+    auto& scene  = *loaded.parsed.scene;
+
+    auto* image_node    = scene.RootMut()->FindByName("ScaledImage"_str);
+    auto* group_node    = scene.RootMut()->FindByName("ScaledGroup"_str);
+    auto* scripted_node = scene.RootMut()->FindByName("ScriptedScaleImage"_str);
+    ASSERT_NE(image_node, nullptr);
+    ASSERT_NE(group_node, nullptr);
+    ASSERT_NE(scripted_node, nullptr);
+
+    auto expect_scale = [](const owe::SceneNode& node, float x, float y, float z) {
+        EXPECT_FLOAT_EQ(node.Scale().x(), x);
+        EXPECT_FLOAT_EQ(node.Scale().y(), y);
+        EXPECT_FLOAT_EQ(node.Scale().z(), z);
+    };
+
+    // 1. Initial user properties apply to both image and container nodes, without clobbering
+    //    scripted scale fields.
+    expect_scale(*image_node, 1.34f, 1.34f, 1.34f);
+    expect_scale(*group_node, 2.0f, 2.0f, 2.0f);
+    expect_scale(*scripted_node, 0.25f, 0.5f, 1.0f);
+
+    // 2. Runtime scalar slider and string updates splat across all three axes.
+    (void)owe::SceneUserPropertyApplier::Apply(
+        scene,
+        "imagescale"_str,
+        rstd::json::from_str(R"({"type":"slider","value":1.5})"_str).unwrap());
+    expect_scale(*image_node, 1.5f, 1.5f, 1.5f);
+
+    (void)owe::SceneUserPropertyApplier::Apply(
+        scene, "groupscale"_str, rstd::json::from_str(R"("2.25")"_str).unwrap());
+    expect_scale(*group_node, 2.25f, 2.25f, 2.25f);
+
+    // 3. 2-component and 3-component values update axes appropriately; invalid values are ignored.
+    (void)owe::SceneUserPropertyApplier::Apply(
+        scene, "imagescale"_str, rstd::json::from_str(R"("1.25 1.75")"_str).unwrap());
+    expect_scale(*image_node, 1.25f, 1.75f, 1.5f);
+
+    (void)owe::SceneUserPropertyApplier::Apply(
+        scene, "imagescale"_str, rstd::json::from_str(R"("0.5 0.75 1.25")"_str).unwrap());
+    expect_scale(*image_node, 0.5f, 0.75f, 1.25f);
+
+    (void)owe::SceneUserPropertyApplier::Apply(
+        scene, "imagescale"_str, rstd::json::from_str(R"("not-a-number")"_str).unwrap());
+    expect_scale(*image_node, 0.5f, 0.75f, 1.25f);
+
+    // 4. Scripted scale node stays untouched by runtime user property updates.
+    (void)owe::SceneUserPropertyApplier::Apply(
+        scene, "scriptscale"_str, rstd::json::from_str(R"("4.0")"_str).unwrap());
+    expect_scale(*scripted_node, 0.25f, 0.5f, 1.0f);
+}
