@@ -3,6 +3,7 @@ module;
 #include <rstd/macro.hpp>
 
 module wescene.scene;
+import wescene.spec_names;
 import eigen;
 import rstd;
 import rstd.log;
@@ -2393,6 +2394,50 @@ void SceneMesh::RegisterAnimations(SceneNode& owner) const {
     for (const auto& material : m_materials) {
         if (material) material->RegisterAnimations(owner);
     }
+}
+
+bool SceneMesh::SetCardTexCoords(array<float, 2> uv_origin, array<float, 2> uv_extent) {
+    if (m_data->submeshes.is_empty()) return false;
+    auto& submesh = m_data->submeshes[usize()];
+    if (submesh.vertex_arrays.is_empty()) return false;
+    auto& vertex = submesh.vertex_arrays[usize()];
+    if (vertex.VertexCount() != usize(4)) return false;
+    auto byte_offset = vertex.AttributeOffset(WE_IN_TEXCOORD);
+    if (byte_offset.is_none() || (*byte_offset % usize(sizeof(float))) != usize()) return false;
+
+    const float u0 = uv_origin[usize()];
+    const float v0 = uv_origin[usize(1)];
+    const float u1 = u0 + uv_extent[usize()];
+    const float v1 = v0 + uv_extent[usize(1)];
+    // clang-format off
+    const rstd::array<float, 8> tex_coord = {
+        u0, v0,
+        u0, v1,
+        u1, v0,
+        u1, v1,
+    };
+    // clang-format on
+
+    const usize  float_offset = *byte_offset / usize(sizeof(float));
+    const usize  stride       = vertex.OneSize();
+    const float* data         = vertex.Data();
+    if (data != nullptr && stride >= float_offset + usize(2)) {
+        bool unchanged = true;
+        for (usize i {}; i < usize(4); ++i) {
+            const usize base = i * stride + float_offset;
+            if (data[base.to_primitive()] != tex_coord[i * usize(2)] ||
+                data[(base + usize(1)).to_primitive()] != tex_coord[i * usize(2) + usize(1)]) {
+                unchanged = false;
+                break;
+            }
+        }
+        if (unchanged) return false;
+    }
+
+    if (! vertex.SetVertex(WE_IN_TEXCOORD, tex_coord.as_slice())) return false;
+    submesh.geometry_snapshot = None();
+    SetLayoutDirty();
+    return true;
 }
 
 bool SceneMaterial::TickShaderValueAnimations() {

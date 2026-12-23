@@ -420,7 +420,13 @@ void ParseImageObjImpl(SceneLayerBuildContext& context, wpscene::ImageObject& im
         shaderInfo,
         Some(ref<wpscene::Material>::from_raw_parts(&image_user_texture_fallback)),
         image_node_id,
-        wpimgobj.solid_layer ? Some(spImgNode.clone()) : None<SceneRef<SceneNode>>());
+        wpimgobj.solid_layer ? Some(spImgNode.clone()) : None<SceneRef<SceneNode>>(),
+        puppet.is_none() ? Some(Scene::MaterialTextureCoverUv {
+                               .mesh       = spMesh.clone(),
+                               .layer_size = { geometry_size[usize(0)], geometry_size[usize(1)] },
+                               .nopadding  = wpimgobj.nopadding,
+                           })
+                         : None<Scene::MaterialTextureCoverUv>());
     WireMaterialShaderValueScripts(context,
                                    spImgNode,
                                    mesh.MaterialSlots().last_mut().unwrap().get_mut(),

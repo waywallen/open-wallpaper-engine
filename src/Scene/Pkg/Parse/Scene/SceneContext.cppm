@@ -91,9 +91,10 @@ void ParseSpecTexName(String&, const wpscene::Material&, const ShaderInfo&, Scen
 auto IsLegacyAtmosphereShadowValue(const wpscene::Material&, ref<str>) -> bool;
 void RegisterMaterialBindings(Scene&, const SceneRef<SceneMaterial>&, const wpscene::Material&,
                               const ShaderInfo&,
-                              Option<ref<wpscene::Material>> user_texture_fallback = None(),
-                              SceneNodeId                    owner                 = {},
-                              Option<SceneRef<SceneNode>>    solid_color_node      = None());
+                              Option<ref<wpscene::Material>>        user_texture_fallback = None(),
+                              SceneNodeId                           owner                 = {},
+                              Option<SceneRef<SceneNode>>           solid_color_node      = None(),
+                              Option<Scene::MaterialTextureCoverUv> cover_uv              = None());
 void RegisterLayerPreviousBindings(Scene&, SceneMaterial&, const wpscene::Material&, SceneNodeId,
                                    ref<str> composite_target);
 void ApplyTextureBinds(wpscene::Material&, slice<wpscene::MaterialPassBindItem>,
