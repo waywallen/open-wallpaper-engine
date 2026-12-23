@@ -1798,6 +1798,17 @@ String Scene::EffectResourceKey(SceneEffectId effect, ref<str> local_name) const
     return rstd::format("_rt_effect_{}_{}", effect.index, local_name);
 }
 
+auto SceneTexture::FromImageHeader(ref<str> name, const ImageHeader& header) -> SceneTexture {
+    SceneTexture texture;
+    texture.url      = String::make(name);
+    texture.sample   = header.sample;
+    texture.isVideo  = header.HasPlayback();
+    texture.isSprite = header.isSprite;
+    if (header.isSprite) texture.spriteAnim = header.spriteAnim.clone();
+    texture.dimensions = header.Dimensions();
+    return texture;
+}
+
 void Scene::RegisterTexture(String name, SceneTexture texture) {
     auto previous = m_textures.get(name.as_str());
     m_named_resources_dirty |= ! previous;
@@ -2396,27 +2407,14 @@ void SceneMesh::RegisterAnimations(SceneNode& owner) const {
     }
 }
 
-bool SceneMesh::SetCardTexCoords(array<float, 2> uv_origin, array<float, 2> uv_extent) {
+bool SceneMesh::SetCardTexCoords(const array<float, 8>& tex_coord) {
     if (m_data->submeshes.is_empty()) return false;
     auto& submesh = m_data->submeshes[usize()];
     if (submesh.vertex_arrays.is_empty()) return false;
     auto& vertex = submesh.vertex_arrays[usize()];
     if (vertex.VertexCount() != usize(4)) return false;
-    auto byte_offset = vertex.AttributeOffset(WE_IN_TEXCOORD);
+    auto byte_offset = vertex.AttributeOffset(VAttr::TexCoord.name);
     if (byte_offset.is_none() || (*byte_offset % usize(sizeof(float))) != usize()) return false;
-
-    const float u0 = uv_origin[usize()];
-    const float v0 = uv_origin[usize(1)];
-    const float u1 = u0 + uv_extent[usize()];
-    const float v1 = v0 + uv_extent[usize(1)];
-    // clang-format off
-    const rstd::array<float, 8> tex_coord = {
-        u0, v0,
-        u0, v1,
-        u1, v0,
-        u1, v1,
-    };
-    // clang-format on
 
     const usize  float_offset = *byte_offset / usize(sizeof(float));
     const usize  stride       = vertex.OneSize();
@@ -2434,7 +2432,7 @@ bool SceneMesh::SetCardTexCoords(array<float, 2> uv_origin, array<float, 2> uv_e
         if (unchanged) return false;
     }
 
-    if (! vertex.SetVertex(WE_IN_TEXCOORD, tex_coord.as_slice())) return false;
+    if (! vertex.SetVertex(VAttr::TexCoord.name, tex_coord.as_slice())) return false;
     submesh.geometry_snapshot = None();
     SetLayoutDirty();
     return true;
@@ -2671,15 +2669,7 @@ bool Scene::EnsureTextureDescriptor(ref<str> key) {
     auto header = ParseImageHeader(key);
     if (header.is_err()) return false;
 
-    SceneTexture texture;
-    texture.url     = rstd::into(key);
-    texture.sample  = header->sample;
-    texture.isVideo = header->HasPlayback();
-    if (header->isSprite) {
-        texture.isSprite   = true;
-        texture.spriteAnim = header->spriteAnim.clone();
-    }
-    RegisterTexture(String::make(name), rstd::move(texture));
+    RegisterTexture(String::make(name), SceneTexture::FromImageHeader(key, *header));
     return true;
 }
 
@@ -2753,6 +2743,8 @@ auto Scene::ParseImageHeader(ref<str> name) const -> Result<ImageHeader, ImagePa
 }
 
 void Scene::RegisterRuntimeImage(String name, Arc<Image> image) {
+    if (auto texture = m_textures.get_mut(name.as_str()); texture.is_some())
+        (**texture).dimensions = image->header.Dimensions();
     auto revision = m_texture_content_revisions.get_mut(name.as_str());
     if (revision.is_some()) {
         ++**revision;

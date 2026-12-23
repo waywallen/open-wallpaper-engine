@@ -633,6 +633,33 @@ TEST(SceneUserProperty, UserPictureCoversTheLayerWithoutStretching) {
     EXPECT_FLOAT_EQ(wide[rstd::usize(1)], 1.0f);
 }
 
+TEST(SceneUserProperty, PaddedSpriteCoverUsesFrameSizeAndShaderAtlasMapping) {
+    owe::Scene       scene;
+    owe::ImageHeader header;
+    header.width         = 4096;
+    header.height        = 1024;
+    header.mapWidth      = 3072;
+    header.mapHeight     = 512;
+    header.mipmap_larger = true;
+    header.isSprite      = true;
+    header.spriteAnim.AppendFrame({ .width = 512.0f, .height = 256.0f });
+    scene.RegisterTexture("atlas"_Str, owe::SceneTexture::FromImageHeader("atlas"_str, header));
+    owe::SceneMaterial material;
+    material.textures.push("atlas"_Str);
+    material.hasSprite = true;
+    auto coords        = [&](bool nopadding, bool cover) {
+        return owe::ImageCardTexCoords(scene, material, { 256.0f, 256.0f }, nopadding, cover);
+    };
+    const array<float, 8> fallback { 0.0f, 0.0f, 0.0f, 0.5f, 0.75f, 0.0f, 0.75f, 0.5f };
+    const array<float, 8> cropped { 0.25f, 0.0f, 0.25f, 1.0f, 0.75f, 0.0f, 0.75f, 1.0f };
+    EXPECT_EQ(coords(false, false), fallback);
+    EXPECT_EQ(coords(true, true), cropped);
+    owe::SceneShaderVariantDesc variant;
+    (void)variant.resolved_combos.insert("SpriteSheet"_Str, "1"_Str);
+    material.customShader.variant = Some(owe::SceneShaderVariant::from(rstd::move(variant)));
+    EXPECT_EQ(coords(false, true), cropped);
+}
+
 TEST(SceneUserProperty, SolidLayerWhiteFallbackResetsTintOnTextureReplaceAndRestoresOnClear) {
     auto directory = rstd::fs::TempDir::make("owe-solid-layer-user-texture"_str).unwrap();
     auto project   = rstd::path::PathBuf::from(directory.path());
@@ -1083,7 +1110,6 @@ TEST(SceneUserProperty, LiveSceneTextureUpdatesCoverUvAndRestoresOnClear) {
     expect_uv(*bg_mesh, 0.0f, 0.0f, 1.0f, 1.0f);
     expect_uv(*sys_mesh, 0.0f, 0.0f, 1.0f, 1.0f);
 
-    // 1. Live 32:9 image onto a 16:9 layer center-crops horizontally (u in [0.25, 0.75]).
     auto wide =
         rstd::json::from_str(R"({"type":"scenetexture","value":"tex/ultrawide"})"_str).unwrap();
     (void)owe::SceneUserPropertyApplier::Apply(scene, "backgroundimage"_str, wide);
@@ -1094,21 +1120,48 @@ TEST(SceneUserProperty, LiveSceneTextureUpdatesCoverUvAndRestoresOnClear) {
     EXPECT_NE(before_snapshot->vertexContent(usize()).as_slice(),
               after_snapshot->vertexContent(usize()).as_slice());
 
-    // 2. Switching live to a tall 9:16 image center-crops vertically (cover = {1.0, 81/256}).
+    // A source revision alone must not reframe the card on an unchanged or rejected slot.
+    register_image("tex/ultrawide"_str, 1920, 1080);
+    (void)bg_mesh->ConsumeDirtyFlags();
+    auto unchanged = owe::SceneUserPropertyApplier::Apply(scene, "backgroundimage"_str, wide);
+    EXPECT_TRUE(unchanged.texture_materials.is_empty());
+    auto missing =
+        rstd::json::from_str(R"({"type":"scenetexture","value":"tex/missing"})"_str).unwrap();
+    auto failed = owe::SceneUserPropertyApplier::Apply(scene, "backgroundimage"_str, missing);
+    EXPECT_TRUE(failed.texture_materials.is_empty());
+    EXPECT_EQ(bg_mesh->Material()->textures[usize()].as_str(), "tex/ultrawide"_str);
+    EXPECT_EQ(bg_mesh->DirtyFlags(), owe::SceneMeshDirtyNone);
+    expect_uv(*bg_mesh, 0.25f, 0.0f, 0.75f, 1.0f);
+
     auto tall =
         rstd::json::from_str(R"({"type":"scenetexture","value":"tex/portrait"})"_str).unwrap();
     (void)owe::SceneUserPropertyApplier::Apply(scene, "backgroundimage"_str, tall);
     expect_uv(*bg_mesh, 0.0f, 175.0f / 512.0f, 1.0f, 337.0f / 512.0f);
 
-    // 3. Clearing back to fallback restores full [0, 1] UVs.
+    (void)owe::SceneUserPropertyApplier::Apply(scene, "backgroundimage"_str, wide);
+    expect_uv(*bg_mesh, 0.0f, 0.0f, 1.0f, 1.0f);
+
+    // The descriptor is sufficient even when the source is no longer readable.
+    owe::ImageHeader padded;
+    padded.width         = 4096;
+    padded.height        = 1152;
+    padded.mapWidth      = 3072;
+    padded.mapHeight     = 864;
+    padded.mipmap_larger = true;
+    scene.RegisterTexture("tex/padded"_Str,
+                          owe::SceneTexture::FromImageHeader("tex/padded"_str, padded));
+    auto cropped =
+        rstd::json::from_str(R"({"type":"scenetexture","value":"tex/padded"})"_str).unwrap();
+    (void)owe::SceneUserPropertyApplier::Apply(scene, "backgroundimage"_str, cropped);
+    expect_uv(*bg_mesh, 0.1875f, 0.0f, 0.5625f, 0.75f);
+
     auto cleared = rstd::json::from_str(R"({"type":"scenetexture","value":""})"_str).unwrap();
     (void)owe::SceneUserPropertyApplier::Apply(scene, "backgroundimage"_str, cleared);
     expect_uv(*bg_mesh, 0.0f, 0.0f, 1.0f, 1.0f);
 
-    // 4. System media texture bindings are left untouched (no cover_uv attached).
     auto sys_bindings = scene.MaterialTextureUserBindings("$mediaThumbnail"_str);
     ASSERT_EQ(sys_bindings.len(), usize(1));
     EXPECT_TRUE(sys_bindings[usize()].cover_uv.is_none());
-    (void)owe::SceneUserPropertyApplier::ApplyTexture(scene, "$mediaThumbnail"_str, wide);
+    (void)owe::SceneUserPropertyApplier::ApplyTexture(scene, "$mediaThumbnail"_str, tall);
     expect_uv(*sys_mesh, 0.0f, 0.0f, 1.0f, 1.0f);
 }

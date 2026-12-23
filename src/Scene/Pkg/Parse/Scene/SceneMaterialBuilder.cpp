@@ -446,32 +446,18 @@ auto BuildMaterial(fs::VFS& vfs, ShaderCache& shader_cache,
             if (auto format = TextureFormatCombo(texh.format); format.is_some())
                 (void)shader_info_ref.combos.insert(rstd::format("TEX{}FORMAT", i),
                                                     rstd::into(*format));
-            if (texh.mipmap_larger) {
-                resolution = { static_cast<float>(texh.width),
-                               static_cast<float>(texh.height),
-                               static_cast<float>(texh.mapWidth),
-                               static_cast<float>(texh.mapHeight) };
-            } else {
-                resolution = { static_cast<float>(texh.mapWidth),
-                               static_cast<float>(texh.mapHeight),
-                               static_cast<float>(texh.mapWidth),
-                               static_cast<float>(texh.mapHeight) };
-            }
-
             auto scene_texture = scene.Texture(name.as_str());
             if (scene_texture.is_none()) {
-                SceneTexture stex;
-                stex.sample  = texh.sample;
-                stex.url     = rstd::into(name.as_str());
-                stex.isVideo = texh.HasPlayback();
-                if (texh.isSprite) {
-                    stex.isSprite   = texh.isSprite;
-                    stex.spriteAnim = texh.spriteAnim.clone();
-                }
-                scene.RegisterTexture(String::make(name.as_str()), rstd::move(stex));
+                scene.RegisterTexture(name.clone(),
+                                      SceneTexture::FromImageHeader(name.as_str(), texh));
                 scene_texture = scene.Texture(name.as_str());
             }
-            if (scene_texture.is_some() && (**scene_texture).isSprite) {
+            const auto& dimensions = (**scene_texture).dimensions;
+            resolution             = { dimensions.source_extent[usize()],
+                                       dimensions.source_extent[usize(1)],
+                                       dimensions.sample_extent[usize()],
+                                       dimensions.sample_extent[usize(1)] };
+            if ((**scene_texture).isSprite && texh.spriteAnim.numFrames() != usize()) {
                 material.hasSprite = true;
                 const auto& f1     = texh.spriteAnim.GetCurFrame();
                 if (wpmat.shader == "genericparticle"_str ||

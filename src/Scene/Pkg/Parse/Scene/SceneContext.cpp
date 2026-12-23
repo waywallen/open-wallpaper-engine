@@ -8,19 +8,9 @@ using namespace rstd::prelude;
 auto owe::ResolveTextureSize(Scene& scene, ref<str> texture) -> Option<array<float, 2>> {
     auto parsed = scene.ParseImageHeader(texture);
     if (parsed.is_err()) return None();
-    auto  header = rstd::move(parsed).unwrap_unchecked();
-    float width {};
-    float height {};
-    if (header.isSprite && header.spriteAnim.numFrames() > usize()) {
-        const auto& frame = header.spriteAnim.GetCurFrame();
-        width             = frame.width;
-        height            = frame.height;
-    } else {
-        width  = static_cast<float>(header.width > 0 ? header.width : header.mapWidth);
-        height = static_cast<float>(header.height > 0 ? header.height : header.mapHeight);
-    }
-    if (width <= 0.0f || height <= 0.0f) return None();
-    return Some(array<float, 2> { width, height });
+    auto size = parsed->Dimensions().frame_size;
+    if (size[usize()] <= 0.0f || size[usize(1)] <= 0.0f) return None();
+    return Some(size);
 }
 
 void owe::SetUniformConfig(SceneLayerBuildContext& context, const owe::SceneRef<SceneNode>& node,

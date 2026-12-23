@@ -4,6 +4,7 @@ module;
 
 module wescene.pkg.parse;
 import :scene_context;
+import :scene_parser;
 import eigen;
 import wescene.pkg.spec_names;
 import wescene.load_bench;
@@ -289,12 +290,11 @@ void ParseImageObjImpl(SceneLayerBuildContext& context, wpscene::ImageObject& im
     // mesh
     auto      geometry_span = SceneLoadSpan(context.load_bench, &SceneLoadProbeIds::image_geometry);
     SceneMesh effct_final_mesh {};
-    auto      spMesh              = SceneRef<SceneMesh>::make();
-    auto&     mesh                = *spMesh;
-    const array<float, 2> mapRate = Texture0UvScale(*context.scene, material, wpimgobj.nopadding);
-    const bool            source_uses_framebuffer_space = hasEffect && wpimgobj.composite_layer;
-    const Vector3f        source_alignment_offset = hasEffect ? Vector3f::Zero() : alignment_offset;
-    auto                  apply_puppet_batches    = [&](SceneMesh& target, auto&& mask_slot) {
+    auto      spMesh                             = SceneRef<SceneMesh>::make();
+    auto&     mesh                               = *spMesh;
+    const bool     source_uses_framebuffer_space = hasEffect && wpimgobj.composite_layer;
+    const Vector3f source_alignment_offset       = hasEffect ? Vector3f::Zero() : alignment_offset;
+    auto           apply_puppet_batches          = [&](SceneMesh& target, auto&& mask_slot) {
         if (puppet_batches.is_empty() || target.Submeshes().is_empty()) return;
         auto  original  = rstd::move(target.Submeshes());
         auto& submeshes = target.Submeshes();
@@ -326,12 +326,13 @@ void ParseImageObjImpl(SceneLayerBuildContext& context, wpscene::ImageObject& im
     };
 
     if (puppet.is_some()) {
+        const auto mapRate = Texture0UvScale(*context.scene, material, wpimgobj.nopadding);
         if (hasEffect) {
             effct_final_mesh.SetGeometryTransform(
                 Affine3d(Translation3d(alignment_offset.cast<double>())).matrix());
             GenCardMesh(mesh,
                         { geometry_size[usize(0)], geometry_size[usize(1)] },
-                        mapRate,
+                        CardTexCoords(mapRate),
                         source_alignment_offset);
             if (primary_puppet_mesh != nullptr) {
                 effct_final_mesh.Submeshes().emplace_back();
@@ -373,33 +374,14 @@ void ParseImageObjImpl(SceneLayerBuildContext& context, wpscene::ImageObject& im
             mesh.SetGeometryTransform(
                 Affine3d(Translation3d(alignment_offset.cast<double>())).matrix());
         }
-        // A user-chosen picture keeps its aspect and is centre-cropped to the layer.
-        array<float, 2> uv_extent { mapRate[usize()], mapRate[usize(1)] };
-        array<float, 2> uv_origin { 0.0f, 0.0f };
-        if (user_picture) {
-            auto texture =
-                ResolveTextureSize(*context.scene, image_wpmat.textures[usize()].as_str());
-            if (texture.is_some()) {
-                const auto cover =
-                    CoverUvExtent({ geometry_size[usize(0)], geometry_size[usize(1)] }, *texture);
-                for (usize axis {}; axis < usize(2); ++axis) {
-                    uv_origin[axis] = uv_extent[axis] * (1.0f - cover[axis]) / 2.0f;
-                    uv_extent[axis] *= cover[axis];
-                }
-            }
-        }
-        GenCardMesh(mesh,
-                    { geometry_size[usize(0)], geometry_size[usize(1)] },
-                    uv_extent,
-                    source_alignment_offset,
-                    uv_origin);
+        const array<float, 2> size { geometry_size[usize()], geometry_size[usize(1)] };
+        const auto            uv =
+            ImageCardTexCoords(*context.scene, material, size, wpimgobj.nopadding, user_picture);
+        GenCardMesh(mesh, size, uv, source_alignment_offset);
         if (parse_geometry.final_mesh.is_some()) {
             effct_final_mesh.ChangeMeshDataFrom(**parse_geometry.final_mesh);
         } else {
-            GenCardMesh(effct_final_mesh,
-                        { geometry_size[usize(0)], geometry_size[usize(1)] },
-                        { 1.0f, 1.0f },
-                        alignment_offset);
+            GenCardMesh(effct_final_mesh, size, CardTexCoords(), alignment_offset);
         }
     }
     // The final pass owns the authored blend mode.

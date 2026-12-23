@@ -314,6 +314,12 @@ export namespace owe
 using vrento::ImageData;
 using vrento::ImageDataPtr;
 
+struct ImageDimensions {
+    array<float, 2> frame_size {};
+    array<float, 2> source_extent {};
+    array<float, 2> sample_extent {};
+};
+
 struct ImageHeader {
     rstd::int32_t width { 0 };
     rstd::int32_t height { 0 };
@@ -335,6 +341,22 @@ struct ImageHeader {
     HashMap<String, ImageExtra> extraHeader;
 
     bool HasPlayback() const { return isAnimatedImage || type == ImageType::VIDEO; }
+
+    auto Dimensions() const -> ImageDimensions {
+        ImageDimensions result;
+        result.sample_extent = { static_cast<float>(mapWidth), static_cast<float>(mapHeight) };
+        result.source_extent = mipmap_larger ? array<float, 2> { static_cast<float>(width),
+                                                                 static_cast<float>(height) }
+                                             : result.sample_extent;
+        if (isSprite && spriteAnim.numFrames() != usize()) {
+            const auto& frame = spriteAnim.GetCurFrame();
+            result.frame_size = { frame.width, frame.height };
+        } else {
+            result.frame_size = { static_cast<float>(width > 0 ? width : mapWidth),
+                                  static_cast<float>(height > 0 ? height : mapHeight) };
+        }
+        return result;
+    }
 
     auto ContentHeader() const -> vrento::ImageHeader {
         auto kind = vrento::ImageKind::Pixels;

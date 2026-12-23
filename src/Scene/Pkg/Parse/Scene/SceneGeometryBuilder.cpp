@@ -2,6 +2,7 @@ module;
 
 module wescene.pkg.parse;
 import :scene_context;
+import :scene_parser;
 import :shader_parser;
 import eigen;
 import wescene.pkg.spec_names;
@@ -17,38 +18,65 @@ namespace owe
 
 using DirectDrawQuad = array<array<float, 2>, 4>;
 
-auto Texture0UvScale(const Scene& scene, const SceneMaterial& material, bool nopadding)
+static auto TextureUvScale(const SceneMaterial& material, const SceneTexture& desc, bool nopadding)
     -> array<float, 2> {
     if (nopadding) return { 1.0f, 1.0f };
-    auto resolution = material.customShader.constValues.get(WE_GLTEX_RESOLUTION_NAMES[usize()]);
-    if (resolution.is_none()) return { 1.0f, 1.0f };
-    const auto& r = **resolution;
-    if (r.size() < usize(4) || r[usize(0)] == 0.0f || r[usize(1)] == 0.0f) return { 1.0f, 1.0f };
-
     const auto& variant = material.customShader.variant;
-    if (material.hasSprite && variant.is_some() && ! material.textures.is_empty()) {
-        auto texture = scene.Texture(material.textures[usize()].as_str());
-        if (texture.is_some() && (**texture).isSprite &&
-            (**texture).spriteAnim.numFrames() != usize()) {
-            auto spritesheet =
-                ShaderParser::FindCombo(variant->Description().resolved_combos, WE_CB_SPRITESHEET);
-            // The shader maps normalized mesh UVs to the frame's atlas rectangle.
-            if (spritesheet.is_some() && *spritesheet == "1"_str) return { 1.0f, 1.0f };
-        }
+    if (desc.isSprite && desc.spriteAnim.numFrames() != usize() && variant.is_some()) {
+        auto spritesheet =
+            ShaderParser::FindCombo(variant->Description().resolved_combos, WE_CB_SPRITESHEET);
+        // The shader maps normalized mesh UVs to the frame's atlas rectangle.
+        if (spritesheet.is_some() && *spritesheet == "1"_str) return { 1.0f, 1.0f };
     }
-    return { r[usize(2)] / r[usize(0)], r[usize(3)] / r[usize(1)] };
+    auto source = desc.dimensions.source_extent;
+    auto sample = desc.dimensions.sample_extent;
+    if (! material.texture_metadata.is_empty() && material.texture_metadata[usize()].has_extent) {
+        const auto& metadata = material.texture_metadata[usize()];
+        source               = metadata.source_extent;
+        sample               = metadata.sample_extent;
+    }
+    if (source[usize()] <= 0.0f || source[usize(1)] <= 0.0f) return { 1.0f, 1.0f };
+    return { sample[usize()] / source[usize()], sample[usize(1)] / source[usize(1)] };
 }
 
-void GenCardMesh(SceneMesh& mesh, const array<float, 2> size, const array<float, 2> mapRate,
-                 const Vector3f& position_offset, const array<float, 2> uvOrigin) {
+auto Texture0UvScale(const Scene& scene, const SceneMaterial& material, bool nopadding)
+    -> array<float, 2> {
+    if (material.textures.is_empty()) return { 1.0f, 1.0f };
+    auto texture = scene.Texture(material.textures[usize()].as_str());
+    if (texture.is_none()) return { 1.0f, 1.0f };
+    return TextureUvScale(material, **texture, nopadding);
+}
+
+auto CardTexCoords(array<float, 2> extent, array<float, 2> origin) -> array<float, 8> {
+    const float u0 = origin[usize()], v0 = origin[usize(1)];
+    const float u1 = u0 + extent[usize()], v1 = v0 + extent[usize(1)];
+    return { u0, v0, u0, v1, u1, v0, u1, v1 };
+}
+
+auto ImageCardTexCoords(const Scene& scene, const SceneMaterial& material,
+                        array<float, 2> layer_size, bool nopadding, bool user_picture)
+    -> array<float, 8> {
+    if (material.textures.is_empty()) return CardTexCoords();
+    auto texture = scene.Texture(material.textures[usize()].as_str());
+    if (texture.is_none()) return CardTexCoords();
+    auto extent = TextureUvScale(material, **texture, nopadding);
+    if (! user_picture) return CardTexCoords(extent);
+    const auto      cover = CoverUvExtent(layer_size, (**texture).dimensions.frame_size);
+    array<float, 2> origin {};
+    for (usize axis {}; axis < usize(2); ++axis) {
+        origin[axis] = extent[axis] * (1.0f - cover[axis]) / 2.0f;
+        extent[axis] *= cover[axis];
+    }
+    return CardTexCoords(extent, origin);
+}
+
+void GenCardMesh(SceneMesh& mesh, const array<float, 2> size, const array<float, 8>& texCoord,
+                 const Vector3f& position_offset) {
     float left   = -(size[usize()] / 2.0f) + position_offset.x();
     float right  = size[usize()] / 2.0f + position_offset.x();
     float bottom = -(size[usize(1)] / 2.0f) + position_offset.y();
     float top    = size[usize(1)] / 2.0f + position_offset.y();
     float z      = 0.0f;
-
-    float u0 = uvOrigin[usize()], v0 = uvOrigin[usize(1)];
-    float u1 = u0 + mapRate[usize()], v1 = v0 + mapRate[usize(1)];
 
     // clang-format off
 	const rstd::array<float, 12> pos = {
@@ -56,12 +84,6 @@ void GenCardMesh(SceneMesh& mesh, const array<float, 2> size, const array<float,
 		left, bottom, z,
 		right,  top, z,
 		right, bottom, z,
-	};
-	const rstd::array<float, 8> texCoord = {
-		u0, v0,
-		u0, v1,
-		u1, v0,
-		u1, v1,
 	};
     // clang-format on
 

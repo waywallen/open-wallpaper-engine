@@ -56,6 +56,9 @@ struct ParsedScene {
     Box<UniformRuntimeInput> runtime_input;
 };
 
+auto ImageCardTexCoords(const Scene&, const SceneMaterial&, array<float, 2> layer_size,
+                        bool nopadding, bool user_picture) -> array<float, 8>;
+
 class SceneParser {
 public:
     auto Parse(ref<str> scene_id, ref<wpscene::SceneDocument> document, mut_ref<fs::VFS> vfs,

@@ -377,8 +377,11 @@ struct SceneTexture {
     bool                                 isVideo { false };
     SpriteAnimation                      spriteAnim;
     vrento::resource::TextureResourceRef resource;
-    auto                                 clone() const -> SceneTexture {
-        return { url.clone(), sample, isSprite, isVideo, spriteAnim.clone(), resource.clone() };
+    ImageDimensions                      dimensions;
+    static auto FromImageHeader(ref<str> name, const ImageHeader& header) -> SceneTexture;
+    auto        clone() const -> SceneTexture {
+        return { url.clone(),        sample,           isSprite,  isVideo,
+                 spriteAnim.clone(), resource.clone(), dimensions };
     }
 };
 
@@ -1248,7 +1251,7 @@ public:
         return changed;
     }
 
-    bool SetCardTexCoords(array<float, 2> uv_origin, array<float, 2> uv_extent);
+    bool SetCardTexCoords(const array<float, 8>& tex_coord);
 
     SceneRef<SceneMesh> CloneInstance() const {
         auto clone         = SceneRef<SceneMesh>::make(m_dynamic);
