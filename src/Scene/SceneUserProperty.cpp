@@ -569,6 +569,28 @@ Option<float> ResolveSceneUserPropertyScalar(const Json& property) {
     return Some(coerced.value[usize()]);
 }
 
+Option<array<float, 3>> ResolveSceneUserPropertyScale(const Json&     property,
+                                                      array<float, 3> current) {
+    auto coerced = CoerceUserPropertyValue(property);
+    if (! coerced.ok || coerced.value.size() < usize(1)) return None();
+    if (coerced.value.size() >= usize(3)) {
+        const float x = coerced.value[usize(0)];
+        const float y = coerced.value[usize(1)];
+        const float z = coerced.value[usize(2)];
+        if (! f32(x).is_finite() || ! f32(y).is_finite() || ! f32(z).is_finite()) return None();
+        return Some(array<float, 3> { x, y, z });
+    }
+    if (coerced.value.size() == usize(2)) {
+        const float x = coerced.value[usize(0)];
+        const float y = coerced.value[usize(1)];
+        if (! f32(x).is_finite() || ! f32(y).is_finite()) return None();
+        return Some(array<float, 3> { x, y, current[usize(2)] });
+    }
+    const float s = coerced.value[usize(0)];
+    if (! f32(s).is_finite()) return None();
+    return Some(array<float, 3> { s, s, s });
+}
+
 Option<array<float, 3>> ResolveSceneUserPropertyColor(const Json& property) {
     auto coerced = CoerceUserPropertyValue(property);
     if (! coerced.ok || coerced.value.size() < usize(3)) return None();
