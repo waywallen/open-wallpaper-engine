@@ -11,19 +11,21 @@ sources = [
   "src/Core/Cli.cppm",
   "src/Core/RenderCli.cppm",
   "src/Core/Core.cppm",
+  "src/Core/Random.cpp",
   "src/Core/Fs.cppm",
   "src/Core/Fs/Fs.cppm",
   "src/Core/IO/Binary.cppm",
   "src/Core/TextureMemory.cppm",
   "src/Core/Json.cppm",
   "src/Core/Json.cpp",
+  "src/Core/MediaControl.cppm",
   "src/Core/UserProperty.cppm",
   "src/Core/UserProperty.cpp",
   "src/Core/eigen.cppm",
 ]
 
 [usage]
-public-include-directories = ["third_party", "src", "src/Core"]
+public-include-directories = ["src", "src/Core"]
 public-definitions = ["FT_SIZEOF_LONG=8"]
 system-libraries = ["dl"]
 

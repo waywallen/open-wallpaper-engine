@@ -3,6 +3,7 @@ export module owe.cli.scene:arg;
 import rstd;
 import rstd.argparse;
 import wescene.cli;
+import wescene.pkg.parse;
 import wescene.render_cli;
 
 using namespace rstd::prelude;
@@ -16,24 +17,25 @@ export namespace viewer
 using Resolution = owe::cli::Resolution;
 
 struct SceneViewerArgs {
-    PathBuf         assets_dir;
-    PathBuf         scene_path;
-    PathBuf         cache_path;
-    PathBuf         user_properties_path;
-    Option<PathBuf> screenshot_path;
-    f64             screenshot_timeout;
-    String          mouse_position;
-    String          load_bench_output;
-    String          texture_memory_output;
-    Option<u64>     random_seed;
-    Resolution      resolution;
-    i32             fps;
-    u32             msaa_samples;
-    bool            enable_valid_layer;
-    bool            async_pipelines;
-    bool            texture_system;
-    bool            graphviz;
-    bool            stdin_json;
+    PathBuf                  assets_dir;
+    PathBuf                  scene_path;
+    PathBuf                  cache_path;
+    PathBuf                  user_properties_path;
+    Option<PathBuf>          screenshot_path;
+    f64                      screenshot_timeout;
+    String                   mouse_position;
+    String                   load_bench_output;
+    String                   texture_memory_output;
+    Option<u64>              random_seed;
+    Resolution               resolution;
+    i32                      fps;
+    u32                      msaa_samples;
+    owe::SceneShadowSettings shadows;
+    bool                     enable_valid_layer;
+    bool                     async_pipelines;
+    bool                     texture_system;
+    bool                     graphviz;
+    bool                     stdin_json;
 };
 
 SceneViewerArgs ParseSceneViewerArgs(int argc, char** argv);
@@ -117,6 +119,13 @@ SceneViewerArgs ParseSceneViewerArgs(int argc, char** argv) {
                                           .long_name("cache-path"_str)
                                           .help("shader cache directory"_str)
                                           .default_value(""_str));
+    auto quality    = command.add_arg(Arg<String>::value("shadow-quality"_str, string_parser())
+                                          .long_name("shadow-quality"_str)
+                                          .help("shadow map quality (medium, high, ultra)"_str)
+                                          .default_value("medium"_str));
+    auto pcss = command.add_arg(Arg<bool>::flag("pcss"_str)
+                                    .long_name("pcss"_str)
+                                    .help("enable PCSS soft shadows (minimum high quality)"_str));
     auto msaa =
         command.add_arg(Arg<u32>::value("msaa"_str, from_str_parser<u32>())
                             .short_name(u8('M'))
@@ -185,6 +194,11 @@ SceneViewerArgs ParseSceneViewerArgs(int argc, char** argv) {
         rstd::process::exit(i32(2));
     }
 
+    auto shadow_quality = owe::SceneShadowSettings::ParseQuality(Value(matches, quality).as_str());
+    if (! shadow_quality) {
+        rstd::io::eprintln("--shadow-quality: expected medium, high or ultra");
+        rstd::process::exit(i32(2));
+    }
     return SceneViewerArgs {
         .assets_dir            = PathBuf::from(Value(matches, assets).as_str()),
         .scene_path            = PathBuf::from(Value(matches, scene).as_str()),
@@ -199,6 +213,7 @@ SceneViewerArgs ParseSceneViewerArgs(int argc, char** argv) {
         .resolution            = Value(matches, resolution).value,
         .fps                   = Value(matches, fps),
         .msaa_samples          = Value(matches, msaa),
+        .shadows               = { *shadow_quality, Flag(matches, pcss) },
         .enable_valid_layer    = Flag(matches, valid_layer),
         .async_pipelines       = Flag(matches, async_pipelines),
         .texture_system        = Flag(matches, texture_system),

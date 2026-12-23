@@ -143,12 +143,13 @@ auto Capture(const owe::SceneFrame& frame, const Source& source, Output output,
 } // namespace scene_test
 
 TEST(TransformUniformSource, DescribesModelAsMat4) {
-    auto state = Arc<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
-    auto camera =
-        Arc<owe::SceneCamera>::make(owe::SceneCamera::MakeOrthographic(1.0, 1.0, -1.0, 1.0));
-    auto resolver   = Arc<owe::UniformCameraResolver>::make(rstd::move(camera));
-    auto scene_node = Arc<owe::SceneNode>::make();
-    auto node = Arc<owe::UniformNodeState>::make(rstd::move(scene_node), rstd::move(resolver));
+    auto state = owe::SceneRef<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
+    auto camera = owe::SceneRef<owe::SceneCamera>::make(
+        owe::SceneCamera::MakeOrthographic(1.0, 1.0, -1.0, 1.0));
+    auto resolver   = owe::SceneRef<owe::UniformCameraResolver>::make(rstd::move(camera));
+    auto scene_node = owe::SceneRef<owe::SceneNode>::make();
+    auto node =
+        owe::SceneRef<owe::UniformNodeState>::make(rstd::move(scene_node), rstd::move(resolver));
     owe::TransformUniformSource source(rstd::move(state), rstd::move(node));
     scene_test::ShapeSink       sink_impl;
     auto                        sink = rstd::dyn<owe::UniformBindingSink>::from_ref(sink_impl);
@@ -163,18 +164,19 @@ TEST(TransformUniformSource, DescribesModelAsMat4) {
 }
 
 TEST(TransformUniformSource, AppliesGeometryTransformAfterNodeTransform) {
-    auto state = Arc<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
-    auto camera =
-        Arc<owe::SceneCamera>::make(owe::SceneCamera::MakeOrthographic(1.0, 1.0, -1.0, 1.0));
-    auto resolver = Arc<owe::UniformCameraResolver>::make(rstd::move(camera));
-    auto node     = Arc<owe::SceneNode>::make();
+    auto state = owe::SceneRef<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
+    auto camera = owe::SceneRef<owe::SceneCamera>::make(
+        owe::SceneCamera::MakeOrthographic(1.0, 1.0, -1.0, 1.0));
+    auto resolver = owe::SceneRef<owe::UniformCameraResolver>::make(rstd::move(camera));
+    auto node     = owe::SceneRef<owe::SceneNode>::make();
     node->SetTranslate({ 100.0f, 200.0f, 0.0f });
     node->SetScale({ 2.0f, 3.0f, 1.0f });
-    auto mesh = Arc<owe::SceneMesh>::make();
+    auto mesh = owe::SceneRef<owe::SceneMesh>::make();
     mesh->SetGeometryTransform(
         Eigen::Affine3d(Eigen::Translation3d(Eigen::Vector3d(10.0, -20.0, 0.0))).matrix());
     node->AddMesh(mesh.clone());
-    auto node_state = Arc<owe::UniformNodeState>::make(node.clone(), rstd::move(resolver));
+    auto node_state =
+        owe::SceneRef<owe::UniformNodeState>::make(node.clone(), rstd::move(resolver));
     owe::TransformUniformSource source(state.clone(), rstd::move(node_state));
 
     auto model =
@@ -186,12 +188,12 @@ TEST(TransformUniformSource, AppliesGeometryTransformAfterNodeTransform) {
 }
 
 TEST(TransformUniformSource, ViewOutputsDoNotUpdateTheDrawNode) {
-    auto state = Arc<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
-    auto camera =
-        Arc<owe::SceneCamera>::make(owe::SceneCamera::MakePerspective(1.5, 1.0, 1000.0, 60.0));
-    auto resolver = Arc<owe::UniformCameraResolver>::make(camera.clone());
-    auto node     = Arc<owe::SceneNode>::make();
-    auto config   = Arc<owe::UniformNodeState>::make(node.clone(), rstd::move(resolver));
+    auto state = owe::SceneRef<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
+    auto camera = owe::SceneRef<owe::SceneCamera>::make(
+        owe::SceneCamera::MakePerspective(1.5, 1.0, 1000.0, 60.0));
+    auto resolver = owe::SceneRef<owe::UniformCameraResolver>::make(camera.clone());
+    auto node     = owe::SceneRef<owe::SceneNode>::make();
+    auto config   = owe::SceneRef<owe::UniformNodeState>::make(node.clone(), rstd::move(resolver));
     owe::TransformUniformSource source(rstd::move(state), rstd::move(config));
 
     node->UpdateTrans();
@@ -211,13 +213,13 @@ TEST(TransformUniformSource, ViewOutputsDoNotUpdateTheDrawNode) {
 }
 
 TEST(TransformUniformSource, ReversesClipDepthWithoutChangingCameraOrModel) {
-    auto state = Arc<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
-    auto camera =
-        Arc<owe::SceneCamera>::make(owe::SceneCamera::MakePerspective(1.5, 1.0, 1000.0, 60.0));
-    auto resolver = Arc<owe::UniformCameraResolver>::make(camera.clone());
-    auto node     = Arc<owe::SceneNode>::make();
+    auto state = owe::SceneRef<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
+    auto camera = owe::SceneRef<owe::SceneCamera>::make(
+        owe::SceneCamera::MakePerspective(1.5, 1.0, 1000.0, 60.0));
+    auto resolver = owe::SceneRef<owe::UniformCameraResolver>::make(camera.clone());
+    auto node     = owe::SceneRef<owe::SceneNode>::make();
     node->SetTranslate({ 12.0f, 20.0f, -40.0f });
-    auto config = Arc<owe::UniformNodeState>::make(node.clone(), resolver.clone());
+    auto config = owe::SceneRef<owe::UniformNodeState>::make(node.clone(), resolver.clone());
     owe::TransformUniformSource source(state.clone(), config.clone());
     auto                        forward = scene_test::Capture(
         owe::SceneFrame {}, source, owe::TransformUniformOutput::ModelViewProjection);
@@ -237,13 +239,14 @@ TEST(TransformUniformSource, ReversesClipDepthWithoutChangingCameraOrModel) {
 }
 
 TEST(TransformUniformSource, NormalModelMatrixDoesNotScaleTangentSpace) {
-    auto state = Arc<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
-    auto camera =
-        Arc<owe::SceneCamera>::make(owe::SceneCamera::MakeOrthographic(1.0, 1.0, -1.0, 1.0));
-    auto resolver = Arc<owe::UniformCameraResolver>::make(rstd::move(camera));
-    auto node     = Arc<owe::SceneNode>::make();
+    auto state = owe::SceneRef<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
+    auto camera = owe::SceneRef<owe::SceneCamera>::make(
+        owe::SceneCamera::MakeOrthographic(1.0, 1.0, -1.0, 1.0));
+    auto resolver = owe::SceneRef<owe::UniformCameraResolver>::make(rstd::move(camera));
+    auto node     = owe::SceneRef<owe::SceneNode>::make();
     node->SetScale({ 0.00636f, 0.00636f, 0.00636f });
-    auto node_state = Arc<owe::UniformNodeState>::make(node.clone(), rstd::move(resolver));
+    auto node_state =
+        owe::SceneRef<owe::UniformNodeState>::make(node.clone(), rstd::move(resolver));
     owe::TransformUniformSource source(state.clone(), rstd::move(node_state));
 
     auto normal_model =
@@ -256,14 +259,15 @@ TEST(TransformUniformSource, NormalModelMatrixDoesNotScaleTangentSpace) {
 }
 
 TEST(TransformUniformSource, UsesResolvedPerspectiveCameraEyePosition) {
-    auto state  = Arc<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
-    auto camera = Arc<owe::SceneCamera>::make(
+    auto state = owe::SceneRef<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
+    auto camera = owe::SceneRef<owe::SceneCamera>::make(
         owe::SceneCamera::MakePerspective(16.0 / 9.0, 0.1, 10000.0, 60.0));
     camera->SetLookAt(
         Eigen::Vector3d { -0.25, 0.5, 3.25 }, Eigen::Vector3d::Zero(), Eigen::Vector3d::UnitY());
-    auto resolver   = Arc<owe::UniformCameraResolver>::make(rstd::move(camera));
-    auto scene_node = Arc<owe::SceneNode>::make();
-    auto node = Arc<owe::UniformNodeState>::make(rstd::move(scene_node), rstd::move(resolver));
+    auto resolver   = owe::SceneRef<owe::UniformCameraResolver>::make(rstd::move(camera));
+    auto scene_node = owe::SceneRef<owe::SceneNode>::make();
+    auto node =
+        owe::SceneRef<owe::UniformNodeState>::make(rstd::move(scene_node), rstd::move(resolver));
     owe::TransformUniformSource source(rstd::move(state), rstd::move(node));
 
     auto eye =
@@ -276,14 +280,15 @@ TEST(TransformUniformSource, UsesResolvedPerspectiveCameraEyePosition) {
 }
 
 TEST(TransformUniformSource, UsesConfiguredEyePositionBeforePerspectiveCamera) {
-    auto state  = Arc<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
-    auto camera = Arc<owe::SceneCamera>::make(
+    auto state = owe::SceneRef<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
+    auto camera = owe::SceneRef<owe::SceneCamera>::make(
         owe::SceneCamera::MakePerspective(16.0 / 9.0, 0.1, 10000.0, 60.0));
     camera->SetLookAt(
         Eigen::Vector3d { 1.0, 2.0, 3.0 }, Eigen::Vector3d::Zero(), Eigen::Vector3d::UnitY());
-    auto resolver   = Arc<owe::UniformCameraResolver>::make(rstd::move(camera));
-    auto scene_node = Arc<owe::SceneNode>::make();
-    auto node = Arc<owe::UniformNodeState>::make(rstd::move(scene_node), rstd::move(resolver));
+    auto resolver   = owe::SceneRef<owe::UniformCameraResolver>::make(rstd::move(camera));
+    auto scene_node = owe::SceneRef<owe::SceneNode>::make();
+    auto node =
+        owe::SceneRef<owe::UniformNodeState>::make(rstd::move(scene_node), rstd::move(resolver));
     node->eye_position_override = Some(array<float, 3> { 4.0f, 5.0f, 6.0f });
     owe::TransformUniformSource source(rstd::move(state), rstd::move(node));
 
@@ -298,14 +303,14 @@ TEST(TransformUniformSource, UsesConfiguredEyePositionBeforePerspectiveCamera) {
 
 TEST(TransformUniformSource, WorldSpaceSpriteOrientationFollowsCameraAndReflection) {
     using Output = owe::TransformUniformOutput;
-    auto state   = Arc<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
-    auto camera =
-        Arc<owe::SceneCamera>::make(owe::SceneCamera::MakePerspective(1.0, 0.1, 100.0, 60.0));
-    auto resolver = Arc<owe::UniformCameraResolver>::make(camera.clone());
-    auto node     = Arc<owe::SceneNode>::make();
+    auto state = owe::SceneRef<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
+    auto camera = owe::SceneRef<owe::SceneCamera>::make(
+        owe::SceneCamera::MakePerspective(1.0, 0.1, 100.0, 60.0));
+    auto resolver = owe::SceneRef<owe::UniformCameraResolver>::make(camera.clone());
+    auto node     = owe::SceneRef<owe::SceneNode>::make();
     node->SetScale({ 2.0f, 3.0f, 4.0f });
     node->SetRotation({ 0.3f, 0.7f, 0.2f });
-    auto config = Arc<owe::UniformNodeState>::make(node.clone(), resolver.clone());
+    auto config = owe::SceneRef<owe::UniformNodeState>::make(node.clone(), resolver.clone());
     config->vertices_in_world_space = true;
     owe::TransformUniformSource source(state.clone(), config.clone());
     for (const auto& eye : { Eigen::Vector3d(0.0, 0.0, 3.0), Eigen::Vector3d(3.0, 2.0, 1.0) }) {
@@ -330,18 +335,18 @@ TEST(TransformUniformSource, WorldSpaceSpriteOrientationFollowsCameraAndReflecti
 
 TEST(TransformUniformSource, LocalSpriteOrientationCancelsParentRotation) {
     using Output = owe::TransformUniformOutput;
-    auto state   = Arc<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
-    auto camera =
-        Arc<owe::SceneCamera>::make(owe::SceneCamera::MakePerspective(1.0, 0.1, 100.0, 60.0));
+    auto state = owe::SceneRef<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
+    auto camera = owe::SceneRef<owe::SceneCamera>::make(
+        owe::SceneCamera::MakePerspective(1.0, 0.1, 100.0, 60.0));
     camera->SetLookAt({ 3.0, 2.0, 1.0 }, Eigen::Vector3d::Zero(), Eigen::Vector3d::UnitY());
-    auto resolver = Arc<owe::UniformCameraResolver>::make(camera.clone());
-    auto node     = Arc<owe::SceneNode>::make();
-    auto parent   = Arc<owe::SceneNode>::make();
+    auto resolver = owe::SceneRef<owe::UniformCameraResolver>::make(camera.clone());
+    auto node     = owe::SceneRef<owe::SceneNode>::make();
+    auto parent   = owe::SceneRef<owe::SceneNode>::make();
     parent->SetRotation({ -0.2f, 0.4f, 0.1f });
     ASSERT_TRUE(parent->AppendChild(node.clone()));
     node->SetRotation({ 0.3f, 0.7f, 0.2f });
     node->SetScale({ 0.00636f, 0.00636f, 0.00636f });
-    auto config = Arc<owe::UniformNodeState>::make(node.clone(), resolver.clone());
+    auto config = owe::SceneRef<owe::UniformNodeState>::make(node.clone(), resolver.clone());
     owe::TransformUniformSource source(state.clone(), config.clone());
     const auto                  capture_axis = [&](Output output) -> Eigen::Vector3d {
         auto value = scene_test::Capture(owe::SceneFrame {}, source, output);
@@ -369,7 +374,7 @@ TEST(TransformUniformSource, LocalSpriteOrientationCancelsParentRotation) {
 }
 
 TEST(AudioUniformSource, ExposesLogicalSpectrumValues) {
-    auto state = Arc<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
+    auto state = owe::SceneRef<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
     owe::scene_audio::Buffers buffers {};
     for (usize band {}; band < usize(16); ++band) {
         buffers.bands16.left[band] = static_cast<float>(band.to_primitive() + 1);
@@ -399,12 +404,12 @@ TEST(AudioUniformSource, ExposesLogicalSpectrumValues) {
 TEST(VolumetricUniformSource, FollowsCameraAndLightVisibility) {
     using O = owe::VolumetricUniformOutput;
     owe::Scene scene;
-    auto       camera = Arc<owe::SceneCamera>::make(
+    auto       camera = owe::SceneRef<owe::SceneCamera>::make(
         owe::SceneCamera::MakePerspective(16.0 / 9.0, 0.01, 10000.0, 50.0));
     camera->SetLookAt({ 0.0, 0.0, 9.0 }, Eigen::Vector3d::Zero(), Eigen::Vector3d::UnitY());
     scene.RegisterCamera("volume-camera"_Str, camera.clone());
     ASSERT_TRUE(scene.SetActiveCamera("volume-camera"_str));
-    auto node = Arc<owe::SceneNode>::make();
+    auto node = owe::SceneRef<owe::SceneNode>::make();
     node->SetTranslate({ 9.0f, 9.0f, 1.0f });
     node->SetScale({ 1.0f, 1.88825f, 1.0f });
     owe::SceneLight::Desc desc;
@@ -442,7 +447,7 @@ TEST(VolumetricUniformSource, FollowsCameraAndLightVisibility) {
 TEST(VolumetricUniformSource, MissingLightPublishesFiniteNeutralValues) {
     owe::Scene                   scene;
     owe::VolumetricUniformSource source(ref<owe::Scene>::from_raw_parts(&scene),
-                                        Arc<owe::SceneNode>::make(),
+                                        owe::SceneRef<owe::SceneNode>::make(),
                                         owe::VolumetricDrawKind::Fullscreen);
     auto                         parameters =
         scene_test::Capture(owe::SceneFrame {}, source, owe::VolumetricUniformOutput::Parameters);
@@ -473,8 +478,8 @@ TEST(LightUniformSource, ExposesLogicalVec3Array) {
 }
 
 TEST(SceneNodeFramework, PreservesDoublePrecisionCompositionAndInvalidation) {
-    auto            parent = Arc<owe::SceneNode>::make();
-    auto            child  = Arc<owe::SceneNode>::make();
+    auto            parent = owe::SceneRef<owe::SceneNode>::make();
+    auto            child  = owe::SceneRef<owe::SceneNode>::make();
     owe::SceneNode  anchor;
     Eigen::Matrix4d frame = Eigen::Matrix4d::Identity();
     frame(0, 3)           = 100000000.125;
@@ -500,9 +505,9 @@ TEST(SceneNodeFramework, PreservesDoublePrecisionCompositionAndInvalidation) {
 }
 
 TEST(SceneNodeFramework, ReparentsAndRejectsCyclesWithoutDuplicateTraversal) {
-    auto first  = Arc<owe::SceneNode>::make();
-    auto second = Arc<owe::SceneNode>::make();
-    auto child  = Arc<owe::SceneNode>::make();
+    auto first  = owe::SceneRef<owe::SceneNode>::make();
+    auto second = owe::SceneRef<owe::SceneNode>::make();
+    auto child  = owe::SceneRef<owe::SceneNode>::make();
     first->SetTranslate({ 10.0f, 0.0f, 0.0f });
     second->SetTranslate({ 20.0f, 0.0f, 0.0f });
     first->AppendChild(child.clone());
@@ -522,7 +527,7 @@ TEST(SceneNodeFramework, ReparentsAndRejectsCyclesWithoutDuplicateTraversal) {
 }
 
 TEST(SceneNodeFramework, InvalidatesCachedWorldAfterParentDestruction) {
-    auto           child = Arc<owe::SceneNode>::make();
+    auto           child = owe::SceneRef<owe::SceneNode>::make();
     owe::SceneNode anchor;
     child->SetTranslate({ 3.0f, 0.0f, 0.0f });
     {
@@ -543,10 +548,10 @@ TEST(SceneNodeFramework, InvalidatesCachedWorldAfterParentDestruction) {
 }
 
 TEST(LightUniformSource, PublishesWorldDirectionAndType) {
-    auto parent = Arc<owe::SceneNode>::make();
+    auto parent = owe::SceneRef<owe::SceneNode>::make();
     parent->SetTranslate({ 10.0f, 20.0f, 30.0f });
     parent->SetRotation({ 0.0f, 0.0f, -0.25f });
-    auto node = Arc<owe::SceneNode>::make();
+    auto node = owe::SceneRef<owe::SceneNode>::make();
     node->SetTranslate({ 2.0f, 0.0f, 0.0f });
     parent->AppendChild(node.clone());
 
@@ -587,9 +592,9 @@ TEST(LightUniformSource, PublishesWorldDirectionAndType) {
 }
 
 TEST(LightUniformSource, HiddenAncestorsDoNotConsumeLightSlots) {
-    auto parent  = Arc<owe::SceneNode>::make();
-    auto hidden  = Arc<owe::SceneNode>::make();
-    auto visible = Arc<owe::SceneNode>::make();
+    auto parent  = owe::SceneRef<owe::SceneNode>::make();
+    auto hidden  = owe::SceneRef<owe::SceneNode>::make();
+    auto visible = owe::SceneRef<owe::SceneNode>::make();
     parent->AppendChild(hidden.clone());
     parent->SetVisible(false);
 
@@ -624,7 +629,7 @@ TEST(LightUniformSource, HiddenAncestorsDoNotConsumeLightSlots) {
 TEST(SceneLightUniformSource, PacksConfiguredKindsWithoutMixedSlotLimit) {
     owe::Scene scene;
     for (int index = 0; index < 2; ++index) {
-        auto node = Arc<owe::SceneNode>::make();
+        auto node = owe::SceneRef<owe::SceneNode>::make();
         node->SetTranslate({ static_cast<float>(index + 1), 0.0f, 0.0f });
         scene.RootMut()->AppendChild(node.clone());
         auto light = Box<owe::SceneLight>::make(owe::SceneLight::Desc {
@@ -633,7 +638,7 @@ TEST(SceneLightUniformSource, PacksConfiguredKindsWithoutMixedSlotLimit) {
         (void)scene.RegisterLight(rstd::move(light));
     }
     for (int index = 0; index < 4; ++index) {
-        auto node = Arc<owe::SceneNode>::make();
+        auto node = owe::SceneRef<owe::SceneNode>::make();
         node->SetScale({ 0.5f, 0.75f, 2.0f });
         scene.RootMut()->AppendChild(node.clone());
         auto light = Box<owe::SceneLight>::make(owe::SceneLight::Desc {
@@ -670,10 +675,10 @@ TEST(SceneLightUniformSource, PacksConfiguredKindsWithoutMixedSlotLimit) {
 
 TEST(SceneLightUniformSource, TransformsTubeEndpointAndReadsLiveParameters) {
     owe::Scene scene;
-    auto       parent = Arc<owe::SceneNode>::make();
+    auto       parent = owe::SceneRef<owe::SceneNode>::make();
     parent->SetTranslate({ 10.0f, 20.0f, 30.0f });
     scene.RootMut()->AppendChild(parent.clone());
-    auto node = Arc<owe::SceneNode>::make();
+    auto node = owe::SceneRef<owe::SceneNode>::make();
     node->SetTranslate({ 1.0f, 2.0f, 3.0f });
     node->SetScale({ 2.0f, 3.0f, 4.0f });
     parent->AppendChild(node.clone());
@@ -710,7 +715,7 @@ TEST(SceneLightUniformSource, TransformsTubeEndpointAndReadsLiveParameters) {
 TEST(SceneLightUniformSource, ProjectsCookieForConfiguredSpotAfterVisibilityChanges) {
     owe::Scene scene;
     const auto add_spot = [&](i32 id) {
-        auto node  = Arc<owe::SceneNode>::make();
+        auto node  = owe::SceneRef<owe::SceneNode>::make();
         node->ID() = id;
         scene.RootMut()->AppendChild(node.clone());
         auto light = Box<owe::SceneLight>::make(owe::SceneLight::Desc {
@@ -748,14 +753,15 @@ TEST(SceneLightUniformSource, ProjectsCookieForConfiguredSpotAfterVisibilityChan
 }
 
 TEST(ShadowUniformSource, UsesAuthoredCascadeExtentAndLightObjectFrame) {
-    auto camera =
-        Arc<owe::SceneCamera>::make(owe::SceneCamera::MakePerspective(1.0, 0.1, 1000.0, 50.0));
+    auto camera = owe::SceneRef<owe::SceneCamera>::make(
+        owe::SceneCamera::MakePerspective(1.0, 0.1, 1000.0, 50.0));
     camera->SetLookAt(Eigen::Vector3d::Zero(), -Eigen::Vector3d::UnitZ(), Eigen::Vector3d::UnitY());
 
-    auto                  light_node = Arc<owe::SceneNode>::make();
+    auto                  light_node = owe::SceneRef<owe::SceneNode>::make();
     owe::SceneLight::Desc desc;
     desc.type                 = owe::SceneLightType::Directional;
     desc.cast_shadow          = true;
+    desc.penumbra             = 0.35f;
     desc.cascade_distances[0] = 10.0f;
     desc.cascade_distances[1] = 30.0f;
     desc.cascade_distances[2] = 40.0f;
@@ -763,7 +769,7 @@ TEST(ShadowUniformSource, UsesAuthoredCascadeExtentAndLightObjectFrame) {
     auto       light = Box<owe::SceneLight>::make(desc);
     light->setNode(light_node.as_ptr());
     (void)scene.RegisterLight(rstd::move(light));
-    auto shadows = Arc<owe::ShadowAtlasLayout>::make();
+    auto shadows = owe::SceneRef<owe::ShadowAtlasLayout>::make();
     ASSERT_TRUE(shadows->Add(light_node->ID(), owe::SceneLightType::Directional));
     owe::ShadowUniformSource source(
         rstd::move(camera), ref<owe::Scene>::from_raw_parts(&scene), rstd::move(shadows));
@@ -772,16 +778,26 @@ TEST(ShadowUniformSource, UsesAuthoredCascadeExtentAndLightObjectFrame) {
     auto            matrices =
         scene_test::Capture(frame, source, owe::ShadowUniformOutput::ViewProjectionMatrices);
     ASSERT_EQ(matrices.size(), usize(96));
-    EXPECT_NEAR(matrices[usize(8)], 0.2f, 1e-6f);
-    EXPECT_NEAR(matrices[usize(5)], 0.2f, 1e-6f);
-    EXPECT_NEAR(matrices[usize(2)], -1.0f / 120.0f, 1e-6f);
-    EXPECT_NEAR(matrices[usize(12)], 1.0f, 1e-6f);
+    constexpr float axis = 0.99830814f;
+    EXPECT_NEAR(matrices[usize(8)], axis * 0.2f, 1e-6f);
+    EXPECT_NEAR(matrices[usize(5)], axis * 0.2f, 1e-6f);
+    EXPECT_NEAR(matrices[usize(2)], -axis / 120.0f, 1e-6f);
+    EXPECT_NEAR(matrices[usize(12)], axis, 1e-6f);
     EXPECT_NEAR(matrices[usize(14)], 0.5f, 1e-6f);
-    EXPECT_NEAR(matrices[usize(16 + 8)], 2.0f / 30.0f, 1e-6f);
-    EXPECT_NEAR(matrices[usize(16 + 2)], -1.0f / 120.0f, 1e-6f);
-    EXPECT_NEAR(matrices[usize(32 + 2)], -1.0f / 120.0f, 1e-6f);
-    EXPECT_NEAR(matrices[usize(32 + 8)], 0.05f, 1e-6f);
+    EXPECT_NEAR(matrices[usize(16 + 8)], axis * 2.0f / 30.0f, 1e-6f);
+    EXPECT_NEAR(matrices[usize(16 + 2)], -axis / 120.0f, 1e-6f);
+    EXPECT_NEAR(matrices[usize(32 + 2)], -axis / 120.0f, 1e-6f);
+    EXPECT_NEAR(matrices[usize(32 + 8)], axis * 0.05f, 1e-6f);
     EXPECT_FLOAT_EQ(matrices[usize(48)], 0.0f);
+
+    auto params = scene_test::Capture(frame, source, owe::ShadowUniformOutput::ShadowParams);
+    ASSERT_EQ(params.size(), usize(24));
+    EXPECT_FLOAT_EQ(params[usize()], 0.35f);
+    EXPECT_FLOAT_EQ(params[usize(1)], 12.0f);
+    EXPECT_FLOAT_EQ(params[usize(4)], 0.35f);
+    EXPECT_FLOAT_EQ(params[usize(5)], 4.0f);
+    EXPECT_FLOAT_EQ(params[usize(9)], 3.0f);
+    EXPECT_FLOAT_EQ(params[usize(12)], 0.0f);
 
     auto atlas = scene_test::Capture(frame, source, owe::ShadowUniformOutput::AtlasTransforms);
     ASSERT_EQ(atlas.size(), usize(24));
@@ -791,34 +807,387 @@ TEST(ShadowUniformSource, UsesAuthoredCascadeExtentAndLightObjectFrame) {
     EXPECT_FLOAT_EQ(atlas[usize(8)], 2.0f / 3.0f);
 }
 
-TEST(ShadowAtlasLayout, KeepsLightBindingsWithinTheCasterMatrixCapacity) {
+TEST(ShadowAtlasLayout, ResolvesShadowQualityAndPcssTogether) {
+    using Quality = owe::SceneShadowQuality;
+    owe::ShadowAtlasLayout medium;
+    EXPECT_EQ(medium.TileExtent(), u32(256));
+    EXPECT_FALSE(medium.Settings().pcss);
+    owe::ShadowAtlasLayout soft({ .pcss = true });
+    EXPECT_EQ(soft.TileExtent(), u32(512));
+    EXPECT_EQ(soft.Settings().quality, Quality::High);
+    owe::ShadowAtlasLayout ultra({ .quality = Quality::Ultra, .pcss = true });
+    EXPECT_EQ(ultra.TileExtent(), u32(1024));
+    EXPECT_EQ(ultra.Settings().quality, Quality::Ultra);
+    EXPECT_TRUE(ultra.Settings().pcss);
+}
+
+TEST(ShadowAtlasLayout, KeepsLightBindingsWithinTheReceiverTileCapacity) {
     owe::ShadowAtlasLayout layout;
-    EXPECT_FALSE(layout.Add(i32(1), owe::SceneLightType::Point));
+    EXPECT_FALSE(layout.Add(i32(1), owe::SceneLightType::Tube));
     EXPECT_TRUE(layout.Add(i32(2), owe::SceneLightType::Spot));
     EXPECT_TRUE(layout.Add(i32(3), owe::SceneLightType::Directional));
-    EXPECT_EQ(layout.ViewCount(), usize(4));
-    EXPECT_EQ(layout.Find(i32(2)).unwrap()->first_view, usize());
-    EXPECT_EQ(layout.Find(i32(3)).unwrap()->first_view, usize(1));
+    EXPECT_EQ(layout.TileCount(), usize(4));
+    EXPECT_EQ(layout.Find(i32(2)).unwrap()->first_tile, usize());
+    EXPECT_EQ(layout.Find(i32(3)).unwrap()->first_tile, usize(1));
     EXPECT_FLOAT_EQ(layout.Transform(usize())[usize(2)], 0.25f);
     EXPECT_FLOAT_EQ(layout.Transform(usize(3))[usize()], 0.75f);
     EXPECT_FALSE(layout.Add(i32(4), owe::SceneLightType::Directional));
-    EXPECT_EQ(layout.ViewCount(), usize(4));
+    EXPECT_EQ(layout.TileCount(), usize(4));
     EXPECT_TRUE(layout.Find(i32(4)).is_none());
+}
+
+TEST(ShadowAtlasLayout, PointFacesShareOneTileAndBatchPerLight) {
+    using Type = owe::SceneLightType;
+    owe::ShadowAtlasLayout layout({ .quality = owe::SceneShadowQuality::Ultra, .pcss = true });
+    ASSERT_TRUE(layout.Add(i32(1), Type::Point));
+    EXPECT_FALSE(layout.Add(i32(1), Type::Point));
+    ASSERT_TRUE(layout.Add(i32(2), Type::Point));
+    ASSERT_TRUE(layout.Add(i32(3), Type::Directional));
+    EXPECT_EQ(layout.TileCount(), usize(5));
+    ASSERT_EQ(layout.Batches().len(), usize(3));
+    const auto second = layout.Viewports(usize(1));
+    ASSERT_EQ(second.len(), usize(6));
+    for (usize i {}; i < second.len(); ++i) {
+        EXPECT_EQ(second[i].scissor_x, i32(1024) + rstd::as_cast<i32>(i % usize(2)) * i32(512));
+        EXPECT_EQ(second[i].scissor_y, rstd::as_cast<i32>(i / usize(2)) * i32(341));
+        EXPECT_EQ(second[i].scissor_width, u32(512));
+        EXPECT_EQ(second[i].scissor_height, u32(341));
+        EXPECT_EQ(second[i].height, f32(-341.0f));
+    }
+    EXPECT_FLOAT_EQ(layout.Transform(usize(1))[usize(2)], 0.2f);
+    const auto cascades = layout.Viewports(usize(2));
+    ASSERT_EQ(cascades.len(), usize(3));
+    EXPECT_EQ(cascades[usize()].scissor_x, i32(2048));
+    EXPECT_EQ(cascades[usize(2)].scissor_x, i32(4096));
+}
+
+TEST(ShadowUniformSource, PointProjectionMatchesFixedAndSoftShadowFaces) {
+    using Quality = owe::SceneShadowQuality;
+    owe::Scene scene;
+    auto       node = owe::SceneRef<owe::SceneNode>::make();
+    node->ID()      = i32(9);
+    scene.RootMut()->AppendChild(node.clone());
+    auto light = scene.RegisterLight(Box<owe::SceneLight>::make(owe::SceneLight::Desc {
+        .type = owe::SceneLightType::Point, .radius = 30.0f, .cast_shadow = true }));
+    light->setNode(node.as_ptr());
+    auto check = [&](Quality quality, bool pcss, float sx, float sy) {
+        auto layout =
+            owe::SceneRef<owe::ShadowAtlasLayout>::make(owe::SceneShadowSettings { quality, pcss });
+        ASSERT_TRUE(layout->Add(node->ID(), light->type()));
+        owe::SceneLightUniformSource typed(
+            ref<owe::Scene>::from_raw_parts(&scene), { .point = u32(1) }, layout.clone());
+        auto values = scene_test::Capture(
+            owe::SceneFrame {}, typed, owe::SceneLightUniformOutput::PointShadow);
+        ASSERT_EQ(values.size(), usize(4));
+        EXPECT_FLOAT_EQ(values[usize()], 1.0f);
+        EXPECT_FLOAT_EQ(values[usize(1)], 0.0f);
+        EXPECT_NEAR(values[usize(2)], sx, 1e-6f);
+        EXPECT_NEAR(values[usize(3)], sy, 1e-6f);
+    };
+    check(Quality::Medium, false, 0.93251508f, 0.93251508f);
+    check(Quality::High, false, 0.96568877f, 0.96568877f);
+    check(Quality::Ultra, false, 0.97927243f, 0.97927243f);
+    check(Quality::High, true, 0.95937502f, 0.93882352f);
+    check(Quality::Ultra, true, 0.96328127f, 0.94486803f);
+}
+
+TEST(ShadowUniformSource, PointCasterAxesAndMixedBatchesFollowRuntimeTransforms) {
+    using Type   = owe::SceneLightType;
+    using Output = owe::ShadowUniformOutput;
+    owe::Scene scene;
+    auto       camera =
+        owe::SceneRef<owe::SceneCamera>::make(owe::SceneCamera::MakePerspective(1, 0.1, 1000, 50));
+    auto layout = owe::SceneRef<owe::ShadowAtlasLayout>::make(
+        owe::SceneShadowSettings { .quality = owe::SceneShadowQuality::Ultra, .pcss = true });
+    auto add = [&](i32 id, Type type) {
+        auto node  = owe::SceneRef<owe::SceneNode>::make();
+        node->ID() = id;
+        scene.RootMut()->AppendChild(node.clone());
+        auto light = scene.RegisterLight(Box<owe::SceneLight>::make(owe::SceneLight::Desc {
+            .type = type, .radius = 30.0f, .outer_cone_cos = 0.5f, .cast_shadow = true }));
+        light->setNode(node.as_ptr());
+        EXPECT_TRUE(layout->Add(id, type));
+        return node;
+    };
+    auto point = add(i32(1), Type::Point);
+    point->SetTranslate({ 0, 0, -2 });
+    auto                     spot = add(i32(2), Type::Spot);
+    owe::ShadowUniformSource source(
+        camera.clone(), ref<owe::Scene>::from_raw_parts(&scene), layout.clone());
+    auto            point_batch = source.ForBatch(usize());
+    auto            spot_batch  = source.ForBatch(usize(1));
+    owe::SceneFrame frame;
+    const auto      point_matrices =
+        scene_test::Capture(frame, point_batch, Output::ViewProjectionMatrices);
+    const auto spot_matrices =
+        scene_test::Capture(frame, spot_batch, Output::ViewProjectionMatrices);
+    const auto receivers = scene_test::Capture(frame, source, Output::ViewProjectionMatrices);
+    const auto params    = scene_test::Capture(frame, source, Output::ShadowParams);
+    EXPECT_NEAR(params[usize()], 0.35f, 1e-6f);
+    EXPECT_NEAR(params[usize(1)], 0.001669449f, 1e-7f);
+    EXPECT_NEAR(params[usize(2)], 0.05008347f, 1e-7f);
+    EXPECT_FLOAT_EQ(params[usize(3)], -1.0f);
+    EXPECT_NEAR(point_matrices[usize(14)], 0.04908347f, 1e-7f);
+    EXPECT_NEAR(point_matrices[usize(8)], 0.96328127f, 1e-6f);
+    EXPECT_NEAR(point_matrices[usize(5)], 0.94486803f, 1e-6f);
+    for (usize face {}; face < usize(6); ++face) {
+        Eigen::Matrix4f view;
+        for (usize i {}; i < usize(16); ++i)
+            view.data()[i.to_primitive()] = point_matrices[face * usize(16) + i];
+        Eigen::Vector4f position { 0, 0, -2, 1 };
+        position[(face / usize(2)).to_primitive()] += face % usize(2) == usize() ? 4.0f : -4.0f;
+        const Eigen::Vector4f projected = view * position;
+        EXPECT_NEAR(projected.x(), 0.0f, 1e-6f);
+        EXPECT_NEAR(projected.y(), 0.0f, 1e-6f);
+        EXPECT_NEAR(projected.z(), params[usize(2)] - 0.001f - 4.0f * params[usize(1)], 1e-6f);
+        EXPECT_NEAR(projected.w(), 4.0f, 1e-6f);
+    }
+    for (usize i {}; i < usize(16); ++i)
+        EXPECT_FLOAT_EQ(spot_matrices[i], receivers[usize(16) + i]);
+    EXPECT_FLOAT_EQ(spot_matrices[usize(3)], 1.0f);
+    point->SetTranslate({ 3, 0, -2 });
+    ++frame.revision;
+    auto changed = scene_test::Capture(frame, point_batch, Output::ViewProjectionMatrices);
+    EXPECT_FLOAT_EQ(changed[usize(15)], -3.0f);
+    point->SetVisible(false);
+    ++frame.revision;
+    changed = scene_test::Capture(frame, point_batch, Output::ViewProjectionMatrices);
+    EXPECT_FLOAT_EQ(changed[usize(15)], 0.0f);
+    owe::SceneLightUniformSource typed(ref<owe::Scene>::from_raw_parts(&scene),
+                                       { .point = u32(1), .spot = u32(1) },
+                                       layout.clone());
+    EXPECT_FLOAT_EQ(
+        scene_test::Capture(frame, typed, owe::SceneLightUniformOutput::SpotParams)[usize(2)],
+        1.0f);
+}
+
+TEST(ShadowUniformSource, CasterKeepsSparseFaceIndicesAndTracksMotion) {
+    using Output = owe::ShadowUniformOutput;
+    owe::Scene scene;
+    auto       camera = owe::SceneRef<owe::SceneCamera>::make(
+        owe::SceneCamera::MakePerspective(1.0, 0.1, 1000.0, 50.0));
+    camera->SetLookAt(Eigen::Vector3d::Zero(), -Eigen::Vector3d::UnitZ(), Eigen::Vector3d::UnitY());
+    auto layout = owe::SceneRef<owe::ShadowAtlasLayout>::make();
+    ASSERT_TRUE(layout->Add(i32(1), owe::SceneLightType::Point));
+    auto lamp  = owe::SceneRef<owe::SceneNode>::make();
+    lamp->ID() = i32(1);
+    auto light = scene.RegisterLight(Box<owe::SceneLight>::make(owe::SceneLight::Desc {
+        .type = owe::SceneLightType::Point, .radius = 30.0f, .cast_shadow = true }));
+    light->setNode(lamp.as_ptr());
+    ASSERT_TRUE(layout->Add(i32(2), owe::SceneLightType::Spot));
+    auto spot  = owe::SceneRef<owe::SceneNode>::make();
+    spot->ID() = i32(2);
+    auto cone  = scene.RegisterLight(
+        Box<owe::SceneLight>::make(owe::SceneLight::Desc { .type   = owe::SceneLightType::Spot,
+                                                           .radius = 30.0f,
+                                                           .outer_cone_cos = 0.7f,
+                                                           .cast_shadow    = true }));
+    cone->setNode(spot.as_ptr());
+    owe::ShadowUniformSource source(
+        camera.clone(), ref<owe::Scene>::from_raw_parts(&scene), layout.clone());
+    auto model = owe::SceneRef<owe::SceneNode>::make();
+    auto bounds =
+        Some(owe::ModelBounds { Eigen::Vector3f::Zero(), Eigen::Vector3f::Constant(0.15f) });
+    auto            caster = source.ForCaster(model.clone(), bounds);
+    owe::SceneFrame frame;
+    auto            check = [&](Eigen::Vector3f position, u32 expected, float packed) {
+        model->SetTranslate(position);
+        ++frame.revision;
+        const auto indices = scene_test::Capture(frame, caster, Output::ViewIndices);
+        ASSERT_EQ(model->shadow.instance_counts.len(), usize(2));
+        EXPECT_EQ(model->shadow.instance_counts[usize()], expected);
+        EXPECT_FLOAT_EQ(indices[usize()], packed);
+    };
+    check({ 4, 0, 0 }, u32(1), 0);
+    EXPECT_EQ(model->shadow.instance_counts[usize(1)], u32(1));
+    check({ -4, 0, 0 }, u32(1), 1);
+    EXPECT_EQ(model->shadow.instance_counts[usize(1)], u32());
+    check({ -4, 0, -4 }, u32(2), 1 + 5 * 8);
+    check({ 0, 0, 4 }, u32(1), 4);
+    check({ 0, 0, 0 }, u32(6), 181896);
+    auto unbounded = owe::SceneRef<owe::SceneNode>::make();
+    unbounded->SetTranslate({ -4, 0, 0 });
+    auto unknown = source.ForCaster(unbounded.clone(), None());
+    (void)scene_test::Capture(frame, unknown, Output::ViewIndices);
+    EXPECT_EQ(unbounded->shadow.instance_counts[usize()], u32(6));
+    EXPECT_EQ(unbounded->shadow.instance_counts[usize(1)], u32(1));
+    lamp->SetVisible(false);
+    check({ -4, 0, 0 }, u32(), 0);
+}
+
+TEST(ShadowUniformSource, CasterBoundsFollowVisiblePuppetLayersIncludingZeroBlend) {
+    owe::Scene scene;
+    auto       camera = owe::SceneRef<owe::SceneCamera>::make(
+        owe::SceneCamera::MakePerspective(1.0, 0.1, 1000.0, 50.0));
+    camera->SetLookAt(Eigen::Vector3d::Zero(), -Eigen::Vector3d::UnitZ(), Eigen::Vector3d::UnitY());
+    auto layout = owe::SceneRef<owe::ShadowAtlasLayout>::make();
+    ASSERT_TRUE(layout->Add(i32(1), owe::SceneLightType::Point));
+    auto lamp  = owe::SceneRef<owe::SceneNode>::make();
+    lamp->ID() = i32(1);
+    auto light = scene.RegisterLight(Box<owe::SceneLight>::make(owe::SceneLight::Desc {
+        .type = owe::SceneLightType::Point, .radius = 30.0f, .cast_shadow = true }));
+    light->setNode(lamp.as_ptr());
+    owe::ShadowUniformSource source(
+        camera.clone(), ref<owe::Scene>::from_raw_parts(&scene), layout.clone());
+
+    auto puppet = Arc<owe::Puppet>::make();
+    auto draft  = puppet.get_mut().unwrap();
+    draft->bones.emplace_back();
+    auto add_clip = [&](int id, float x, float size, bool valid) {
+        auto& anim    = draft->anims.emplace_back();
+        anim.id       = id;
+        anim.mode     = owe::Puppet::PlayMode::Loop;
+        anim.fps      = 30;
+        anim.length   = 60;
+        anim.has_aabb = valid;
+        anim.aabb_min = { x - size, -size, -size };
+        anim.aabb_max = { x + size, size, size };
+    };
+    add_clip(1, -4, 0.1f, true);
+    add_clip(2, 4, 0.1f, true);
+    add_clip(3, 0, 100, true);
+    add_clip(4, 0, 0, true);
+    add_clip(5, 0, 0, false);
+    draft->prepared();
+
+    owe::PuppetLayer::AnimationLayer layers[] = {
+        { .id = 1, .layer_id = 11 },
+        { .id = 2, .blend = 0.0 },
+        { .id = 4 },
+        { .id = 5, .visible = false, .layer_id = 15 },
+    };
+    auto layer = owe::SceneRef<owe::PuppetLayer>::make(puppet.clone());
+    layer->prepared(slice<owe::PuppetLayer::AnimationLayer>::from_raw_parts(layers, usize(4)));
+    auto state = owe::SceneRef<owe::SceneAnimationLayer>::make("right"_Str);
+    state->SetBlend(0.0f);
+    layer->SetRuntimeAnimationLayer(usize(1), state.clone());
+    owe::Mdl mdl;
+    auto&    mesh = mdl.meshes.emplace_back();
+    mesh.positions.push({ -0.1f, -0.1f, 3.9f });
+    mesh.positions.push({ 0.1f, 0.1f, 4.1f });
+    mdl.puppet             = Some(puppet.clone());
+    auto            model  = owe::SceneRef<owe::SceneNode>::make();
+    auto            caster = source.ForCaster(model.clone(), mdl.MeshBounds(), Some(layer.clone()));
+    owe::SceneFrame frame;
+    auto            check = [&](u32 count, float packed) {
+        ++frame.revision;
+        auto indices = scene_test::Capture(frame, caster, owe::ShadowUniformOutput::ViewIndices);
+        EXPECT_EQ(model->shadow.instance_counts[usize()], count);
+        EXPECT_FLOAT_EQ(indices[usize()], packed);
+    };
+    check(u32(6), 181896);
+    state->SetVisible(false);
+    check(u32(1), 1);
+    layer->SetAnimationVisible(i32(11), false);
+    check(u32(1), 4);
+    state->SetVisible(true);
+    check(u32(1), 0);
+    layer->SetAnimationVisible(i32(15), true);
+    check(u32(6), 181896);
+}
+
+TEST(ShadowUniformSource, CameraCullsAndCompactsPointLightsAcrossAllConsumers) {
+    using Output = owe::ShadowUniformOutput;
+    using Type   = owe::SceneLightType;
+    owe::Scene scene;
+    auto       camera = owe::SceneRef<owe::SceneCamera>::make(
+        owe::SceneCamera::MakePerspective(1.0, 0.1, 1000.0, 60.0));
+    camera->SetLookAt(Eigen::Vector3d::Zero(), -Eigen::Vector3d::UnitZ(), Eigen::Vector3d::UnitY());
+    scene.RegisterCamera("main"_Str, camera.clone());
+    ASSERT_TRUE(scene.SetActiveCamera("main"_str));
+    auto layout = owe::SceneRef<owe::ShadowAtlasLayout>::make();
+    auto add    = [&](i32 id, Eigen::Vector3f origin) {
+        auto lamp  = owe::SceneRef<owe::SceneNode>::make();
+        lamp->ID() = id;
+        lamp->SetTranslate(origin);
+        auto light = scene.RegisterLight(
+            Box<owe::SceneLight>::make(owe::SceneLight::Desc { .type               = Type::Point,
+                                                               .radius             = 3.0f,
+                                                               .cast_shadow        = true,
+                                                               .volumetric_density = 1.0f }));
+        light->setNode(lamp.as_ptr());
+        EXPECT_TRUE(layout->Add(id, Type::Point));
+        return lamp;
+    };
+    auto                         front     = add(i32(1), { 0, 0, -10 });
+    auto                         side      = add(i32(2), { 40, 0, -10 });
+    auto                         edge      = add(i32(3), { 9, 0, -10 });
+    auto                         scene_ref = ref<owe::Scene>::from_raw_parts(&scene);
+    owe::ShadowUniformSource     source(camera.clone(), scene_ref, layout.clone());
+    owe::SceneLightUniformSource typed(scene_ref, { .point = u32(3) }, layout.clone());
+    owe::LightUniformSource      legacy(scene_ref, layout.clone());
+    owe::VolumetricUniformSource volume(
+        scene_ref, edge.clone(), owe::VolumetricDrawKind::Front, layout.clone());
+    auto            batch = source.ForBatch(usize(1));
+    owe::SceneFrame frame;
+    auto coords = scene_test::Capture(frame, typed, owe::SceneLightUniformOutput::PointOrigin);
+    EXPECT_FLOAT_EQ(coords[usize(4)], 9);
+    EXPECT_FLOAT_EQ(coords[usize(10)], 0);
+    EXPECT_FLOAT_EQ(scene_test::Capture(frame, batch, Output::ViewProjectionMatrices)[usize(15)],
+                    -9);
+    EXPECT_FLOAT_EQ(
+        scene_test::Capture(frame, volume, owe::VolumetricUniformOutput::ShadowTransform)[usize()],
+        1.0f / 3.0f);
+    EXPECT_FLOAT_EQ(scene_test::Capture(frame, legacy, owe::LightUniformOutput::Position)[usize(3)],
+                    9);
+    camera->SetLookAt(Eigen::Vector3d::Zero(), Eigen::Vector3d::UnitX(), Eigen::Vector3d::UnitY());
+    ++frame.revision;
+    coords = scene_test::Capture(frame, typed, owe::SceneLightUniformOutput::PointOrigin);
+    EXPECT_FLOAT_EQ(coords[usize()], 40);
+    camera->SetLookAt(Eigen::Vector3d::Zero(), Eigen::Vector3d::UnitZ(), Eigen::Vector3d::UnitY());
+    ++frame.revision;
+    EXPECT_FLOAT_EQ(
+        scene_test::Capture(frame, volume, owe::VolumetricUniformOutput::OriginDensity)[usize(3)],
+        0);
+    EXPECT_FLOAT_EQ(scene_test::Capture(frame, batch, Output::ViewProjectionMatrices)[usize(15)],
+                    0);
+    EXPECT_FALSE(layout->ActiveBinding(i32(1)));
+    EXPECT_FALSE(layout->ActiveBinding(i32(2)));
+    EXPECT_FALSE(layout->ActiveBinding(i32(3)));
+}
+
+TEST(ShadowUniformSource, SpotPenumbraTracksOuterCone) {
+    auto check = [](float angle, float expected) {
+        owe::Scene scene;
+        auto       camera = owe::SceneRef<owe::SceneCamera>::make(
+            owe::SceneCamera::MakePerspective(1, 0.1, 1000, 50));
+        auto shadows = owe::SceneRef<owe::ShadowAtlasLayout>::make();
+        ASSERT_TRUE(shadows->Add(i32(1), owe::SceneLightType::Spot));
+        auto node  = owe::SceneRef<owe::SceneNode>::make();
+        node->ID() = i32(1);
+        scene.RootMut()->AppendChild(node.clone());
+        auto light = scene.RegisterLight(Box<owe::SceneLight>::make(owe::SceneLight::Desc {
+            .type           = owe::SceneLightType::Spot,
+            .radius         = 6.74f,
+            .outer_cone_cos = (f32(angle) * f32::consts::PI / f32(180.0f)).cos().to_primitive(),
+            .cast_shadow    = true,
+        }));
+        light->setNode(node.as_ptr());
+        owe::ShadowUniformSource source(
+            rstd::move(camera), ref<owe::Scene>::from_raw_parts(&scene), rstd::move(shadows));
+        auto params =
+            scene_test::Capture(owe::SceneFrame {}, source, owe::ShadowUniformOutput::ShadowParams);
+        ASSERT_EQ(params.size(), usize(24));
+        EXPECT_NEAR(params[usize()], expected, 1e-6f);
+    };
+    check(40.84f, 0.46754646f);
+    check(77.94f, 0.086346157f);
 }
 
 TEST(ShadowUniformSource, SpotAndDirectionalReceiversUseTheirOwnViewportRanges) {
     owe::Scene scene;
-    auto camera  = Arc<owe::SceneCamera>::make(owe::SceneCamera::MakePerspective(1, 0.1, 1000, 50));
-    auto shadows = Arc<owe::ShadowAtlasLayout>::make();
+    auto       camera =
+        owe::SceneRef<owe::SceneCamera>::make(owe::SceneCamera::MakePerspective(1, 0.1, 1000, 50));
+    auto shadows = owe::SceneRef<owe::ShadowAtlasLayout>::make();
     ASSERT_TRUE(shadows->Add(i32(2), owe::SceneLightType::Spot));
     ASSERT_TRUE(shadows->Add(i32(1), owe::SceneLightType::Directional));
-    auto directional  = Arc<owe::SceneNode>::make();
+    auto directional  = owe::SceneRef<owe::SceneNode>::make();
     directional->ID() = i32(1);
     scene.RootMut()->AppendChild(directional.clone());
     auto dir_light = scene.RegisterLight(Box<owe::SceneLight>::make(
         owe::SceneLight::Desc { .type = owe::SceneLightType::Directional, .cast_shadow = true }));
     dir_light->setNode(directional.as_ptr());
-    auto spot  = Arc<owe::SceneNode>::make();
+    auto spot  = owe::SceneRef<owe::SceneNode>::make();
     spot->ID() = i32(2);
     spot->SetTranslate({ 0, 19, 0 });
     spot->SetRotation({ 0, 0, -(f32::consts::PI / f32(2.0f)).to_primitive() });
@@ -843,6 +1212,15 @@ TEST(ShadowUniformSource, SpotAndDirectionalReceiversUseTheirOwnViewportRanges) 
     EXPECT_NEAR(projected.y() / projected.w(), 0.0, 1e-5);
     EXPECT_GT(projected.z() / projected.w(), 0.0);
     EXPECT_LT(projected.z() / projected.w(), 1.0);
+    auto params =
+        scene_test::Capture(owe::SceneFrame {}, source, owe::ShadowUniformOutput::ShadowParams);
+    ASSERT_EQ(params.size(), usize(24));
+    EXPECT_NEAR(params[usize()], 0.07126163f, 1e-6f);
+    const double depth = projected.z() / projected.w();
+    const double distance =
+        std::abs(params[usize(2)] / (depth * params[usize(3)] - params[usize(1)]));
+    EXPECT_NEAR(distance, 19.0, 1e-4);
+    EXPECT_FLOAT_EQ(params[usize(4)], 0.7f);
     owe::SceneLightUniformSource typed(ref<owe::Scene>::from_raw_parts(&scene),
                                        { .spot = u32(1), .directional = u32(1) },
                                        shadows.clone());
@@ -858,22 +1236,24 @@ TEST(ShadowUniformSource, SpotAndDirectionalReceiversUseTheirOwnViewportRanges) 
     EXPECT_FLOAT_EQ(dir_params[usize(1)], 1.0f);
 }
 
-TEST(ShadowUniformSource, DirectionalCascadeUsesSeparateLateralAndDepthCenters) {
+TEST(ShadowUniformSource, DirectionalCascadesMatchRotatedLightAtFinalEye) {
     owe::Scene scene;
-    auto       camera =
-        Arc<owe::SceneCamera>::make(owe::SceneCamera::MakePerspective(1.0, 0.1, 1000.0, 50.0));
+    auto       camera = owe::SceneRef<owe::SceneCamera>::make(
+        owe::SceneCamera::MakePerspective(1.0, 0.1, 1000.0, 50.0));
     camera->SetLookAt(
-        Eigen::Vector3d::Zero(), Eigen::Vector3d(1.0, 0.0, 1.0), Eigen::Vector3d::UnitY());
-    auto light_node  = Arc<owe::SceneNode>::make();
+        { -4.088191, 1.77446, -9.673468 }, { 3, 0, 1.18551 }, Eigen::Vector3d::UnitY());
+    auto light_node  = owe::SceneRef<owe::SceneNode>::make();
     light_node->ID() = i32(1);
+    light_node->SetRotation({ 2.93859f, 3.40339f, 2.71591f });
     scene.RootMut()->AppendChild(light_node.clone());
     auto light = scene.RegisterLight(Box<owe::SceneLight>::make(owe::SceneLight::Desc {
         .type              = owe::SceneLightType::Directional,
-        .cascade_distances = { 4.0f, 8.0f, 12.0f },
+        .cascade_distances = { 4.46f, 8.41f, 24.23f },
         .cast_shadow       = true,
     }));
     light->setNode(light_node.as_ptr());
-    auto shadows = Arc<owe::ShadowAtlasLayout>::make();
+    auto shadows = owe::SceneRef<owe::ShadowAtlasLayout>::make(
+        owe::SceneShadowSettings { .quality = owe::SceneShadowQuality::Ultra });
     ASSERT_TRUE(shadows->Add(i32(1), owe::SceneLightType::Directional));
     owe::ShadowUniformSource source(
         rstd::move(camera), ref<owe::Scene>::from_raw_parts(&scene), rstd::move(shadows));
@@ -881,21 +1261,28 @@ TEST(ShadowUniformSource, DirectionalCascadeUsesSeparateLateralAndDepthCenters) 
     const auto matrices = scene_test::Capture(
         owe::SceneFrame {}, source, owe::ShadowUniformOutput::ViewProjectionMatrices);
     ASSERT_EQ(matrices.size(), usize(96));
-    const float     diagonal       = static_cast<float>(1.0 / rstd::f64(2.0).sqrt().to_primitive());
-    constexpr float half_texel_ndc = 1.0f / owe::ShadowAtlasLayout::kTileExtent.to_primitive();
-    EXPECT_NEAR(matrices[usize(12)], -diagonal, half_texel_ndc);
-    EXPECT_NEAR(matrices[usize(14)], 0.5f + diagonal / 32.0f, 1e-6f);
-    EXPECT_NEAR(matrices[usize(16 + 12)], -diagonal, half_texel_ndc);
-    EXPECT_NEAR(matrices[usize(16 + 14)], 0.5f + diagonal / 16.0f, 1e-6f);
+    EXPECT_NEAR(matrices[usize(12)], 2.9325297f, 1e-5f);
+    EXPECT_NEAR(matrices[usize(13)], -0.67268813f, 1e-5f);
+    EXPECT_NEAR(matrices[usize(14)], 0.2979666f, 1e-5f);
+    EXPECT_NEAR(matrices[usize(28)], 1.2420357f, 1e-5f);
+    EXPECT_NEAR(matrices[usize(29)], -0.33926883f, 1e-5f);
+    EXPECT_NEAR(matrices[usize(30)], 0.2979666f, 1e-5f);
+    EXPECT_NEAR(matrices[usize(44)], -0.001949798f, 1e-5f);
+    EXPECT_NEAR(matrices[usize(45)], -0.09359139f, 1e-5f);
+    EXPECT_NEAR(matrices[usize(46)], 0.31300309f, 1e-5f);
+    auto       batch  = source.ForBatch(usize());
+    const auto caster = scene_test::Capture(
+        owe::SceneFrame {}, batch, owe::ShadowUniformOutput::ViewProjectionMatrices);
+    for (usize i {}; i < usize(48); ++i) EXPECT_FLOAT_EQ(caster[i], matrices[i]);
 }
 
-TEST(ShadowUniformSource, DirectionalCascadeKeepsTexelPhaseInLightRigSpace) {
+TEST(ShadowUniformSource, DirectionalCascadeTruncatesInWorldSpace) {
     owe::Scene scene;
-    auto       camera =
-        Arc<owe::SceneCamera>::make(owe::SceneCamera::MakePerspective(1.0, 0.1, 1000.0, 50.0));
-    camera->SetLookAt(Eigen::Vector3d::Zero(), -Eigen::Vector3d::UnitZ(), Eigen::Vector3d::UnitY());
-    auto rig         = Arc<owe::SceneNode>::make();
-    auto light_node  = Arc<owe::SceneNode>::make();
+    auto       camera = owe::SceneRef<owe::SceneCamera>::make(
+        owe::SceneCamera::MakePerspective(1.0, 0.1, 1000.0, 50.0));
+    camera->SetLookAt({ 0, -0.21875, 16.21875 }, { 0, -0.21875, 0 }, Eigen::Vector3d::UnitY());
+    auto rig         = owe::SceneRef<owe::SceneNode>::make();
+    auto light_node  = owe::SceneRef<owe::SceneNode>::make();
     light_node->ID() = i32(1);
     scene.RootMut()->AppendChild(rig.clone());
     rig->AppendChild(light_node.clone());
@@ -905,34 +1292,37 @@ TEST(ShadowUniformSource, DirectionalCascadeKeepsTexelPhaseInLightRigSpace) {
         .cast_shadow       = true,
     }));
     light->setNode(light_node.as_ptr());
-    auto shadows = Arc<owe::ShadowAtlasLayout>::make();
+    auto shadows = owe::SceneRef<owe::ShadowAtlasLayout>::make();
     ASSERT_TRUE(shadows->Add(i32(1), owe::SceneLightType::Directional));
     owe::ShadowUniformSource source(
         rstd::move(camera), ref<owe::Scene>::from_raw_parts(&scene), rstd::move(shadows));
 
-    const auto grid_x = [&](float rig_z) {
-        const auto matrices = scene_test::Capture(
-            owe::SceneFrame {}, source, owe::ShadowUniformOutput::ViewProjectionMatrices);
-        const float projected_x = matrices[usize(8)] * (rig_z - 3.03125f) + matrices[usize(12)];
-        return (0.5f * projected_x + 0.5f) * owe::ShadowAtlasLayout::kTileExtent.to_primitive();
+    owe::SceneFrame frame;
+    const auto      check = [&]() {
+        ++frame.revision;
+        const auto matrices =
+            scene_test::Capture(frame, source, owe::ShadowUniformOutput::ViewProjectionMatrices);
+        EXPECT_NEAR(matrices[usize(12)], -0.99830814f / 128.0f, 1e-7f);
+        EXPECT_NEAR(matrices[usize(13)], 0.99830814f / 128.0f, 1e-7f);
     };
-    const auto initial = grid_x(0.0f);
+    check();
     light_node->SetTranslate({ 0.0f, 0.0f, 0.03125f });
-    EXPECT_FLOAT_EQ(grid_x(0.0f), initial);
+    check();
     rig->SetTranslate({ 0.0f, 0.0f, 0.03125f });
-    EXPECT_FLOAT_EQ(grid_x(0.03125f), initial);
+    check();
     rig->SetTranslate({ 0.0f, 0.0f, 0.21875f });
-    EXPECT_FLOAT_EQ(grid_x(0.21875f), initial + 2.0f);
+    check();
 }
 
 TEST(VolumetricUniformSource, SpotConeUsesShadowSlotAndRuntimeLightParameters) {
     using O = owe::VolumetricUniformOutput;
     owe::Scene scene;
-    auto camera = Arc<owe::SceneCamera>::make(owe::SceneCamera::MakePerspective(1, 0.01, 100, 50));
+    auto       camera =
+        owe::SceneRef<owe::SceneCamera>::make(owe::SceneCamera::MakePerspective(1, 0.01, 100, 50));
     camera->SetLookAt({ 5, 0, 0 }, Eigen::Vector3d::Zero(), Eigen::Vector3d::UnitY());
     scene.RegisterCamera("spot"_Str, camera.clone());
     ASSERT_TRUE(scene.SetActiveCamera("spot"_str));
-    auto node  = Arc<owe::SceneNode>::make();
+    auto node  = owe::SceneRef<owe::SceneNode>::make();
     node->ID() = i32(7);
     auto light = scene.RegisterLight(
         Box<owe::SceneLight>::make(owe::SceneLight::Desc { .type      = owe::SceneLightType::Spot,
@@ -943,7 +1333,7 @@ TEST(VolumetricUniformSource, SpotConeUsesShadowSlotAndRuntimeLightParameters) {
                                                            .cast_shadow        = true,
                                                            .volumetric_density = 2 }));
     light->setNode(node.as_ptr());
-    auto shadows = Arc<owe::ShadowAtlasLayout>::make();
+    auto shadows = owe::SceneRef<owe::ShadowAtlasLayout>::make();
     ASSERT_TRUE(shadows->Add(i32(7), owe::SceneLightType::Spot));
     owe::VolumetricUniformSource fullscreen(ref<owe::Scene>::from_raw_parts(&scene),
                                             node.clone(),
@@ -1692,8 +2082,8 @@ TEST(SceneParserText, SurfaceOriginPreservesGlyphLayoutAcrossUpdates) {
             auto* node = scene.RootMut()->FindByName(name);
             ASSERT_NE(node, nullptr);
             EXPECT_NEAR(node->GeometryTransform()(1, 3), anchor, 1e-5);
-            auto*                       source = node;
-            Option<Arc<owe::SceneNode>> source_hold;
+            auto*                                 source = node;
+            Option<owe::SceneRef<owe::SceneNode>> source_hold;
             if (name != "Direct"_str) {
                 auto key    = scene.NodeResourceKey(node->Identity(), "text_camera"_str);
                 auto camera = scene.CameraHandle(key.as_str());
@@ -1774,8 +2164,8 @@ TEST(SceneParserText, LinkedSurfaceResizesAllTargetsAcrossUpdates) {
         (void)scene.SetMaterialTextureSlot(*consumer->Mesh()->Material(), u32(), link_key.as_str());
         auto verify = [&](ref<str> text, double size, array<float, 2> padding) {
             SCOPED_TRACE(to_string(text));
-            auto                       resources = Arc<owe::text::TextResources>::make();
-            auto                       mesh      = Arc<owe::SceneMesh>::make();
+            auto                       resources = owe::SceneRef<owe::text::TextResources>::make();
+            auto                       mesh      = owe::SceneRef<owe::SceneMesh>::make();
             owe::text::TextLayoutStyle style;
             style.mesh_origin = owe::text::TextMeshOrigin::Layout;
             style.padding     = padding;
@@ -1895,8 +2285,8 @@ TEST(SceneUserPropertyBinding, AppliesJsonPayloadToOwnedCallback) {
 
 TEST(SceneUserPropertyBinding, RemovesOnlyBindingsOwnedByNode) {
     owe::Scene scene;
-    auto       first        = Arc<owe::SceneNode>::make();
-    auto       second       = Arc<owe::SceneNode>::make();
+    auto       first        = owe::SceneRef<owe::SceneNode>::make();
+    auto       second       = owe::SceneRef<owe::SceneNode>::make();
     auto       first_id     = scene.RegisterNode(*first);
     auto       second_id    = scene.RegisterNode(*second);
     int        first_calls  = 0;
@@ -1933,7 +2323,7 @@ TEST(SceneUserPropertyBinding, RemovesOnlyBindingsOwnedByNode) {
 
 TEST(SceneUserPropertyBinding, DispatchHandlesReentrantRemovalAndRegistration) {
     owe::Scene scene;
-    auto       node    = Arc<owe::SceneNode>::make();
+    auto       node    = owe::SceneRef<owe::SceneNode>::make();
     auto       owner   = scene.RegisterNode(*node);
     int        first   = 0;
     int        removed = 0;
@@ -1978,11 +2368,11 @@ TEST(SceneTransformUpdater, ReceivesRuntimeElapsedTime) {
 
 TEST(TextUniformSource, OwnsTextProjectionOutputs) {
     owe::Scene scene;
-    auto       node = Arc<owe::SceneNode>::make();
-    auto       camera =
-        Arc<owe::SceneCamera>::make(owe::SceneCamera::MakeOrthographic(1920, 1080, -1.0, 1.0));
-    auto state    = Arc<owe::text::TextUniformState>::make(node.clone());
-    state->camera = Some(camera.clone());
+    auto       node   = owe::SceneRef<owe::SceneNode>::make();
+    auto       camera = owe::SceneRef<owe::SceneCamera>::make(
+        owe::SceneCamera::MakeOrthographic(1920, 1080, -1.0, 1.0));
+    auto state                       = Arc<owe::text::TextUniformState>::make(node.clone());
+    state.get_mut().unwrap()->camera = Some(camera.clone());
 
     owe::text::TextUniformSource source(state.clone());
     auto                         value = scene_test::Capture(
@@ -1992,7 +2382,7 @@ TEST(TextUniformSource, OwnsTextProjectionOutputs) {
 }
 
 TEST(TextOpacityUniformSource, UsesNodeAlphaForDirectText) {
-    auto node = Arc<owe::SceneNode>::make();
+    auto node = owe::SceneRef<owe::SceneNode>::make();
     node->SetBaseColor(Eigen::Vector3f::Ones(), 0.6f);
     owe::text::TextOpacityUniformSource source(Some(node.clone()));
     auto                                value =
@@ -2010,17 +2400,19 @@ TEST(TextOpacityUniformSource, UsesNodeAlphaForDirectText) {
 }
 
 TEST(TextUniformSource, EffectProjectionIncludesGeometryAlignment) {
-    auto camera =
-        Arc<owe::SceneCamera>::make(owe::SceneCamera::MakeOrthographic(200, 100, -1.0, 1.0));
-    auto node  = Arc<owe::SceneNode>::make();
-    auto layer = Arc<owe::SceneNode>::make();
+    auto camera = owe::SceneRef<owe::SceneCamera>::make(
+        owe::SceneCamera::MakeOrthographic(200, 100, -1.0, 1.0));
+    auto node  = owe::SceneRef<owe::SceneNode>::make();
+    auto layer = owe::SceneRef<owe::SceneNode>::make();
     layer->SetTranslate({ 100, 50, 0 });
     layer->SetScale({ 2, 3, 1 });
     layer->SetGeometryTransform(Eigen::Affine3d(Eigen::Translation3d(-20, -10, 0)).matrix());
-    auto state               = Arc<owe::text::TextUniformState>::make(node.clone());
-    state->camera            = Some(camera.clone());
-    state->effect_projection = Some(Arc<owe::text::TextEffectProjectionState>::make(
-        owe::text::TextEffectProjectionState { .node = layer.clone(), .size = { 40.0f, 20.0f } }));
+    auto state                       = Arc<owe::text::TextUniformState>::make(node.clone());
+    state.get_mut().unwrap()->camera = Some(camera.clone());
+    state.get_mut().unwrap()->effect_projection =
+        Some(owe::SceneRef<owe::text::TextEffectProjectionState>::make(
+            owe::text::TextEffectProjectionState { .node = layer.clone(),
+                                                   .size = { 40.0f, 20.0f } }));
     owe::text::TextUniformSource source(state.clone());
     auto                         projected = scene_test::Capture(
         owe::SceneFrame {}, source, owe::text::TextUniformOutput::EffectModelViewProjection);
@@ -2030,9 +2422,10 @@ TEST(TextUniformSource, EffectProjectionIncludesGeometryAlignment) {
     EXPECT_FLOAT_EQ(projected[usize(12)], 0.6f);
     EXPECT_FLOAT_EQ(projected[usize(13)], 0.4f);
 
-    auto uniform_state = Arc<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
-    auto resolver      = Arc<owe::UniformCameraResolver>::make(camera.clone());
-    auto node_state    = Arc<owe::UniformNodeState>::make(node.clone(), resolver.clone());
+    auto uniform_state =
+        owe::SceneRef<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
+    auto resolver   = owe::SceneRef<owe::UniformCameraResolver>::make(camera.clone());
+    auto node_state = owe::SceneRef<owe::UniformNodeState>::make(node.clone(), resolver.clone());
     node_state->effect_projection_node = Some(layer.clone());
     node_state->effect_projection_size = { 40.0f, 20.0f };
     owe::TransformUniformSource transform_source(uniform_state.clone(), node_state.clone());
@@ -2078,11 +2471,11 @@ TEST(SceneCameraProjection, AppliesViewportScaleToOrthographicExtent) {
 TEST(SceneCameraProjection, FillModePreservesAuthoredFovAcrossCameraAttachment) {
     owe::Scene scene;
     scene.SetOrtho({ i32(1920), i32(1080) });
-    auto global =
-        Arc<owe::SceneCamera>::make(owe::SceneCamera::MakeOrthographic(1920, 1080, -1.0, 1.0));
-    auto camera = Arc<owe::SceneCamera>::make(
+    auto global = owe::SceneRef<owe::SceneCamera>::make(
+        owe::SceneCamera::MakeOrthographic(1920, 1080, -1.0, 1.0));
+    auto camera = owe::SceneRef<owe::SceneCamera>::make(
         owe::SceneCamera::MakePerspective(16.0 / 9.0, 0.01, 10000.0, 50.0));
-    auto node = Arc<owe::SceneNode>::make();
+    auto node = owe::SceneRef<owe::SceneNode>::make();
     scene.RegisterCamera("global"_Str, global.clone());
     scene.RegisterCamera("global_perspective"_Str, camera.clone());
     camera->SetLookAt({ 0, 0, 6 }, { 0, 0, 0 }, Eigen::Vector3d::UnitY());
@@ -2127,24 +2520,26 @@ TEST(SceneCameraState, PublishesStableOwnedMatricesAndProjectionChanges) {
 
 TEST(SceneCameraState, SharedRegistryTracksRuntimeCamerasAndRetainsNodes) {
     owe::Scene scene;
-    auto global = Arc<owe::SceneCamera>::make(owe::SceneCamera::MakeOrthographic(200, 100, -1, 1));
+    auto       global =
+        owe::SceneRef<owe::SceneCamera>::make(owe::SceneCamera::MakeOrthographic(200, 100, -1, 1));
     scene.RegisterCamera("global"_Str, global.clone());
     ASSERT_TRUE(scene.SetActiveCamera("global"_str));
-    auto resolver = Arc<owe::UniformCameraResolver>::make(global.clone(), scene.CameraRegistry());
+    auto resolver =
+        owe::SceneRef<owe::UniformCameraResolver>::make(global.clone(), scene.CameraRegistry());
     auto updated_global =
-        Arc<owe::SceneCamera>::make(owe::SceneCamera::MakeOrthographic(300, 150, -1, 1));
+        owe::SceneRef<owe::SceneCamera>::make(owe::SceneCamera::MakeOrthographic(300, 150, -1, 1));
     scene.RegisterCamera("global"_Str, updated_global.clone());
     EXPECT_EQ(resolver->Active().as_raw_ptr(), updated_global.as_ptr().as_raw_ptr());
     scene.RegisterCamera("global"_Str, global.clone());
-    auto node  = Arc<owe::SceneNode>::make();
+    auto node  = owe::SceneRef<owe::SceneNode>::make();
     auto owner = scene.RegisterNode(*node);
     node->SetCamera("private"_str);
     EXPECT_TRUE(resolver->Resolve(*node).is_none());
-    auto                          weak_node = node.downgrade();
-    Option<Arc<owe::SceneCamera>> retained;
+    auto                                    weak_node = node.downgrade();
+    Option<owe::SceneRef<owe::SceneCamera>> retained;
     {
-        auto camera =
-            Arc<owe::SceneCamera>::make(owe::SceneCamera::MakeOrthographic(80, 40, -1, 1));
+        auto camera = owe::SceneRef<owe::SceneCamera>::make(
+            owe::SceneCamera::MakeOrthographic(80, 40, -1, 1));
         camera->AttachOwnedNode(node.clone());
         retained = Some(camera.clone());
         ASSERT_TRUE(scene.RegisterNodeCamera(owner, "private"_Str, camera.clone()));
@@ -2162,14 +2557,14 @@ TEST(SceneCameraState, SharedRegistryTracksRuntimeCamerasAndRetainsNodes) {
         EXPECT_EQ(resolver->Active().as_raw_ptr(), global.as_ptr().as_raw_ptr());
         EXPECT_TRUE(scene.Camera("global"_str).is_some());
         EXPECT_TRUE(scene.RenderGroupCamera(owe::WallpaperLayerId { .value = i32(3) }).is_none());
-        auto replacement =
-            Arc<owe::SceneCamera>::make(owe::SceneCamera::MakeOrthographic(50, 25, -1, 1));
+        auto replacement = owe::SceneRef<owe::SceneCamera>::make(
+            owe::SceneCamera::MakeOrthographic(50, 25, -1, 1));
         ASSERT_TRUE(scene.RegisterNodeCamera(owner, "private"_Str, replacement.clone()));
         scene.UpdateLinkedCamera("global"_str);
         EXPECT_DOUBLE_EQ(replacement->Width(), 50.0);
         EXPECT_EQ(scene.RemoveNodeCameras(owners.as_slice()).len(), usize(1));
     }
-    node = Arc<owe::SceneNode>::make();
+    node = owe::SceneRef<owe::SceneNode>::make();
     EXPECT_TRUE(static_cast<bool>(weak_node.upgrade()));
     EXPECT_TRUE((*retained)->CameraSnapshot().view.isIdentity());
     retained = None();
@@ -2177,8 +2572,8 @@ TEST(SceneCameraState, SharedRegistryTracksRuntimeCamerasAndRetainsNodes) {
 }
 
 TEST(SceneCameraState, TracksParentChangesAndPreservesNodeInverse) {
-    auto parent = Arc<owe::SceneNode>::make();
-    auto child  = Arc<owe::SceneNode>::make();
+    auto parent = owe::SceneRef<owe::SceneNode>::make();
+    auto child  = owe::SceneRef<owe::SceneNode>::make();
     parent->AppendChild(child.clone());
     parent->SetTranslate({ 20, 30, 0 });
     child->SetScale({ 9, 9, 1 });
@@ -2196,7 +2591,7 @@ TEST(SceneCameraState, TracksParentChangesAndPreservesNodeInverse) {
 }
 
 TEST(SceneCameraState, PreservesSmallInvertibleAttachment) {
-    auto node = Arc<owe::SceneNode>::make();
+    auto node = owe::SceneRef<owe::SceneNode>::make();
     node->SetTranslate({ 0.44792f, -0.09217f, 0.16818f });
     node->SetScale({ 0.00025f, 0.00025f, 0.00025f });
     auto camera = owe::SceneCamera::MakeOrthographic(2560, 1440, -1, 1);
@@ -2207,8 +2602,8 @@ TEST(SceneCameraState, PreservesSmallInvertibleAttachment) {
 }
 
 TEST(SceneCameraState, ReattachesNodesWithTheSameWorldRevision) {
-    auto first  = Arc<owe::SceneNode>::make();
-    auto second = Arc<owe::SceneNode>::make();
+    auto first  = owe::SceneRef<owe::SceneNode>::make();
+    auto second = owe::SceneRef<owe::SceneNode>::make();
     first->SetTranslate({ 5, 10, 0 });
     second->SetTranslate({ 15, 20, 0 });
     auto camera = owe::SceneCamera::MakeOrthographic(200, 100, -1, 1);
@@ -2251,7 +2646,7 @@ TEST(SceneCameraState, ReflectionPreservesUpAndDoesNotReplacePrimary) {
 }
 
 TEST(FrameUniformSource, PublishesUpdatedAmbientAndSkylightColors) {
-    auto state = Arc<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
+    auto state = owe::SceneRef<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
     owe::FrameUniformSource source(state.clone());
     state->SetAmbientColor({ 0.85f, 0.85f, 0.85f });
     state->SetSkylightColor({ 0.69f, 0.69f, 0.69f });
@@ -2364,8 +2759,8 @@ TEST(CameraShake, OrthographicHeightZeroSpeedAndDisabledState) {
 }
 
 TEST(SceneCameraState, ViewOffsetPreservesBaseAndNodeAffineInverse) {
-    auto parent = Arc<owe::SceneNode>::make();
-    auto child  = Arc<owe::SceneNode>::make();
+    auto parent = owe::SceneRef<owe::SceneNode>::make();
+    auto child  = owe::SceneRef<owe::SceneNode>::make();
     parent->SetTranslate({ 20, 30, 40 });
     parent->SetRotation({ 0.2f, 0.3f, 0.4f });
     child->SetScale({ 9, 7, 2 });
@@ -2392,7 +2787,7 @@ TEST(SceneCameraState, ViewOffsetPreservesBaseAndNodeAffineInverse) {
 
 TEST(SceneCameraProjection, ExplicitDepthUnprojectsWithoutWorldPlaneIntersection) {
     owe::Scene scene;
-    auto       camera = Arc<owe::SceneCamera>::make(
+    auto       camera = owe::SceneRef<owe::SceneCamera>::make(
         owe::SceneCamera::MakePerspective(16.0 / 9.0, 0.1, 1000.0, 60.0));
     camera->SetLookAt({ 0.0, 2.0, 10.0 }, { 0.0, 2.0, 9.0 }, Eigen::Vector3d::UnitY());
     scene.RegisterCamera("perspective"_Str, camera.clone());
@@ -2451,8 +2846,8 @@ TEST(SceneCameraState, ViewDeltaPreservesProjectionAndUpdatesEyeReflectionAndClo
 }
 
 TEST(SceneCameraState, ViewOffsetMovesReflectionAndUniformEyeTogether) {
-    auto camera =
-        Arc<owe::SceneCamera>::make(owe::SceneCamera::MakePerspective(1.5, 0.1, 1000, 60));
+    auto camera = owe::SceneRef<owe::SceneCamera>::make(
+        owe::SceneCamera::MakePerspective(1.5, 0.1, 1000, 60));
     const Eigen::Vector3d eye(2, 4, 10), center(1, 2, 0), up(0, 1, 0), offset(3, 5, 7);
     camera->SetLookAt(eye, center, up);
     camera->SetViewOffset(offset);
@@ -2463,9 +2858,10 @@ TEST(SceneCameraState, ViewOffsetMovesReflectionAndUniformEyeTogether) {
                         Eigen::LookAt(Eigen::Vector3d(5, -9, 17), Eigen::Vector3d(4, -7, 7), up)));
     EXPECT_TRUE(camera->GetPosition(owe::SceneRenderViewKind::Reflection)
                     .isApprox(Eigen::Vector3d(5, -9, 17)));
-    auto state    = Arc<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
-    auto resolver = Arc<owe::UniformCameraResolver>::make(camera.clone());
-    auto node     = Arc<owe::UniformNodeState>::make(Arc<owe::SceneNode>::make(), resolver.clone());
+    auto state = owe::SceneRef<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
+    auto resolver = owe::SceneRef<owe::UniformCameraResolver>::make(camera.clone());
+    auto node = owe::SceneRef<owe::UniformNodeState>::make(owe::SceneRef<owe::SceneNode>::make(),
+                                                           resolver.clone());
     owe::TransformUniformSource source(state.clone(), node.clone());
     auto                        uniform_eye =
         scene_test::Capture(owe::SceneFrame {}, source, owe::TransformUniformOutput::EyePosition);
@@ -2483,16 +2879,17 @@ TEST(SceneCameraState, ViewOffsetMovesReflectionAndUniformEyeTogether) {
 
 TEST(CameraShake, RuntimeUpdatesLinkedViewAndClearsDisabledOrPreviousCamera) {
     owe::Scene scene;
-    auto       camera =
-        Arc<owe::SceneCamera>::make(owe::SceneCamera::MakeOrthographic(1080, 1920, -1, 1));
-    auto linked = Arc<owe::SceneCamera>::make(*camera);
-    auto effect = Arc<owe::SceneCamera>::make(owe::SceneCamera::MakeOrthographic(2, 2, -1, 1));
+    auto       camera = owe::SceneRef<owe::SceneCamera>::make(
+        owe::SceneCamera::MakeOrthographic(1080, 1920, -1, 1));
+    auto linked = owe::SceneRef<owe::SceneCamera>::make(*camera);
+    auto effect =
+        owe::SceneRef<owe::SceneCamera>::make(owe::SceneCamera::MakeOrthographic(2, 2, -1, 1));
     scene.RegisterCamera("main"_Str, camera.clone());
     scene.RegisterCamera("linked"_Str, linked.clone());
     scene.RegisterCamera("effect"_Str, effect.clone());
     scene.RegisterLinkedCamera("main"_Str, "linked"_Str);
     ASSERT_TRUE(scene.SetActiveCamera("main"_str));
-    auto state = Arc<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
+    auto state = owe::SceneRef<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
     state->SetOrtho(1080, 1920);
     state->CameraShake() = { true, 3.0f, 0.5f, 0.0f };
     owe::UniformRuntimeSystem runtime(state.clone(), scene, true);
@@ -2529,12 +2926,12 @@ TEST(CameraShake, RuntimeUpdatesLinkedViewAndClearsDisabledOrPreviousCamera) {
 }
 
 TEST(ShadowUniformSource, CascadeCentersUseFinalCameraPosition) {
-    auto camera =
-        Arc<owe::SceneCamera>::make(owe::SceneCamera::MakePerspective(1.0, 0.1, 1000, 50));
+    auto camera = owe::SceneRef<owe::SceneCamera>::make(
+        owe::SceneCamera::MakePerspective(1.0, 0.1, 1000, 50));
     const Eigen::Vector3d origin(2, 4, 10), offset(3, 5, 7);
     camera->SetLookAt(origin, origin - Eigen::Vector3d::UnitZ(), Eigen::Vector3d::UnitY());
     camera->SetViewOffset(offset);
-    auto                  light_node = Arc<owe::SceneNode>::make();
+    auto                  light_node = owe::SceneRef<owe::SceneNode>::make();
     owe::SceneLight::Desc desc;
     desc.type        = owe::SceneLightType::Directional;
     desc.cast_shadow = true;
@@ -2542,25 +2939,27 @@ TEST(ShadowUniformSource, CascadeCentersUseFinalCameraPosition) {
     auto       light = Box<owe::SceneLight>::make(desc);
     light->setNode(light_node.as_ptr());
     (void)scene.RegisterLight(rstd::move(light));
-    auto shadows = Arc<owe::ShadowAtlasLayout>::make();
+    auto shadows = owe::SceneRef<owe::ShadowAtlasLayout>::make();
     ASSERT_TRUE(shadows->Add(light_node->ID(), owe::SceneLightType::Directional));
     owe::ShadowUniformSource source(
         camera.clone(), ref<owe::Scene>::from_raw_parts(&scene), rstd::move(shadows));
-    auto translated = scene_test::Capture(
-        owe::SceneFrame {}, source, owe::ShadowUniformOutput::ViewProjectionMatrices);
+    owe::SceneFrame frame;
+    auto            translated =
+        scene_test::Capture(frame, source, owe::ShadowUniformOutput::ViewProjectionMatrices);
     camera->SetViewOffset(Eigen::Vector3d::Zero());
     camera->SetLookAt(
         origin + offset, origin + offset - Eigen::Vector3d::UnitZ(), Eigen::Vector3d::UnitY());
-    auto explicit_camera = scene_test::Capture(
-        owe::SceneFrame {}, source, owe::ShadowUniformOutput::ViewProjectionMatrices);
+    ++frame.revision;
+    auto explicit_camera =
+        scene_test::Capture(frame, source, owe::ShadowUniformOutput::ViewProjectionMatrices);
     ASSERT_EQ(translated.size(), explicit_camera.size());
     for (usize index {}; index < translated.size(); ++index)
         EXPECT_FLOAT_EQ(translated[index], explicit_camera[index]);
 }
 
-TEST(SceneCameraPath, UserBindingMutatesRegisteredArc) {
+TEST(SceneCameraPath, UserBindingMutatesRegisteredPath) {
     owe::Scene scene;
-    auto       path                = Arc<owe::SceneCameraPath>::make();
+    auto       path                = owe::SceneRef<owe::SceneCameraPath>::make();
     path->visible_user_binding.key = String::make("camera-path"_str);
     scene.RegisterCameraPath(path.clone());
     scene.RegisterCameraPathUserBinding(String::make("camera-path"_str), path.clone());
@@ -2576,18 +2975,18 @@ TEST(SceneCameraPath, UserBindingMutatesRegisteredArc) {
 
 TEST(SceneCameraPath, HiddenParentDoesNotOverrideCamera) {
     owe::Scene scene;
-    auto       camera = Arc<owe::SceneCamera>::make(
+    auto       camera = owe::SceneRef<owe::SceneCamera>::make(
         owe::SceneCamera::MakePerspective(16.0 / 9.0, 0.1, 1000.0, 45.0));
     camera->SetLookAt({ 0.0, 0.0, 5.0 }, { 0.0, 0.0, 0.0 }, { 0.0, 1.0, 0.0 });
     camera->Update();
     scene.RegisterCamera(String::make("default"_str), camera.clone());
 
-    auto parent = Arc<owe::SceneNode>::make();
-    auto node   = Arc<owe::SceneNode>::make();
+    auto parent = owe::SceneRef<owe::SceneNode>::make();
+    auto node   = owe::SceneRef<owe::SceneNode>::make();
     ASSERT_TRUE(parent->AppendChild(node.clone()));
     parent->SetVisible(false);
 
-    auto path            = Arc<owe::SceneCameraPath>::make();
+    auto path            = owe::SceneRef<owe::SceneCameraPath>::make();
     path->camera         = Some(camera.clone());
     path->camera_name    = String::make("default"_str);
     path->node           = node.as_ptr();
@@ -2615,17 +3014,17 @@ TEST(SceneCameraPath, HiddenParentDoesNotOverrideCamera) {
 }
 
 TEST(SceneCameraPath, SequentialQueueSamplesClipAndHoldsEmptyClip) {
-    auto camera = Arc<owe::SceneCamera>::make(
+    auto camera = owe::SceneRef<owe::SceneCamera>::make(
         owe::SceneCamera::MakePerspective(16.0 / 9.0, 0.01, 1000.0, 45.0));
     camera->SetLookAt({ 0.0, 0.0, 5.0 }, { 0.0, 0.0, 0.0 }, { 0.0, 1.0, 0.0 });
     camera->Update();
 
     auto eye = Arc<owe::SceneAnimationCurve>::make();
-    eye->c2.push({ .frame = i32(), .value = 5.0f });
-    eye->c2.push({ .frame = i32(30), .value = 7.0f });
+    eye.get_mut().unwrap()->c2.push({ .frame = i32(), .value = 5.0f });
+    eye.get_mut().unwrap()->c2.push({ .frame = i32(30), .value = 7.0f });
     auto fov = Arc<owe::SceneAnimationCurve>::make();
-    fov->c0.push({ .frame = i32(), .value = 45.0f });
-    fov->c0.push({ .frame = i32(30), .value = 60.0f });
+    fov.get_mut().unwrap()->c0.push({ .frame = i32(), .value = 45.0f });
+    fov.get_mut().unwrap()->c0.push({ .frame = i32(30), .value = 60.0f });
 
     owe::SceneCameraPath path;
     path.camera      = Some(camera.clone());
@@ -2657,20 +3056,20 @@ TEST(SceneCameraPath, SequentialQueueSamplesClipAndHoldsEmptyClip) {
 }
 
 TEST(SceneCameraPath, OrthographicQueueUsesAuthoredFrameAndLoopsHoldClip) {
-    auto camera = Arc<owe::SceneCamera>::make(
+    auto camera = owe::SceneRef<owe::SceneCamera>::make(
         owe::SceneCamera::MakeOrthographic(1920.0, 1080.0, -5000.0, 5000.0));
-    auto node = Arc<owe::SceneNode>::make();
+    auto node = owe::SceneRef<owe::SceneNode>::make();
     node->SetTranslate({ 960.0f, 540.0f, 500.0f });
     camera->AttatchNode(node.as_ptr());
     camera->Update();
 
     auto eye = Arc<owe::SceneAnimationCurve>::make();
-    eye->c0.push({ .frame = i32(), .value = -320.0f });
-    eye->c0.push({ .frame = i32(120), .value = 0.0f });
+    eye.get_mut().unwrap()->c0.push({ .frame = i32(), .value = -320.0f });
+    eye.get_mut().unwrap()->c0.push({ .frame = i32(120), .value = 0.0f });
     auto center = eye.clone();
     auto zoom   = Arc<owe::SceneAnimationCurve>::make();
-    zoom->c0.push({ .frame = i32(), .value = 4.0f });
-    zoom->c0.push({ .frame = i32(120), .value = 1.0f });
+    zoom.get_mut().unwrap()->c0.push({ .frame = i32(), .value = 4.0f });
+    zoom.get_mut().unwrap()->c0.push({ .frame = i32(120), .value = 1.0f });
 
     owe::SceneCameraPath path;
     path.camera            = Some(camera.clone());
@@ -2719,13 +3118,13 @@ TEST(SceneCameraPath, OrthographicQueueUsesAuthoredFrameAndLoopsHoldClip) {
 }
 
 TEST(SceneCameraPath, LoopingClipWrapsWithoutAdvancingQueue) {
-    auto camera = Arc<owe::SceneCamera>::make(
+    auto camera = owe::SceneRef<owe::SceneCamera>::make(
         owe::SceneCamera::MakePerspective(16.0 / 9.0, 0.01, 1000.0, 45.0));
     camera->SetLookAt({ 0.0, 0.0, 5.0 }, { 0.0, 0.0, 0.0 }, { 0.0, 1.0, 0.0 });
     camera->Update();
     auto eye = Arc<owe::SceneAnimationCurve>::make();
-    eye->c2.push({ .frame = i32(), .value = 5.0f });
-    eye->c2.push({ .frame = i32(30), .value = 9.0f });
+    eye.get_mut().unwrap()->c2.push({ .frame = i32(), .value = 5.0f });
+    eye.get_mut().unwrap()->c2.push({ .frame = i32(30), .value = 9.0f });
 
     owe::SceneCameraPath path;
     path.camera      = Some(camera.clone());
@@ -2753,7 +3152,7 @@ TEST(SceneCameraPath, LoopingClipWrapsWithoutAdvancingQueue) {
 TEST(UniformSourceRuntimeAlpha, PassParametersDoNotBindLayerAlpha) {
     namespace vk = owe::vulkan;
     owe::Scene scene;
-    auto       node    = Arc<owe::SceneNode>::make();
+    auto       node    = owe::SceneRef<owe::SceneNode>::make();
     const auto node_id = scene.RegisterNode(*node);
     const auto color =
         scene.Register(Box<dyn<owe::UniformSource>>::make(owe::ColorUniformSource(node.clone())));
@@ -2787,7 +3186,7 @@ TEST(UniformSourceRuntimeAlpha, PassParametersDoNotBindLayerAlpha) {
 
 TEST(UniformSourceRuntimeAlpha, Color4UsesBaseColorAndRuntimeAlpha) {
     owe::Scene scene;
-    auto       node = Arc<owe::SceneNode>::make();
+    auto       node = owe::SceneRef<owe::SceneNode>::make();
     node->SetBaseColor({ 0.25f, 0.5f, 0.75f }, 0.8f);
     node->SetUserAlpha(0.125f);
 
@@ -2803,7 +3202,7 @@ TEST(UniformSourceRuntimeAlpha, Color4UsesBaseColorAndRuntimeAlpha) {
 
 TEST(UniformSourceRuntimeAlpha, VisibleTrueRestoresLayerAlpha) {
     owe::Scene scene;
-    auto       node = Arc<owe::SceneNode>::make();
+    auto       node = owe::SceneRef<owe::SceneNode>::make();
     node->SetBaseColor({ 0.0f, 0.0f, 0.0f }, 0.35f);
     owe::ColorUniformSource source(node.clone());
 
@@ -2827,17 +3226,17 @@ TEST(UniformSourceRuntimeAlpha, VisibleTrueRestoresLayerAlpha) {
 }
 
 TEST(UniformSourceParallax, HostSwitchOnlyRemovesMouseContribution) {
-    auto state = Arc<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
+    auto state = owe::SceneRef<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
     state->CameraParallax() = { true, 0.5f, 0.0f, 0.25f };
     state->SetOrtho(100.0f, 80.0f);
-    auto camera =
-        Arc<owe::SceneCamera>::make(owe::SceneCamera::MakeOrthographic(100, 80, -1.0, 1.0));
-    auto camera_node = Arc<owe::SceneNode>::make(
+    auto camera = owe::SceneRef<owe::SceneCamera>::make(
+        owe::SceneCamera::MakeOrthographic(100, 80, -1.0, 1.0));
+    auto camera_node = owe::SceneRef<owe::SceneNode>::make(
         Eigen::Vector3f { 10.0f, 20.0f, 0.0f }, Eigen::Vector3f::Ones(), Eigen::Vector3f::Zero());
     camera->AttatchNode(camera_node.as_ptr());
-    auto node = Arc<owe::SceneNode>::make(
+    auto node = owe::SceneRef<owe::SceneNode>::make(
         Eigen::Vector3f { 30.0f, 50.0f, 0.0f }, Eigen::Vector3f::Ones(), Eigen::Vector3f::Zero());
-    auto                  resolver = Arc<owe::UniformCameraResolver>::make(camera.clone());
+    auto resolver = owe::SceneRef<owe::UniformCameraResolver>::make(camera.clone());
     owe::UniformNodeState node_state(node.clone(), resolver.clone());
     node_state.parallax.authored = true;
     node_state.parallax.depth    = { 1.0f, 1.0f };
@@ -2887,7 +3286,7 @@ TEST(UniformSourceParallax, HostSwitchOnlyRemovesMouseContribution) {
 }
 
 TEST(UniformSourceParallax, UserPropertiesDriveEveryParallaxField) {
-    auto state = Arc<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
+    auto state = owe::SceneRef<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
     state->CameraParallax() = { true, 0.03f, 0.1f, 0.36f };
 
     auto disable = owe::ParseJson(R"({"value":false})"_str).unwrap();
@@ -2924,23 +3323,24 @@ TEST(UniformSourceParallax, ParentPropagationSelectsAncestorConfiguration) {
     owe::Scene scene;
     scene.SetOrtho({ i32(3840), i32(2160) });
 
-    auto camera_node = Arc<owe::SceneNode>::make(Eigen::Vector3f { 1920.0f, 1080.0f, 0.0f },
-                                                 Eigen::Vector3f { 1.0f, 1.0f, 1.0f },
-                                                 Eigen::Vector3f::Zero());
-    auto camera =
-        Arc<owe::SceneCamera>::make(owe::SceneCamera::MakeOrthographic(3840, 2160, -1.0, 1.0));
+    auto camera_node =
+        owe::SceneRef<owe::SceneNode>::make(Eigen::Vector3f { 1920.0f, 1080.0f, 0.0f },
+                                            Eigen::Vector3f { 1.0f, 1.0f, 1.0f },
+                                            Eigen::Vector3f::Zero());
+    auto camera = owe::SceneRef<owe::SceneCamera>::make(
+        owe::SceneCamera::MakeOrthographic(3840, 2160, -1.0, 1.0));
     camera->AttatchNode(camera_node.as_ptr());
     scene.RegisterCamera(String::make("default"_str), camera.clone());
     ASSERT_TRUE(scene.SetActiveCamera("default"_str));
 
-    auto parent = Arc<owe::SceneNode>::make(Eigen::Vector3f { 1982.0f, 1053.0f, 0.0f },
-                                            Eigen::Vector3f { 1.0f, 1.0f, 1.0f },
-                                            Eigen::Vector3f::Zero());
-    auto child  = Arc<owe::SceneNode>::make(Eigen::Vector3f { -76.0f, -3.0f, 0.0f },
-                                            Eigen::Vector3f { 1.0f, 1.0f, 1.0f },
-                                            Eigen::Vector3f::Zero());
-    auto effect = Arc<owe::SceneNode>::make();
-    auto mesh   = Arc<owe::SceneMesh>::make();
+    auto parent = owe::SceneRef<owe::SceneNode>::make(Eigen::Vector3f { 1982.0f, 1053.0f, 0.0f },
+                                                      Eigen::Vector3f { 1.0f, 1.0f, 1.0f },
+                                                      Eigen::Vector3f::Zero());
+    auto child  = owe::SceneRef<owe::SceneNode>::make(Eigen::Vector3f { -76.0f, -3.0f, 0.0f },
+                                                      Eigen::Vector3f { 1.0f, 1.0f, 1.0f },
+                                                      Eigen::Vector3f::Zero());
+    auto effect = owe::SceneRef<owe::SceneNode>::make();
+    auto mesh   = owe::SceneRef<owe::SceneMesh>::make();
     mesh->AddMaterial(owe::SceneMaterial {});
     owe::SceneMesh::Submesh submesh;
     submesh.material_slot = u32();
@@ -2951,25 +3351,28 @@ TEST(UniformSourceParallax, ParentPropagationSelectsAncestorConfiguration) {
     scene.RebuildResourceIndex();
     effect->SetParentAnchor(child.as_ptr());
 
-    auto state = Arc<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
+    auto state = owe::SceneRef<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
     state->SetOrthographicImplicitParallax(true);
     state->CameraParallax() = { true, 0.03f, 0.0f, 0.36f };
     state->SetOrtho(3840.0f, 2160.0f);
     state->SetPointerInput(0.0, 1.0);
     state->Advance(owe::SceneFrame {});
 
-    auto camera_resolver = Arc<owe::UniformCameraResolver>::make(camera.clone());
+    auto camera_resolver = owe::SceneRef<owe::UniformCameraResolver>::make(camera.clone());
     camera_resolver->Add(String::make("default"_str), camera.clone());
 
-    auto parent_state = Arc<owe::UniformNodeState>::make(parent.clone(), camera_resolver.clone());
+    auto parent_state =
+        owe::SceneRef<owe::UniformNodeState>::make(parent.clone(), camera_resolver.clone());
     parent_state->object_id         = i32(1);
     parent_state->parallax.depth    = { -1.56f, -0.79f };
     parent_state->parallax.authored = true;
-    auto child_state = Arc<owe::UniformNodeState>::make(child.clone(), camera_resolver.clone());
+    auto child_state =
+        owe::SceneRef<owe::UniformNodeState>::make(child.clone(), camera_resolver.clone());
     child_state->object_id         = i32(2);
     child_state->parallax.depth    = { 1.0f, 1.0f };
     child_state->parallax.authored = true;
-    auto effect_state = Arc<owe::UniformNodeState>::make(effect.clone(), camera_resolver.clone());
+    auto effect_state =
+        owe::SceneRef<owe::UniformNodeState>::make(effect.clone(), camera_resolver.clone());
     effect_state->object_id              = i32(2);
     effect_state->parallax.depth         = { 1.0f, 1.0f };
     effect_state->parallax.authored      = true;
@@ -3026,10 +3429,10 @@ TEST(UniformSourceParallax, ParentPropagationSelectsAncestorConfiguration) {
     EXPECT_NEAR(mvp[rstd::usize(12)], expected_parent_authored.x(), 1e-5f);
     EXPECT_NEAR(mvp[rstd::usize(13)], expected_parent_authored.y(), 1e-5f);
 
-    auto layer_camera =
-        Arc<owe::SceneCamera>::make(owe::SceneCamera::MakeOrthographic(3840, 2160, -1.0, 1.0));
+    auto layer_camera = owe::SceneRef<owe::SceneCamera>::make(
+        owe::SceneCamera::MakeOrthographic(3840, 2160, -1.0, 1.0));
     layer_camera->AttatchNode(effect.as_ptr());
-    effect->AttachLayer(Arc<owe::SceneNodeLayer>::make(
+    effect->AttachLayer(owe::SceneRef<owe::SceneNodeLayer>::make(
         child.as_ptr(), 3840.0f, 2160.0f, "_rt_effect_composite_test"_str));
     scene.RegisterCamera(String::make("layer"_str), layer_camera.clone());
     camera_resolver->Add(String::make("layer"_str), layer_camera.clone());
@@ -3058,25 +3461,28 @@ TEST(UniformSourceParallax, ParentPropagationSelectsAncestorConfiguration) {
 }
 
 TEST(UniformSourceParallax, InactiveEffectDoesNotReplaceLayerOrigin) {
-    auto camera_node = Arc<owe::SceneNode>::make(Eigen::Vector3f { 1920.0f, 1080.0f, 0.0f },
-                                                 Eigen::Vector3f::Ones(),
-                                                 Eigen::Vector3f::Zero());
-    auto camera =
-        Arc<owe::SceneCamera>::make(owe::SceneCamera::MakeOrthographic(3840, 2160, -1.0, 1.0));
+    auto camera_node =
+        owe::SceneRef<owe::SceneNode>::make(Eigen::Vector3f { 1920.0f, 1080.0f, 0.0f },
+                                            Eigen::Vector3f::Ones(),
+                                            Eigen::Vector3f::Zero());
+    auto camera = owe::SceneRef<owe::SceneCamera>::make(
+        owe::SceneCamera::MakeOrthographic(3840, 2160, -1.0, 1.0));
     camera->AttatchNode(camera_node.as_ptr());
-    auto resolver = Arc<owe::UniformCameraResolver>::make(camera.clone());
-    auto state    = Arc<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
+    auto resolver = owe::SceneRef<owe::UniformCameraResolver>::make(camera.clone());
+    auto state = owe::SceneRef<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
     state->SetOrtho(3840.0f, 2160.0f);
     state->CameraParallax() = { true, 0.13f, 0.0f, 0.5f };
     state->SetPointerInput(0.5, 0.5);
     state->Advance(owe::SceneFrame {});
 
-    auto layer       = Arc<owe::SceneNode>::make(Eigen::Vector3f { 2667.97363f, 1349.58765f, 0.0f },
-                                                 Eigen::Vector3f::Ones(),
-                                                 Eigen::Vector3f::Zero());
-    auto effect      = Arc<owe::SceneNode>::make();
-    auto layer_state = Arc<owe::UniformNodeState>::make(layer.clone(), resolver.clone());
-    auto effect_state      = Arc<owe::UniformNodeState>::make(effect.clone(), resolver.clone());
+    auto layer =
+        owe::SceneRef<owe::SceneNode>::make(Eigen::Vector3f { 2667.97363f, 1349.58765f, 0.0f },
+                                            Eigen::Vector3f::Ones(),
+                                            Eigen::Vector3f::Zero());
+    auto effect      = owe::SceneRef<owe::SceneNode>::make();
+    auto layer_state = owe::SceneRef<owe::UniformNodeState>::make(layer.clone(), resolver.clone());
+    auto effect_state =
+        owe::SceneRef<owe::UniformNodeState>::make(effect.clone(), resolver.clone());
     layer_state->object_id = effect_state->object_id = i32(887);
     layer_state->parallax = effect_state->parallax = { { 0.6f, 0.6f }, true };
     effect_state->effect_projection_node           = Some(layer.clone());
@@ -3100,37 +3506,41 @@ TEST(UniformSourceParallax, InactiveEffectDoesNotReplaceLayerOrigin) {
 // Wallpaper 3430271967 blends a framebuffer sample back through a child effect.
 // Its implicit parallax origin must match the photo, including after effect toggles.
 TEST(UniformSourceParallax, ComposeLayerCameraSharesParentParallaxOrigin) {
-    auto camera_node = Arc<owe::SceneNode>::make(Eigen::Vector3f { 1920.0f, 1080.0f, 0.0f },
-                                                 Eigen::Vector3f::Ones(),
-                                                 Eigen::Vector3f::Zero());
-    auto camera =
-        Arc<owe::SceneCamera>::make(owe::SceneCamera::MakeOrthographic(3840, 2160, -1.0, 1.0));
+    auto camera_node =
+        owe::SceneRef<owe::SceneNode>::make(Eigen::Vector3f { 1920.0f, 1080.0f, 0.0f },
+                                            Eigen::Vector3f::Ones(),
+                                            Eigen::Vector3f::Zero());
+    auto camera = owe::SceneRef<owe::SceneCamera>::make(
+        owe::SceneCamera::MakeOrthographic(3840, 2160, -1.0, 1.0));
     camera->AttatchNode(camera_node.as_ptr());
-    auto resolver = Arc<owe::UniformCameraResolver>::make(camera.clone());
-    auto state    = Arc<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
+    auto resolver = owe::SceneRef<owe::UniformCameraResolver>::make(camera.clone());
+    auto state = owe::SceneRef<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
     state->SetOrthographicImplicitParallax(true);
     state->SetOrtho(3840.0f, 2160.0f);
     state->CameraParallax() = { true, 0.07f, 0.0f, 1.0f };
     state->SetPointerInput(0.5, 0.5);
     state->Advance(owe::SceneFrame {});
 
-    auto photo   = Arc<owe::SceneNode>::make(Eigen::Vector3f { 1920.0f, 1080.0f, 0.0f },
-                                             Eigen::Vector3f { 0.54125f, 0.54125f, 1.0f },
-                                             Eigen::Vector3f::Zero());
-    auto compose = Arc<owe::SceneNode>::make(Eigen::Vector3f { 1680.87378f, 730.31299f, 0.0f },
-                                             Eigen::Vector3f { 5.48290f, 5.48290f, 1.0f },
-                                             Eigen::Vector3f::Zero());
-    auto effect  = Arc<owe::SceneNode>::make();
+    auto photo = owe::SceneRef<owe::SceneNode>::make(Eigen::Vector3f { 1920.0f, 1080.0f, 0.0f },
+                                                     Eigen::Vector3f { 0.54125f, 0.54125f, 1.0f },
+                                                     Eigen::Vector3f::Zero());
+    auto compose =
+        owe::SceneRef<owe::SceneNode>::make(Eigen::Vector3f { 1680.87378f, 730.31299f, 0.0f },
+                                            Eigen::Vector3f { 5.48290f, 5.48290f, 1.0f },
+                                            Eigen::Vector3f::Zero());
+    auto effect = owe::SceneRef<owe::SceneNode>::make();
     photo->AppendChild(compose.clone());
     effect->SetParentAnchor(compose.as_ptr());
     compose->SetCamera("_rt_node_8_layer_camera"_str);
-    auto layer =
-        Arc<owe::SceneNodeLayer>::make(compose.as_ptr(), 3840.0f, 2160.0f, "_rt_composite"_str);
+    auto layer = owe::SceneRef<owe::SceneNodeLayer>::make(
+        compose.as_ptr(), 3840.0f, 2160.0f, "_rt_composite"_str);
     compose->AttachLayer(layer.clone());
 
-    auto photo_state         = Arc<owe::UniformNodeState>::make(photo.clone(), resolver.clone());
-    auto compose_state       = Arc<owe::UniformNodeState>::make(compose.clone(), resolver.clone());
-    auto effect_state        = Arc<owe::UniformNodeState>::make(effect.clone(), resolver.clone());
+    auto photo_state = owe::SceneRef<owe::UniformNodeState>::make(photo.clone(), resolver.clone());
+    auto compose_state =
+        owe::SceneRef<owe::UniformNodeState>::make(compose.clone(), resolver.clone());
+    auto effect_state =
+        owe::SceneRef<owe::UniformNodeState>::make(effect.clone(), resolver.clone());
     photo_state->object_id   = i32(16);
     compose_state->object_id = effect_state->object_id = i32(94);
     effect_state->effect_projection_node               = Some(compose.clone());
@@ -3172,25 +3582,27 @@ TEST(UniformSourceParallax, ComposeLayerCameraSharesParentParallaxOrigin) {
 }
 
 TEST(UniformSourceParallax, ComposedOriginRespectsPropagationAndAuthoredDepth) {
-    auto camera =
-        Arc<owe::SceneCamera>::make(owe::SceneCamera::MakeOrthographic(3840, 2160, -1.0, 1.0));
-    auto resolver = Arc<owe::UniformCameraResolver>::make(camera.clone());
-    auto state    = Arc<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
+    auto camera = owe::SceneRef<owe::SceneCamera>::make(
+        owe::SceneCamera::MakeOrthographic(3840, 2160, -1.0, 1.0));
+    auto resolver = owe::SceneRef<owe::UniformCameraResolver>::make(camera.clone());
+    auto state = owe::SceneRef<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
     state->SetOrthographicImplicitParallax(true);
     state->CameraParallax() = { true, 0.1f, 0.0f, 0.0f };
-    auto parent             = Arc<owe::SceneNode>::make(
+    auto parent             = owe::SceneRef<owe::SceneNode>::make(
         Eigen::Vector3f { 100.0f, 200.0f, 0.0f }, Eigen::Vector3f::Ones(), Eigen::Vector3f::Zero());
-    auto child = Arc<owe::SceneNode>::make(
+    auto child = owe::SceneRef<owe::SceneNode>::make(
         Eigen::Vector3f { 30.0f, 40.0f, 0.0f }, Eigen::Vector3f::Ones(), Eigen::Vector3f::Zero());
     child->SetParentAnchor(parent.as_ptr());
     child->SetCamera("layer"_str);
-    auto layer =
-        Arc<owe::SceneNodeLayer>::make(child.as_ptr(), 3840.0f, 2160.0f, "_rt_composite"_str);
+    auto layer = owe::SceneRef<owe::SceneNodeLayer>::make(
+        child.as_ptr(), 3840.0f, 2160.0f, "_rt_composite"_str);
     child->AttachLayer(layer.clone());
-    auto effect             = Arc<owe::SceneNode>::make();
-    auto parent_state       = Arc<owe::UniformNodeState>::make(parent.clone(), resolver.clone());
-    auto child_state        = Arc<owe::UniformNodeState>::make(child.clone(), resolver.clone());
-    auto effect_state       = Arc<owe::UniformNodeState>::make(effect.clone(), resolver.clone());
+    auto effect = owe::SceneRef<owe::SceneNode>::make();
+    auto parent_state =
+        owe::SceneRef<owe::UniformNodeState>::make(parent.clone(), resolver.clone());
+    auto child_state = owe::SceneRef<owe::UniformNodeState>::make(child.clone(), resolver.clone());
+    auto effect_state =
+        owe::SceneRef<owe::UniformNodeState>::make(effect.clone(), resolver.clone());
     parent_state->object_id = i32(1);
     child_state->object_id = effect_state->object_id = i32(2);
     effect_state->effect_projection_node             = Some(child.clone());
@@ -3232,14 +3644,15 @@ TEST(UniformSourceParallax, ComposedOriginRespectsPropagationAndAuthoredDepth) {
     expect_offset(13.0f, 24.0f);
     parent->SetPerspective(false);
 
-    auto ancestor            = Arc<owe::SceneNode>::make();
-    auto ancestor_state      = Arc<owe::UniformNodeState>::make(ancestor.clone(), resolver.clone());
+    auto ancestor = owe::SceneRef<owe::SceneNode>::make();
+    auto ancestor_state =
+        owe::SceneRef<owe::UniformNodeState>::make(ancestor.clone(), resolver.clone());
     ancestor_state->parallax = { { 2.0f, 2.0f }, true };
     state->SetNodeState({ .index = u32(4), .generation = u32(1) }, ancestor_state.clone());
     parent->SetParentAnchor(ancestor.as_ptr());
     parent->SetCamera("parent_layer"_str);
-    parent->AttachLayer(
-        Arc<owe::SceneNodeLayer>::make(parent.as_ptr(), 3840.0f, 2160.0f, "_rt_parent"_str));
+    parent->AttachLayer(owe::SceneRef<owe::SceneNodeLayer>::make(
+        parent.as_ptr(), 3840.0f, 2160.0f, "_rt_parent"_str));
     parent_state->propagate_parallax_to_children = false;
     expect_offset(13.0f, 24.0f);
     parent_state->propagate_parallax_to_children = true;
@@ -3256,19 +3669,19 @@ TEST(UniformSourceParallax, OrthographicOmittedDepthUsesImplicitParallax) {
     owe::Scene scene;
     scene.SetOrtho({ i32(1920), i32(1080) });
 
-    auto camera_node = Arc<owe::SceneNode>::make(Eigen::Vector3f { 960.0f, 540.0f, 0.0f },
-                                                 Eigen::Vector3f { 1.0f, 1.0f, 1.0f },
-                                                 Eigen::Vector3f::Zero());
-    auto camera =
-        Arc<owe::SceneCamera>::make(owe::SceneCamera::MakeOrthographic(1920, 1080, -1.0, 1.0));
+    auto camera_node = owe::SceneRef<owe::SceneNode>::make(Eigen::Vector3f { 960.0f, 540.0f, 0.0f },
+                                                           Eigen::Vector3f { 1.0f, 1.0f, 1.0f },
+                                                           Eigen::Vector3f::Zero());
+    auto camera      = owe::SceneRef<owe::SceneCamera>::make(
+        owe::SceneCamera::MakeOrthographic(1920, 1080, -1.0, 1.0));
     camera->AttatchNode(camera_node.as_ptr());
     scene.RegisterCamera(String::make("default"_str), camera.clone());
     ASSERT_TRUE(scene.SetActiveCamera("default"_str));
 
-    auto layer = Arc<owe::SceneNode>::make(Eigen::Vector3f { 1200.0f, 700.0f, 0.0f },
-                                           Eigen::Vector3f { 1.0f, 1.0f, 1.0f },
-                                           Eigen::Vector3f::Zero());
-    auto mesh  = Arc<owe::SceneMesh>::make();
+    auto layer = owe::SceneRef<owe::SceneNode>::make(Eigen::Vector3f { 1200.0f, 700.0f, 0.0f },
+                                                     Eigen::Vector3f { 1.0f, 1.0f, 1.0f },
+                                                     Eigen::Vector3f::Zero());
+    auto mesh  = owe::SceneRef<owe::SceneMesh>::make();
     mesh->AddMaterial(owe::SceneMaterial {});
     owe::SceneMesh::Submesh submesh;
     submesh.material_slot = u32();
@@ -3277,17 +3690,18 @@ TEST(UniformSourceParallax, OrthographicOmittedDepthUsesImplicitParallax) {
     scene.RootMut()->AppendChild(layer.clone());
     scene.RebuildResourceIndex();
 
-    auto state = Arc<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
+    auto state = owe::SceneRef<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
     state->SetOrthographicImplicitParallax(true);
     state->CameraParallax() = { true, 0.5f, 0.0f, 0.36f };
     state->SetOrtho(1920.0f, 1080.0f);
     state->SetPointerInput(0.0, 1.0);
     state->Advance(owe::SceneFrame {});
 
-    auto camera_resolver = Arc<owe::UniformCameraResolver>::make(camera.clone());
+    auto camera_resolver = owe::SceneRef<owe::UniformCameraResolver>::make(camera.clone());
     camera_resolver->Add(String::make("default"_str), camera.clone());
 
-    auto layer_state = Arc<owe::UniformNodeState>::make(layer.clone(), camera_resolver.clone());
+    auto layer_state =
+        owe::SceneRef<owe::UniformNodeState>::make(layer.clone(), camera_resolver.clone());
     layer_state->object_id         = i32(1);
     layer_state->parallax.depth    = { 0.0f, 0.0f };
     layer_state->parallax.authored = false;
@@ -3312,22 +3726,23 @@ TEST(UniformSourceParallax, UnregisteredContainerRootDoesNotPoisonChildren) {
     owe::Scene scene;
     scene.SetOrtho({ i32(3840), i32(2160) });
 
-    auto camera_node = Arc<owe::SceneNode>::make(Eigen::Vector3f { 1920.0f, 1080.0f, 0.0f },
-                                                 Eigen::Vector3f { 1.0f, 1.0f, 1.0f },
-                                                 Eigen::Vector3f::Zero());
-    auto camera =
-        Arc<owe::SceneCamera>::make(owe::SceneCamera::MakeOrthographic(3840, 2160, -1.0, 1.0));
+    auto camera_node =
+        owe::SceneRef<owe::SceneNode>::make(Eigen::Vector3f { 1920.0f, 1080.0f, 0.0f },
+                                            Eigen::Vector3f { 1.0f, 1.0f, 1.0f },
+                                            Eigen::Vector3f::Zero());
+    auto camera = owe::SceneRef<owe::SceneCamera>::make(
+        owe::SceneCamera::MakeOrthographic(3840, 2160, -1.0, 1.0));
     camera->AttatchNode(camera_node.as_ptr());
     scene.RegisterCamera(String::make("default"_str), camera.clone());
     ASSERT_TRUE(scene.SetActiveCamera("default"_str));
 
-    auto container = Arc<owe::SceneNode>::make(Eigen::Vector3f { 1982.0f, 1053.0f, 0.0f },
-                                               Eigen::Vector3f { 1.0f, 1.0f, 1.0f },
-                                               Eigen::Vector3f::Zero());
-    auto child     = Arc<owe::SceneNode>::make(Eigen::Vector3f { -76.0f, -3.0f, 0.0f },
-                                               Eigen::Vector3f { 1.0f, 1.0f, 1.0f },
-                                               Eigen::Vector3f::Zero());
-    auto mesh      = Arc<owe::SceneMesh>::make();
+    auto container = owe::SceneRef<owe::SceneNode>::make(Eigen::Vector3f { 1982.0f, 1053.0f, 0.0f },
+                                                         Eigen::Vector3f { 1.0f, 1.0f, 1.0f },
+                                                         Eigen::Vector3f::Zero());
+    auto child     = owe::SceneRef<owe::SceneNode>::make(Eigen::Vector3f { -76.0f, -3.0f, 0.0f },
+                                                         Eigen::Vector3f { 1.0f, 1.0f, 1.0f },
+                                                         Eigen::Vector3f::Zero());
+    auto mesh      = owe::SceneRef<owe::SceneMesh>::make();
     mesh->AddMaterial(owe::SceneMaterial {});
     owe::SceneMesh::Submesh submesh;
     submesh.material_slot = u32();
@@ -3337,17 +3752,18 @@ TEST(UniformSourceParallax, UnregisteredContainerRootDoesNotPoisonChildren) {
     scene.RootMut()->AppendChild(container.clone());
     scene.RebuildResourceIndex();
 
-    auto state = Arc<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
+    auto state = owe::SceneRef<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
     state->SetOrthographicImplicitParallax(true);
     state->CameraParallax() = { true, 0.03f, 0.0f, 0.36f };
     state->SetOrtho(3840.0f, 2160.0f);
     state->SetPointerInput(0.0, 1.0);
     state->Advance(owe::SceneFrame {});
 
-    auto camera_resolver = Arc<owe::UniformCameraResolver>::make(camera.clone());
+    auto camera_resolver = owe::SceneRef<owe::UniformCameraResolver>::make(camera.clone());
     camera_resolver->Add(String::make("default"_str), camera.clone());
 
-    auto child_state = Arc<owe::UniformNodeState>::make(child.clone(), camera_resolver.clone());
+    auto child_state =
+        owe::SceneRef<owe::UniformNodeState>::make(child.clone(), camera_resolver.clone());
     child_state->object_id         = i32(2);
     child_state->parallax.depth    = { -1.12f, -1.36f };
     child_state->parallax.authored = true;
@@ -3377,22 +3793,23 @@ TEST(UniformSourceParallax, DisablePropagationBlocksInheritance) {
     owe::Scene scene;
     scene.SetOrtho({ i32(3840), i32(2160) });
 
-    auto camera_node = Arc<owe::SceneNode>::make(Eigen::Vector3f { 1920.0f, 1080.0f, 0.0f },
-                                                 Eigen::Vector3f { 1.0f, 1.0f, 1.0f },
-                                                 Eigen::Vector3f::Zero());
-    auto camera =
-        Arc<owe::SceneCamera>::make(owe::SceneCamera::MakeOrthographic(3840, 2160, -1.0, 1.0));
+    auto camera_node =
+        owe::SceneRef<owe::SceneNode>::make(Eigen::Vector3f { 1920.0f, 1080.0f, 0.0f },
+                                            Eigen::Vector3f { 1.0f, 1.0f, 1.0f },
+                                            Eigen::Vector3f::Zero());
+    auto camera = owe::SceneRef<owe::SceneCamera>::make(
+        owe::SceneCamera::MakeOrthographic(3840, 2160, -1.0, 1.0));
     camera->AttatchNode(camera_node.as_ptr());
     scene.RegisterCamera(String::make("default"_str), camera.clone());
     ASSERT_TRUE(scene.SetActiveCamera("default"_str));
 
-    auto parent = Arc<owe::SceneNode>::make(Eigen::Vector3f { 1982.0f, 1053.0f, 0.0f },
-                                            Eigen::Vector3f { 1.0f, 1.0f, 1.0f },
-                                            Eigen::Vector3f::Zero());
-    auto child  = Arc<owe::SceneNode>::make(Eigen::Vector3f { -76.0f, -3.0f, 0.0f },
-                                            Eigen::Vector3f { 1.0f, 1.0f, 1.0f },
-                                            Eigen::Vector3f::Zero());
-    auto mesh   = Arc<owe::SceneMesh>::make();
+    auto parent = owe::SceneRef<owe::SceneNode>::make(Eigen::Vector3f { 1982.0f, 1053.0f, 0.0f },
+                                                      Eigen::Vector3f { 1.0f, 1.0f, 1.0f },
+                                                      Eigen::Vector3f::Zero());
+    auto child  = owe::SceneRef<owe::SceneNode>::make(Eigen::Vector3f { -76.0f, -3.0f, 0.0f },
+                                                      Eigen::Vector3f { 1.0f, 1.0f, 1.0f },
+                                                      Eigen::Vector3f::Zero());
+    auto mesh   = owe::SceneRef<owe::SceneMesh>::make();
     mesh->AddMaterial(owe::SceneMaterial {});
     owe::SceneMesh::Submesh submesh;
     submesh.material_slot = u32();
@@ -3402,22 +3819,24 @@ TEST(UniformSourceParallax, DisablePropagationBlocksInheritance) {
     scene.RootMut()->AppendChild(parent.clone());
     scene.RebuildResourceIndex();
 
-    auto state = Arc<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
+    auto state = owe::SceneRef<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
     state->SetOrthographicImplicitParallax(true);
     state->CameraParallax() = { true, 0.03f, 0.0f, 0.36f };
     state->SetOrtho(3840.0f, 2160.0f);
     state->SetPointerInput(0.0, 1.0);
     state->Advance(owe::SceneFrame {});
 
-    auto camera_resolver = Arc<owe::UniformCameraResolver>::make(camera.clone());
+    auto camera_resolver = owe::SceneRef<owe::UniformCameraResolver>::make(camera.clone());
     camera_resolver->Add(String::make("default"_str), camera.clone());
 
-    auto parent_state = Arc<owe::UniformNodeState>::make(parent.clone(), camera_resolver.clone());
+    auto parent_state =
+        owe::SceneRef<owe::UniformNodeState>::make(parent.clone(), camera_resolver.clone());
     parent_state->object_id                      = i32(1);
     parent_state->parallax.depth                 = { -1.56f, -0.79f };
     parent_state->parallax.authored              = true;
     parent_state->propagate_parallax_to_children = false;
-    auto child_state = Arc<owe::UniformNodeState>::make(child.clone(), camera_resolver.clone());
+    auto child_state =
+        owe::SceneRef<owe::UniformNodeState>::make(child.clone(), camera_resolver.clone());
     child_state->object_id         = i32(2);
     child_state->parallax.depth    = { 0.0f, 0.0f };
     child_state->parallax.authored = false;
@@ -3447,7 +3866,7 @@ TEST(UniformSourceParallax, PerspectiveWithoutAuthoredParallaxDepthSkipsShift) {
     owe::Scene scene;
     scene.SetOrtho({ i32(1920), i32(1080) });
 
-    auto camera = Arc<owe::SceneCamera>::make(
+    auto camera = owe::SceneRef<owe::SceneCamera>::make(
         owe::SceneCamera::MakePerspective(16.0 / 9.0, 0.1, 10000.0, 60.0));
     camera->SetLookAt(Eigen::Vector3d { -1.69, 0.62, 9.29 },
                       Eigen::Vector3d { -1.58, 0.60, 8.30 },
@@ -3455,10 +3874,10 @@ TEST(UniformSourceParallax, PerspectiveWithoutAuthoredParallaxDepthSkipsShift) {
     scene.RegisterCamera(String::make("default"_str), camera.clone());
     ASSERT_TRUE(scene.SetActiveCamera("default"_str));
 
-    auto layer = Arc<owe::SceneNode>::make(Eigen::Vector3f { 0.0f, 0.0f, 3.0f },
-                                           Eigen::Vector3f { 0.0025f, 0.0025f, 5.0f },
-                                           Eigen::Vector3f::Zero());
-    auto mesh  = Arc<owe::SceneMesh>::make();
+    auto layer = owe::SceneRef<owe::SceneNode>::make(Eigen::Vector3f { 0.0f, 0.0f, 3.0f },
+                                                     Eigen::Vector3f { 0.0025f, 0.0025f, 5.0f },
+                                                     Eigen::Vector3f::Zero());
+    auto mesh  = owe::SceneRef<owe::SceneMesh>::make();
     mesh->AddMaterial(owe::SceneMaterial {});
     owe::SceneMesh::Submesh submesh;
     submesh.material_slot = u32();
@@ -3467,17 +3886,18 @@ TEST(UniformSourceParallax, PerspectiveWithoutAuthoredParallaxDepthSkipsShift) {
     scene.RootMut()->AppendChild(layer.clone());
     scene.RebuildResourceIndex();
 
-    auto state = Arc<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
+    auto state = owe::SceneRef<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
     state->SetOrthographicImplicitParallax(false);
     state->CameraParallax() = { true, 2.0f, 0.0f, 1.0f };
     state->SetOrtho(1920.0f, 1080.0f);
     state->SetPointerInput(0.0, 1.0);
     state->Advance(owe::SceneFrame {});
 
-    auto camera_resolver = Arc<owe::UniformCameraResolver>::make(camera.clone());
+    auto camera_resolver = owe::SceneRef<owe::UniformCameraResolver>::make(camera.clone());
     camera_resolver->Add(String::make("default"_str), camera.clone());
 
-    auto layer_state = Arc<owe::UniformNodeState>::make(layer.clone(), camera_resolver.clone());
+    auto layer_state =
+        owe::SceneRef<owe::UniformNodeState>::make(layer.clone(), camera_resolver.clone());
     layer_state->object_id         = i32(31);
     layer_state->parallax.depth    = { 0.0f, 0.0f };
     layer_state->parallax.authored = false;
@@ -3500,16 +3920,16 @@ TEST(UniformSourceParallax, PerspectiveWithAuthoredParallaxDepthAppliesShift) {
     owe::Scene scene;
     scene.SetOrtho({ i32(1920), i32(1080) });
 
-    auto camera = Arc<owe::SceneCamera>::make(
+    auto camera = owe::SceneRef<owe::SceneCamera>::make(
         owe::SceneCamera::MakePerspective(16.0 / 9.0, 0.1, 10000.0, 60.0));
     camera->SetLookAt(
         Eigen::Vector3d { 0.0, 0.0, 5.0 }, Eigen::Vector3d::Zero(), Eigen::Vector3d::UnitY());
     scene.RegisterCamera(String::make("default"_str), camera.clone());
     ASSERT_TRUE(scene.SetActiveCamera("default"_str));
 
-    auto layer = Arc<owe::SceneNode>::make(
+    auto layer = owe::SceneRef<owe::SceneNode>::make(
         Eigen::Vector3f { 1.0f, 2.0f, -3.0f }, Eigen::Vector3f::Ones(), Eigen::Vector3f::Zero());
-    auto mesh = Arc<owe::SceneMesh>::make();
+    auto mesh = owe::SceneRef<owe::SceneMesh>::make();
     mesh->AddMaterial(owe::SceneMaterial {});
     owe::SceneMesh::Submesh submesh;
     submesh.material_slot = u32();
@@ -3518,17 +3938,18 @@ TEST(UniformSourceParallax, PerspectiveWithAuthoredParallaxDepthAppliesShift) {
     scene.RootMut()->AppendChild(layer.clone());
     scene.RebuildResourceIndex();
 
-    auto state = Arc<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
+    auto state = owe::SceneRef<owe::UniformSceneState>::make(Arc<owe::AudioResponseDemand>::make());
     state->SetOrthographicImplicitParallax(false);
     state->CameraParallax() = { true, 0.5f, 0.0f, 1.0f };
     state->SetOrtho(1920.0f, 1080.0f);
     state->SetPointerInput(0.0, 1.0);
     state->Advance(owe::SceneFrame {});
 
-    auto camera_resolver = Arc<owe::UniformCameraResolver>::make(camera.clone());
+    auto camera_resolver = owe::SceneRef<owe::UniformCameraResolver>::make(camera.clone());
     camera_resolver->Add(String::make("default"_str), camera.clone());
 
-    auto layer_state = Arc<owe::UniformNodeState>::make(layer.clone(), camera_resolver.clone());
+    auto layer_state =
+        owe::SceneRef<owe::UniformNodeState>::make(layer.clone(), camera_resolver.clone());
     layer_state->object_id         = i32(1);
     layer_state->parallax.depth    = { 1.0f, 1.0f };
     layer_state->parallax.authored = true;

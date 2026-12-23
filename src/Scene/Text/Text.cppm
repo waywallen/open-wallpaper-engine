@@ -63,7 +63,7 @@ public:
     auto Layout(vectext::TextRequest request) -> Result<vectext::TextLayout, vectext::TextError>;
     auto Rasterize(const vectext::FontInstance& font, vectext::Index glyph, double scale = 1)
         -> Result<AtlasGlyph, vectext::TextError>;
-    auto Pages() const -> slice<Arc<AtlasPage>>;
+    auto Pages() const -> slice<owe::SceneRef<AtlasPage>>;
     auto RasterCount() const -> rstd::uint64_t;
     auto LayoutCount() const -> rstd::uint64_t;
     auto RegisterPages(Scene& scene) -> bool;
@@ -73,7 +73,7 @@ struct TextFont {
     String                      family;
     double                      size { 16 };
 };
-auto EnsureSceneTextResources(Scene& scene) -> Arc<TextResources>;
+auto EnsureSceneTextResources(Scene& scene) -> owe::SceneRef<TextResources>;
 auto SceneTextResources(Scene& scene) -> TextResources*;
 auto BuildAtlasImage(const AtlasPage& page, ref<str> key) -> Option<Arc<owe::Image>>;
 
@@ -97,20 +97,20 @@ enum class TextUniformOutput : rstd::uint32_t
 };
 
 struct TextEffectProjectionState {
-    Arc<SceneNode>  node;
-    array<float, 2> size { 0.0f, 0.0f };
+    owe::SceneRef<SceneNode> node;
+    array<float, 2>          size { 0.0f, 0.0f };
 };
 
 struct TextUniformState {
-    Arc<SceneNode>                         node;
-    Option<Arc<SceneCamera>>               camera;
-    Option<Arc<SceneCamera>>               active_camera;
-    Option<Arc<TextEffectProjectionState>> effect_projection;
+    owe::SceneRef<SceneNode>                         node;
+    Option<owe::SceneRef<SceneCamera>>               camera;
+    Option<owe::SceneRef<SceneCamera>>               active_camera;
+    Option<owe::SceneRef<TextEffectProjectionState>> effect_projection;
     // Screen-space parallax shift of the layer the effect projection belongs to. The copied
     // background is sampled in screen space, so it must move with the layer's drawn position.
     Option<Arc<dyn<Fn<array<float, 2>(SceneRenderViewKind)>>>> parallax_shift;
 
-    explicit TextUniformState(Arc<SceneNode> value): node(rstd::move(value)) {}
+    explicit TextUniformState(owe::SceneRef<SceneNode> value): node(rstd::move(value)) {}
 };
 
 class TextUniformSource {
@@ -134,7 +134,8 @@ enum class TextOpacityOutput : rstd::uint32_t
 
 class TextOpacityUniformSource {
 public:
-    explicit TextOpacityUniformSource(Option<Arc<SceneNode>> node): m_node(rstd::move(node)) {}
+    explicit TextOpacityUniformSource(Option<owe::SceneRef<SceneNode>> node)
+        : m_node(rstd::move(node)) {}
 
     auto Describe(mut_ref<dyn<UniformBindingSink>>) const -> Result<empty, UniformError>;
     auto Version(ref<dyn<UniformUpdateContext>>) const -> u64;
@@ -143,7 +144,7 @@ public:
     auto AcquireBindingLease() const -> Option<Box<dyn<UniformBindingLease>>> { return None(); }
 
 private:
-    Option<Arc<SceneNode>> m_node;
+    Option<owe::SceneRef<SceneNode>> m_node;
 };
 
 enum class TextMeshOrigin
@@ -212,8 +213,9 @@ TextGeometry ResolveTextGeometry(const TextGeometryPolicy& policy,
 
 class TextLayouter {
 public:
-    TextLayouter(Arc<TextResources> resources, TextFont font, Arc<SceneMesh> mesh,
-                 TextLayoutStyle style, rstd::size_t peak_quads, Scene* scene = nullptr);
+    TextLayouter(owe::SceneRef<TextResources> resources, TextFont font,
+                 owe::SceneRef<SceneMesh> mesh, TextLayoutStyle style, rstd::size_t peak_quads,
+                 Scene* scene = nullptr);
     ~TextLayouter();
     TextLayouter(const TextLayouter&)            = delete;
     TextLayouter& operator=(const TextLayouter&) = delete;

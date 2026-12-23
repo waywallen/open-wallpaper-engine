@@ -77,8 +77,8 @@ struct TextRuntimeFbo {
 };
 
 struct TextRuntimeEffectNode {
-    SceneNode*                                   node { nullptr };
-    Option<Arc<text::TextEffectProjectionState>> text_projection;
+    SceneNode*                                        node { nullptr };
+    Option<SceneRef<text::TextEffectProjectionState>> text_projection;
 };
 
 struct TextRuntimeTargets {
@@ -235,10 +235,10 @@ void ParseTextObjImpl(SceneLayerBuildContext& context, wpscene::TextObject& obj)
     }
     if (s_text.is_empty() && ! wants_dynamic_text) {
         // Empty text layers can still be transform parents for authored child layers.
-        auto node = Arc<SceneNode>::make(Vector3f(obj.origin.data()),
-                                         Vector3f(obj.scale.data()),
-                                         Vector3f(obj.angles.data()),
-                                         obj.name.as_str());
+        auto node = SceneRef<SceneNode>::make(Vector3f(obj.origin.data()),
+                                              Vector3f(obj.scale.data()),
+                                              Vector3f(obj.angles.data()),
+                                              obj.name.as_str());
         context.TrackCreatedNode(node);
         node->ID() = obj.id;
         node->SetSize({ obj.size[usize(0)], obj.size[usize(1)] });
@@ -334,7 +334,7 @@ void ParseTextObjImpl(SceneLayerBuildContext& context, wpscene::TextObject& obj)
     const bool supports_runtime_text_write =
         wants_dynamic_text || context.layer_resources->scene_has_scripts;
     const rstd::size_t peak_quads = 16384;
-    auto               sp_mesh    = Arc<SceneMesh>::make(supports_runtime_text_write);
+    auto               sp_mesh    = SceneRef<SceneMesh>::make(supports_runtime_text_write);
     {
         SceneMaterial material;
         material.name    = "text"_Str;
@@ -382,17 +382,17 @@ void ParseTextObjImpl(SceneLayerBuildContext& context, wpscene::TextObject& obj)
 
     const auto  text_padding = style.padding;
     const float wrap_width   = style.wrap_width;
-    auto        layouter     = Arc<text::TextLayouter>::make(resources.clone(),
-                                                             rstd::move(font),
-                                                             sp_mesh.clone(),
-                                                             rstd::move(style),
-                                                             peak_quads,
-                                                             context.scene);
+    auto        layouter     = SceneRef<text::TextLayouter>::make(resources.clone(),
+                                                                  rstd::move(font),
+                                                                  sp_mesh.clone(),
+                                                                  rstd::move(style),
+                                                                  peak_quads,
+                                                                  context.scene);
     if (layouter->SetText(s_text).is_err()) {
         rstd_error("text '{}': initial layout failed", obj.name);
         return;
     }
-    auto current_point_size = Arc<double>::make(obj.pointsize);
+    auto current_point_size = SceneRef<double>::make(obj.pointsize);
 
     auto  initial_metrics = layouter->Metrics();
     float text_w          = initial_metrics.text_width;
@@ -413,10 +413,10 @@ void ParseTextObjImpl(SceneLayerBuildContext& context, wpscene::TextObject& obj)
     text_source_w = initial_metrics.source_width;
     text_source_h = initial_metrics.source_height;
 
-    auto sp_node = Arc<SceneNode>::make(Vector3f(obj.origin.data()),
-                                        Vector3f(obj.scale.data()),
-                                        Vector3f(obj.angles.data()),
-                                        direct_text ? obj.name.as_str() : ""_str);
+    auto sp_node = SceneRef<SceneNode>::make(Vector3f(obj.origin.data()),
+                                             Vector3f(obj.scale.data()),
+                                             Vector3f(obj.angles.data()),
+                                             direct_text ? obj.name.as_str() : ""_str);
     context.TrackCreatedNode(sp_node);
     const float text_bbox_w = text_w + 2.0f * text_padding[usize()];
     const float text_bbox_h = text_h + 2.0f * text_padding[usize(1)];
@@ -430,7 +430,7 @@ void ParseTextObjImpl(SceneLayerBuildContext& context, wpscene::TextObject& obj)
         float  height { 1.0f };
         float  center_y { 0.0f };
     };
-    auto anchor_state = Arc<TextAnchorState>::make(TextAnchorState {
+    auto anchor_state = SceneRef<TextAnchorState>::make(TextAnchorState {
         .horizontal = rstd::into(initial_halign),
         .vertical   = rstd::into(initial_valign),
         .width      = text_w,
@@ -439,7 +439,7 @@ void ParseTextObjImpl(SceneLayerBuildContext& context, wpscene::TextObject& obj)
 
     auto layer_node =
         direct_text ? sp_node.clone()
-                    : Arc<SceneNode>::make(
+                    : SceneRef<SceneNode>::make(
                           Vector3f::Zero(), Vector3f::Ones(), Vector3f::Zero(), obj.name.as_str());
     if (! direct_text) context.TrackCreatedNode(layer_node);
     if (direct_text) layer_node->SetBaseColor(Vector3f::Ones(), obj.alpha);
@@ -472,8 +472,8 @@ void ParseTextObjImpl(SceneLayerBuildContext& context, wpscene::TextObject& obj)
     const auto opacity_source = scene.Register(Box<dyn<UniformSource>>::make(
         text::TextOpacityUniformSource(direct_text ? Some(layer_node.clone()) : None())));
     (void)scene.AttachNode(glyph_node_id, opacity_source);
-    Option<Arc<TextRuntimeTargets>> runtime_targets;
-    String                          link_output;
+    Option<SceneRef<TextRuntimeTargets>> runtime_targets;
+    String                               link_output;
     if (direct_text) {
         UniformNodeConfigDraft text_sv;
         text_sv.SetParallaxContract(obj.parallax, obj.id);
@@ -482,10 +482,10 @@ void ParseTextObjImpl(SceneLayerBuildContext& context, wpscene::TextObject& obj)
         context.layer_build.text_uniform_configs.push(TextUniformConfigDraft {
             .node = sp_node.clone(),
         });
-        runtime_targets = Some(
-            Arc<TextRuntimeTargets>::make(scene,
-                                          mut_ref<UniformSceneState>::from_raw_parts(
-                                              context.layer_resources->uniform_state.as_ptr())));
+        runtime_targets         = Some(SceneRef<TextRuntimeTargets>::make(
+            scene,
+            mut_ref<UniformSceneState>::from_raw_parts(
+                context.layer_resources->uniform_state.as_ptr())));
         const auto addr         = scene.NodeResourceKey(text_node_id, "text_camera"_str);
         const auto composite    = scene.NodeResourceKey(text_node_id, "text_composite"_str);
         const auto effect_final = scene.NodeResourceKey(text_node_id, "text_effect_final"_str);
@@ -499,7 +499,7 @@ void ParseTextObjImpl(SceneLayerBuildContext& context, wpscene::TextObject& obj)
         // Per-layer ortho camera. effect_camera_node sits at origin so the
         // view matrix is identity; ortho extents = bbox so glyph pixel
         // coords (centered around 0) map directly to [-1, +1] NDC.
-        auto text_camera = Arc<SceneCamera>::make(
+        auto text_camera = SceneRef<SceneCamera>::make(
             SceneCamera::MakeOrthographic(rstd::as_cast<double>(initial_layer_w),
                                           rstd::as_cast<double>(initial_layer_h),
                                           -1.0,
@@ -537,17 +537,17 @@ void ParseTextObjImpl(SceneLayerBuildContext& context, wpscene::TextObject& obj)
         }
 
         auto layer =
-            Arc<SceneNodeLayer>::make(has_text_effect ? layer_node.as_ptr() : sp_node.as_ptr(),
-                                      rstd::as_cast<float>(initial_layer_w),
-                                      rstd::as_cast<float>(initial_layer_h),
-                                      composite);
+            SceneRef<SceneNodeLayer>::make(has_text_effect ? layer_node.as_ptr() : sp_node.as_ptr(),
+                                           rstd::as_cast<float>(initial_layer_w),
+                                           rstd::as_cast<float>(initial_layer_h),
+                                           composite);
         sp_node->AttachLayer(layer.clone());
 
         if (copy_background_seed) {
-            auto bg_node = Arc<SceneNode>::make();
+            auto bg_node = SceneRef<SceneNode>::make();
             context.TrackCreatedNode(bg_node);
             bg_node->SetCamera("effect"_str);
-            auto bg_mesh = Arc<SceneMesh>::make();
+            auto bg_mesh = SceneRef<SceneMesh>::make();
             bg_mesh->ChangeMeshDataFrom(*scene.DefaultEffectMesh());
             SceneMaterial bg_material;
             bg_material.name = "text_copybackground"_Str;
@@ -560,7 +560,7 @@ void ParseTextObjImpl(SceneLayerBuildContext& context, wpscene::TextObject& obj)
             bg_node->AddMesh(bg_mesh.clone());
 
             auto text_projection =
-                Arc<text::TextEffectProjectionState>::make(text::TextEffectProjectionState {
+                SceneRef<text::TextEffectProjectionState>::make(text::TextEffectProjectionState {
                     .node = layer_node.clone(),
                     .size = { initial_geometry.effect_frame_width,
                               initial_geometry.effect_frame_height },
@@ -650,7 +650,7 @@ void ParseTextObjImpl(SceneLayerBuildContext& context, wpscene::TextObject& obj)
             layer->SetFinalMaterialState(final_state);
 
             for (const auto& wpeffobj : obj.effects) {
-                auto effect             = Arc<SceneImageEffect>::make();
+                auto effect             = SceneRef<SceneImageEffect>::make();
                 effect->name            = rstd::into(wpeffobj.name.as_str());
                 effect->runtime_visible = wpeffobj.visible;
                 const auto effect_id = scene.RegisterEffect(text_node_id, *layer, effect.clone());
@@ -738,7 +738,7 @@ void ParseTextObjImpl(SceneLayerBuildContext& context, wpscene::TextObject& obj)
                     if (wpmat.textures[usize()].is_empty())
                         wpmat.textures[usize(0)] = rstd::into(inRT);
 
-                    auto effect_node = Arc<SceneNode>::make();
+                    auto effect_node = SceneRef<SceneNode>::make();
                     context.TrackCreatedNode(effect_node);
                     scene.RegisterNode(*effect_node);
                     ShaderInfo shader_info;
@@ -776,7 +776,7 @@ void ParseTextObjImpl(SceneLayerBuildContext& context, wpscene::TextObject& obj)
                     LoadEffectConstvalue(
                         context, mat, wpmat, shader_info, &final_quad_shader_values);
 
-                    auto mesh = Arc<SceneMesh>::make();
+                    auto mesh = SceneRef<SceneMesh>::make();
                     mesh->AddMaterial(rstd::move(mat));
                     Option<ref<wpscene::Material>> binding_fallback;
                     if (user_texture_fallback.is_some()) {
@@ -815,11 +815,11 @@ void ParseTextObjImpl(SceneLayerBuildContext& context, wpscene::TextObject& obj)
                     rstd_error("effect '{}' failed to load", wpeffobj.name);
             }
 
-            auto resolve_node = Arc<SceneNode>::make();
+            auto resolve_node = SceneRef<SceneNode>::make();
             context.TrackCreatedNode(resolve_node);
             auto resolved = load_passthrough_material(composite);
             if (resolved.is_none()) return;
-            auto resolve_mesh = Arc<SceneMesh>::make();
+            auto resolve_mesh = SceneRef<SceneMesh>::make();
             resolve_mesh->AddMaterial(rstd::move(resolved->material));
             RegisterLayerPreviousBindings(
                 scene, *resolve_mesh->Material(), resolved->source, text_node_id, composite);
@@ -827,7 +827,7 @@ void ParseTextObjImpl(SceneLayerBuildContext& context, wpscene::TextObject& obj)
             SetUniformConfig(context, resolve_node, rstd::move(resolved->sv));
             (*runtime_targets)
                 ->effect_nodes.push(TextRuntimeEffectNode { .node = resolve_node.as_ptr() });
-            auto resolve_effect  = Arc<SceneImageEffect>::make();
+            auto resolve_effect  = SceneRef<SceneImageEffect>::make();
             resolve_effect->name = "text_resolve"_Str;
             resolve_effect->AddNode(SceneImageEffectNode {
                 .output    = SceneEffectTarget::LayerNext(),
@@ -838,11 +838,11 @@ void ParseTextObjImpl(SceneLayerBuildContext& context, wpscene::TextObject& obj)
 
         if (linked_source) {
             const ref<str> input = has_text_effect ? effect_final.as_str() : composite.as_str();
-            auto           publish_node = Arc<SceneNode>::make();
+            auto           publish_node = SceneRef<SceneNode>::make();
             context.TrackCreatedNode(publish_node);
             auto published = load_passthrough_material(input);
             if (published.is_none()) return;
-            auto publish_mesh = Arc<SceneMesh>::make();
+            auto publish_mesh = SceneRef<SceneMesh>::make();
             publish_mesh->AddMaterial(rstd::move(published->material));
             RegisterMaterialBindings(scene,
                                      publish_mesh->MaterialSlots().first_mut().unwrap().get_mut(),
@@ -858,7 +858,7 @@ void ParseTextObjImpl(SceneLayerBuildContext& context, wpscene::TextObject& obj)
             (*runtime_targets)
                 ->effect_nodes.push(TextRuntimeEffectNode { .node = publish_node.as_ptr() });
 
-            auto publish  = Arc<SceneImageEffect>::make();
+            auto publish  = SceneRef<SceneImageEffect>::make();
             publish->name = "linked_text_publish"_Str;
             publish->AddNode(SceneImageEffectNode {
                 .output    = SceneEffectTarget::Named(link_output.as_str()),
@@ -867,7 +867,7 @@ void ParseTextObjImpl(SceneLayerBuildContext& context, wpscene::TextObject& obj)
             layer->SetPublishedEffect(rstd::move(publish));
         }
 
-        auto compose_mesh = Arc<SceneMesh>::make(/*dynamic=*/wants_dynamic_text);
+        auto compose_mesh = SceneRef<SceneMesh>::make(/*dynamic=*/wants_dynamic_text);
         GenCardMesh(*compose_mesh,
                     { rstd::as_cast<float>((*runtime_targets)->layer_w),
                       rstd::as_cast<float>((*runtime_targets)->layer_h) });
@@ -1150,7 +1150,7 @@ void ParseTextObjImpl(SceneLayerBuildContext& context, wpscene::TextObject& obj)
             });
         }
     }
-    Vec<Arc<SceneNode>> text_before_nodes;
+    Vec<SceneRef<SceneNode>> text_before_nodes;
     if (! direct_text) text_before_nodes.push(sp_node.clone());
     RegisterNodeRef(context,
                     obj.id,

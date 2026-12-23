@@ -162,7 +162,7 @@ auto SceneRenderPipeline::flushChanges(SceneLoadBenchRecorderView bench)
         auto output = m_render.outputRecipe();
         if (output.is_err())
             return Err(ScenePrepareError::Renderer(rstd::move(output).unwrap_err()));
-        [[maybe_unused]] auto reconciliation = m_scene.AudioDemandMut()->BeginReconciliation();
+        [[maybe_unused]] auto reconciliation = m_scene.AudioDemand()->BeginReconciliation();
         auto cleared = ScenePreparation(m_render.tryClearLastRenderGraph(m_retention));
         if (cleared.is_err() || *cleared != PrepareOutcome::Ready) return cleared;
         if (m_evict_meshes) m_render.evictUnusedMeshes();

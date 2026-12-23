@@ -75,6 +75,7 @@ struct Options {
     bool            enable_valid_layer { false };
     // 1 disables MSAA. Clamped against device caps in VulkanRender::init.
     uint32_t                                 msaa_samples { 1 };
+    owe::SceneShadowSettings                 shadows;
     bool                                     share_refraction_copies { false };
     rstd::json::Map                          initial_user_properties;
     Option<Arc<owe::wpscene::SceneDocument>> initial_scene_document;
@@ -658,6 +659,7 @@ auto scene_config(Options& opts, const Option<owe::SceneLoadBenchHandle>& load_b
     wp_config.load_bench      = load_bench.clone();
     wp_config.user_properties = rstd::move(opts.initial_user_properties);
     wp_config.fps             = opts.initial_fps;
+    wp_config.shadows         = opts.shadows;
     wp_config.speed           = opts.initial_playback_rate;
     wp_config.mouse_parallax  = opts.initial_mouse_parallax;
     wp_config.volume          = f32(opts.initial_volume).clamp(f32(), f32(1.0f)).to_primitive();
@@ -1109,7 +1111,7 @@ void reader_loop(HostState& s) {
 
 namespace waywallen
 {
-int run(int argc, char** argv) {
+static int run_session(int argc, char** argv, Mutex<Option<String>>& failure) {
     ww_renderer_log_init();
 
     Options opts = parse_args(argc, argv);
@@ -1120,6 +1122,7 @@ int run(int argc, char** argv) {
 
     ::prctl(PR_SET_PDEATHSIG, SIGTERM);
 
+    bool      media_control {};
     HostState host;
     host.sock = ww_bridge_connect(
         CString::make(Vec<u8>::from(opts.ipc_path.as_str().as_bytes())).unwrap().as_ptr());
@@ -1179,6 +1182,7 @@ int run(int argc, char** argv) {
                 die("render extent exceeds scene output limits"_str);
             rstd_info("waywallen-wescene-renderer: render extent {}x{}", opts.width, opts.height);
         }
+        media_control = ww_has_media_control(init);
         if (const char* v = kv_get(init.settings, "fps"); v && *v) {
             if (auto n = parse_u32_value(v)) opts.initial_fps = n->to_primitive();
         }
@@ -1205,6 +1209,11 @@ int run(int argc, char** argv) {
         if (const char* v = kv_get(init.settings, "msaa"); v && *v) {
             if (auto n = parse_u32_value(v)) opts.msaa_samples = n->to_primitive();
         }
+        if (const char* v = kv_get(init.settings, "shadow_quality"); v && *v) {
+            if (auto quality = owe::SceneShadowSettings::ParseQuality(as_str(v).unwrap()))
+                opts.shadows.quality = *quality;
+        }
+        opts.shadows.pcss            = parse_bool(kv_get(init.settings, "pcss"), false);
         opts.share_refraction_copies = parse_bool(kv_get(init.settings, "fast_refraction"), false);
         // Per-item user-property overrides arrive as a raw JSON object
         // (the DB column verbatim) — decoupled from the schema-validated
@@ -1275,7 +1284,13 @@ int run(int argc, char** argv) {
         });
     }
 
-    wp.configure(scene_config(opts, load_bench));
+    auto config = scene_config(opts, load_bench);
+    config.on_preparation_failure =
+        Some(Box<dyn<FnMut<void(String)>>>::make([&host, &failure](String message) {
+            *failure.lock().unwrap() = Some(rstd::move(message));
+            signal_shutdown(host);
+        }));
+    wp.configure(rstd::move(config));
 
     // The factory runs inside VulkanRender::init after the GPU is picked
     // and the VkDevice is created; that's when ww_bridge_pool_create can
@@ -1362,6 +1377,13 @@ int run(int argc, char** argv) {
     // Bridge sends ready + release_syncobj + format_caps in one go.
     auto session = host.session.upgrade();
     if (! session) die("bridge session expired before advertise"_str);
+    if (media_control) {
+        wp.setMediaControlCallback(
+            owe::MediaControlCallback::make([weak = session.downgrade()](owe::MediaControl action) {
+                auto live = weak.upgrade();
+                return live && live->requestMediaControl(action);
+            }));
+    }
     if (int rc = session->advertiseCaps(
             opts.width, opts.height, WW_MEM_HINT_DEVICE_LOCAL | WW_MEM_HINT_HOST_VISIBLE);
         rc != 0)
@@ -1421,5 +1443,15 @@ int run(int argc, char** argv) {
     ww_bridge_close(host.sock);
 
     return 0;
+}
+
+int run(int argc, char** argv) {
+    Mutex<Option<String>> failure { None() };
+    int                   status = run_session(argc, argv, failure);
+    // Waywallen keeps the final stderr line as the renderer exit reason.
+    auto reason = failure.lock().unwrap();
+    if (! *reason) return status;
+    rstd::io::eprintln("Scene preparation failed: {}", **reason);
+    return 1;
 }
 } // namespace waywallen

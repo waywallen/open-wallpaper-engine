@@ -151,30 +151,34 @@ enum class ScriptPropertyObjectKind
 };
 
 struct ScriptBindingContext {
-    owe::SceneNode*                          layer { nullptr };
-    ScriptPropertyObjectKind                 object_kind { ScriptPropertyObjectKind::Layer };
-    String                                   property;
-    Option<Arc<owe::SceneAnimationPlayback>> animation;
-    Option<Arc<owe::SceneAnimationLayer>>    animation_layer;
-    Option<owe::SceneImageEffectRef>         effect;
-    owe::SceneMaterial*                      material { nullptr };
+    owe::SceneNode*          layer { nullptr };
+    ScriptPropertyObjectKind object_kind { ScriptPropertyObjectKind::Layer };
+    String                   property;
+    Option<owe::SceneRef<owe::SceneAnimationPlayback>> animation;
+    Option<owe::SceneRef<owe::SceneAnimationLayer>>    animation_layer;
+    Option<owe::SceneImageEffectRef>                   effect;
+    owe::SceneMaterial*                                material { nullptr };
 
     ScriptBindingContext() = default;
     ScriptBindingContext(owe::SceneNode* value): layer(value) {}
     ScriptBindingContext(mut_ptr<owe::SceneNode> value): layer(value.as_raw_ptr()) {}
 
     static auto ForLayer(owe::SceneNode*, ref<str>,
-                         Option<Arc<owe::SceneAnimationPlayback>> = None()) -> ScriptBindingContext;
-    static auto ForParticleInstance(owe::SceneNode*, ref<str>) -> ScriptBindingContext;
-    static auto ForAnimationLayer(owe::SceneNode*, ref<str>, Arc<owe::SceneAnimationPlayback>)
+                         Option<owe::SceneRef<owe::SceneAnimationPlayback>> = None())
         -> ScriptBindingContext;
-    static auto ForAnimationLayer(owe::SceneNode*, ref<str>, Arc<owe::SceneAnimationLayer>,
-                                  Option<Arc<owe::SceneAnimationPlayback>>) -> ScriptBindingContext;
+    static auto ForParticleInstance(owe::SceneNode*, ref<str>) -> ScriptBindingContext;
+    static auto ForAnimationLayer(owe::SceneNode*, ref<str>,
+                                  owe::SceneRef<owe::SceneAnimationPlayback>)
+        -> ScriptBindingContext;
+    static auto ForAnimationLayer(owe::SceneNode*, ref<str>,
+                                  owe::SceneRef<owe::SceneAnimationLayer>,
+                                  Option<owe::SceneRef<owe::SceneAnimationPlayback>>)
+        -> ScriptBindingContext;
     static auto ForEffect(owe::SceneNode*, owe::SceneImageEffectRef, ref<str>,
-                          Option<Arc<owe::SceneAnimationPlayback>> = None())
+                          Option<owe::SceneRef<owe::SceneAnimationPlayback>> = None())
         -> ScriptBindingContext;
     static auto ForMaterial(owe::SceneNode*, owe::SceneMaterial*, ref<str>,
-                            Option<Arc<owe::SceneAnimationPlayback>> = None())
+                            Option<owe::SceneRef<owe::SceneAnimationPlayback>> = None())
         -> ScriptBindingContext;
 };
 
@@ -242,6 +246,7 @@ public:
 
     // Dispatch Wallpaper Engine media callbacks for the current media
     // snapshot. Call from the renderer owner thread.
+    void SetMediaControlCallback(MediaControlCallback callback);
     void SetMediaStatus(const MediaStatus& status);
 
     using BoneIndexResolver = Box<dyn<FnMut<uint32_t(owe::SceneNode*, ref<str>)>>>;
@@ -276,9 +281,9 @@ public:
 
     using TextGetter      = Arc<dyn<Fn<ref<str>()>>>;
     using TextSetter      = Arc<dyn<Fn<void(ref<str>)>>>;
-    using PointSizeGetter = Arc<dyn<FnMut<double()>>>;
-    using PointSizeSetter = Arc<dyn<FnMut<bool(double)>>>;
-    using TextAlignSetter = Arc<dyn<FnMut<bool(ref<str>)>>>;
+    using PointSizeGetter = Arc<dyn<Fn<double()>>>;
+    using PointSizeSetter = Arc<dyn<Fn<bool(double)>>>;
+    using TextAlignSetter = Arc<dyn<Fn<bool(ref<str>)>>>;
     void RegisterTextAccessors(owe::SceneNode* node, TextGetter getter, TextSetter setter);
     void RegisterTextAlignSetters(owe::SceneNode* node, String horizontal, String vertical,
                                   double point_size, TextAlignSetter set_horizontal,
@@ -290,25 +295,26 @@ public:
         Origin,
         Angles
     };
-    using NodeTransformGetter = Arc<dyn<FnMut<Vec3Value(NodeTransformField)>>>;
-    using NodeTransformSetter = Arc<dyn<FnMut<void(NodeTransformField, Vec3Value)>>>;
+    using NodeTransformGetter = Arc<dyn<Fn<Vec3Value(NodeTransformField)>>>;
+    using NodeTransformSetter = Arc<dyn<Fn<void(NodeTransformField, Vec3Value)>>>;
     void RegisterNodeTransformAccessors(owe::SceneNode* node, NodeTransformGetter getter,
                                         NodeTransformSetter setter);
-    using NodeParallaxDepthGetter = Arc<dyn<FnMut<Option<Vec2Value>(owe::SceneNode*)>>>;
-    using NodeParallaxDepthSetter = Arc<dyn<FnMut<void(owe::SceneNode*, Vec2Value)>>>;
+    using NodeParallaxDepthGetter = Arc<dyn<Fn<Option<Vec2Value>(owe::SceneNode*)>>>;
+    using NodeParallaxDepthSetter = Arc<dyn<Fn<void(owe::SceneNode*, Vec2Value)>>>;
     void SetNodeParallaxDepthAccessors(NodeParallaxDepthGetter getter,
                                        NodeParallaxDepthSetter setter);
-    using ImageAlignmentSetter = Arc<dyn<FnMut<void(owe::SceneNode*, ref<str>)>>>;
+    using ImageAlignmentSetter = Arc<dyn<Fn<void(owe::SceneNode*, ref<str>)>>>;
     void RegisterImageAlignmentSetter(owe::SceneNode* node, ref<str> alignment,
                                       ImageAlignmentSetter setter);
 
     using LayerFactory =
-        Arc<dyn<FnMut<Option<Arc<owe::SceneNode>>(owe::SceneNode*, LayerAssetReference)>>>;
+        Arc<dyn<Fn<Option<owe::SceneRef<owe::SceneNode>>(owe::SceneNode*, LayerAssetReference)>>>;
     void SetLayerFactory(LayerFactory factory);
-    using LayerConfigFactory = Arc<dyn<FnMut<Option<Arc<owe::SceneNode>>(owe::SceneNode*, Json)>>>;
+    using LayerConfigFactory =
+        Arc<dyn<Fn<Option<owe::SceneRef<owe::SceneNode>>(owe::SceneNode*, Json)>>>;
     void SetLayerConfigFactory(LayerConfigFactory factory);
-    using ModelLayerFactory = Arc<
-        dyn<FnMut<Option<Arc<owe::SceneNode>>(owe::SceneNode*, Json, Arc<owe::SceneModelData>)>>>;
+    using ModelLayerFactory = Arc<dyn<Fn<Option<owe::SceneRef<owe::SceneNode>>(
+        owe::SceneNode*, Json, owe::SceneRef<owe::SceneModelData>)>>>;
     void SetModelLayerFactory(ModelLayerFactory factory);
     void ClearLayerFactory();
     void ClearLayerConfigFactory();
@@ -376,16 +382,16 @@ struct Actuator {
 // Build the closure that drives a SceneNode transform field. Encapsulates
 // the Vec3/Vec2/Scalar/Bool coercion table so callers stay one-liners.
 // Captures `node` as Arc so actuator lifetime follows the SceneNode allocation.
-ScriptApply MakeNodeTransformApply(Arc<owe::SceneNode> node, NodeTransformTarget target);
+ScriptApply MakeNodeTransformApply(owe::SceneRef<owe::SceneNode> node, NodeTransformTarget target);
 
 // Build the closure that drives a SceneNode alpha field.
-ScriptApply MakeNodeAlphaApply(Arc<owe::SceneNode> node);
+ScriptApply MakeNodeAlphaApply(owe::SceneRef<owe::SceneNode> node);
 
 // Build the closure that drives a SceneNode volume field.
-ScriptApply MakeNodeVolumeApply(Arc<owe::SceneNode> node);
+ScriptApply MakeNodeVolumeApply(owe::SceneRef<owe::SceneNode> node);
 
 // Build the closure that drives a SceneNode color field.
-ScriptApply MakeNodeColorApply(Arc<owe::SceneNode> node);
+ScriptApply MakeNodeColorApply(owe::SceneRef<owe::SceneNode> node);
 
 // Owns one JsRuntime + the actuator list for one Scene. Constructed and
 // populated by the parser, then installed as a Scene extension.
@@ -420,6 +426,7 @@ void TickSceneScripts(owe::Scene& scene, const FrameInputs& fi);
 // No-op when the scene has no script runtime.
 void SetSceneUserProperty(owe::Scene& scene, ref<str> key, const Json& property);
 
+void SetSceneMediaControlCallback(owe::Scene& scene, MediaControlCallback callback);
 void SetSceneMediaStatus(owe::Scene& scene, const MediaStatus& status);
 
 // Forward `SetPersistence` to the ScriptScene attached to `scene`. No-op

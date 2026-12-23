@@ -2,6 +2,7 @@ module;
 
 #include <rstd/macro.hpp>
 #include <rstd/enum.hpp>
+#include <cmath>
 #include "quickjs.h"
 
 module wescene.script;
@@ -65,9 +66,23 @@ struct ScriptLayerState {
     owe::SceneNode* node { nullptr };
 };
 
+struct MediaThumbnailPalette {
+    ColorValue primary { 1, 1, 1 };
+    ColorValue secondary {};
+    ColorValue tertiary {};
+    ColorValue text {};
+    ColorValue high_contrast {};
+};
+
 struct EngineHostState {
     FrameInputs                     inputs;
     MediaStatus                     media;
+    Option<MediaControlCallback>    media_control;
+    HashMap<String, MediaControl>   media_shortcuts;
+    HashSet<String>                 user_shortcuts;
+    bool                            shortcut_available {};
+    bool                            shortcut_event {};
+    MediaThumbnailPalette           media_palette;
     bool                            media_initialized { false };
     owe::Scene*                     scene { nullptr };
     rstd::array<AudioBufferSlot, 3> audio_buffers {
@@ -87,9 +102,9 @@ struct EngineHostState {
     JSValue default_layer { JS_UNDEFINED };
     JSValue default_scene { JS_UNDEFINED };
     // Keep layer identity stable for thisLayer/getLayer/enumerateLayers comparisons.
-    HashMap<owe::SceneNode*, JSValue>               layer_objects;
-    HashMap<owe::SceneNode*, Arc<ScriptLayerState>> layer_states;
-    HashSet<owe::SceneNode*>                        script_layers;
+    HashMap<owe::SceneNode*, JSValue>                         layer_objects;
+    HashMap<owe::SceneNode*, owe::SceneRef<ScriptLayerState>> layer_states;
+    HashSet<owe::SceneNode*>                                  script_layers;
     // Keep registered queries enabled even when the scene has no wallpaper layers.
     bool registered_layer_queries { false };
     // engine.setTimeout / setInterval queue. Swept once per frame in
@@ -105,13 +120,13 @@ struct EngineHostState {
     PathBuf                         ls_path;
     // Set around every init/update/cursor invocation so host callbacks can
     // resolve the owning field binding.
-    FieldScript*                                       active_field_script { nullptr };
-    Option<Arc<owe::SceneAnimationPlayback>>           active_animation;
-    Vec<String>                                        pending_registered_assets;
-    Option<JsRuntime::LayerFactory>                    layer_factory;
-    Option<JsRuntime::LayerConfigFactory>              layer_config_factory;
-    Option<JsRuntime::ModelLayerFactory>               model_layer_factory;
-    HashMap<owe::SceneNode*, Arc<owe::SceneModelData>> layer_models;
+    FieldScript*                                                 active_field_script { nullptr };
+    Option<owe::SceneRef<owe::SceneAnimationPlayback>>           active_animation;
+    Vec<String>                                                  pending_registered_assets;
+    Option<JsRuntime::LayerFactory>                              layer_factory;
+    Option<JsRuntime::LayerConfigFactory>                        layer_config_factory;
+    Option<JsRuntime::ModelLayerFactory>                         model_layer_factory;
+    HashMap<owe::SceneNode*, owe::SceneRef<owe::SceneModelData>> layer_models;
     struct TextHooks {
         JsRuntime::TextGetter getter;
         JsRuntime::TextSetter setter;
@@ -173,14 +188,14 @@ public:
     }
 
 private:
-    JSContext*                               ctx { nullptr };
-    EngineHostState&                         host;
-    FieldScript*                             active_field_script { nullptr };
-    Option<Arc<owe::SceneAnimationPlayback>> active_animation;
-    JSValue                                  global { JS_UNDEFINED };
-    JSValue                                  this_layer { JS_UNDEFINED };
-    JSValue                                  this_object { JS_UNDEFINED };
-    JSValue                                  this_scene { JS_UNDEFINED };
+    JSContext*                                         ctx { nullptr };
+    EngineHostState&                                   host;
+    FieldScript*                                       active_field_script { nullptr };
+    Option<owe::SceneRef<owe::SceneAnimationPlayback>> active_animation;
+    JSValue                                            global { JS_UNDEFINED };
+    JSValue                                            this_layer { JS_UNDEFINED };
+    JSValue                                            this_object { JS_UNDEFINED };
+    JSValue                                            this_scene { JS_UNDEFINED };
 };
 
 rstd::uint32_t NormalizeAudioResolution(int32_t requested) {
@@ -208,17 +223,17 @@ bool HasAudioBuffers(const EngineHostState& host) {
 // ---------------------------------------------------------------------------
 
 struct VideoEndedCallback {
-    Arc<VideoPlaybackState>       playback;
-    Option<Arc<ScriptLayerState>> target;
-    VideoPlaybackEndState         seen;
-    JSValue                       function { JS_UNDEFINED };
+    Arc<VideoPlaybackState>                 playback;
+    Option<owe::SceneRef<ScriptLayerState>> target;
+    VideoPlaybackEndState                   seen;
+    JSValue                                 function { JS_UNDEFINED };
 };
 
 struct AnimationEndedCallback {
-    Arc<SceneAnimationPlayback>   playback;
-    Option<Arc<ScriptLayerState>> target;
-    u64                           seen;
-    JSValue                       function { JS_UNDEFINED };
+    owe::SceneRef<SceneAnimationPlayback>   playback;
+    Option<owe::SceneRef<ScriptLayerState>> target;
+    u64                                     seen;
+    JSValue                                 function { JS_UNDEFINED };
 };
 
 struct FieldScript::Impl {
@@ -248,23 +263,23 @@ struct FieldScript::Impl {
     // Layer-B: the SceneNode this script's `thisLayer` resolves to. Null →
     // fall back to the generic JS stub. `wrapped_layer` caches the JSValue
     // wrapper so per-frame swap doesn't reallocate.
-    owe::SceneNode*                          node { nullptr };
-    JSValue                                  wrapped_layer { JS_UNDEFINED };
-    JSValue                                  wrapped_object { JS_UNDEFINED };
-    String                                   property;
-    Option<CString>                          property_name;
-    ScriptPropertyObjectKind                 object_kind { ScriptPropertyObjectKind::Layer };
-    bool                                     has_cursor_events { false };
-    bool                                     cursor_inside { false };
-    rstd::uint32_t                           cursor_pressed_buttons { 0 };
-    Option<Arc<owe::SceneAnimationPlayback>> animation;
-    Option<Arc<owe::SceneAnimationLayer>>    animation_layer;
-    Vec<String>                              registered_assets;
-    String                                   workshop_id;
+    owe::SceneNode*          node { nullptr };
+    JSValue                  wrapped_layer { JS_UNDEFINED };
+    JSValue                  wrapped_object { JS_UNDEFINED };
+    String                   property;
+    Option<CString>          property_name;
+    ScriptPropertyObjectKind object_kind { ScriptPropertyObjectKind::Layer };
+    bool                     has_cursor_events { false };
+    bool                     cursor_inside { false };
+    rstd::uint32_t           cursor_pressed_buttons { 0 };
+    Option<owe::SceneRef<owe::SceneAnimationPlayback>> animation;
+    Option<owe::SceneRef<owe::SceneAnimationLayer>>    animation_layer;
+    Vec<String>                                        registered_assets;
+    String                                             workshop_id;
 };
 
 auto ScriptBindingContext::ForLayer(owe::SceneNode* layer, ref<str> property,
-                                    Option<Arc<owe::SceneAnimationPlayback>> animation)
+                                    Option<owe::SceneRef<owe::SceneAnimationPlayback>> animation)
     -> ScriptBindingContext {
     ScriptBindingContext context(layer);
     context.property  = String::make(property);
@@ -280,17 +295,17 @@ auto ScriptBindingContext::ForParticleInstance(owe::SceneNode* layer, ref<str> p
 }
 
 auto ScriptBindingContext::ForAnimationLayer(owe::SceneNode* layer, ref<str> property,
-                                             Arc<owe::SceneAnimationPlayback> animation)
+                                             owe::SceneRef<owe::SceneAnimationPlayback> animation)
     -> ScriptBindingContext {
     auto context        = ForLayer(layer, property, Some(rstd::move(animation)));
     context.object_kind = ScriptPropertyObjectKind::AnimationLayer;
     return context;
 }
 
-auto ScriptBindingContext::ForAnimationLayer(owe::SceneNode* layer, ref<str> property,
-                                             Arc<owe::SceneAnimationLayer> animation_layer,
-                                             Option<Arc<owe::SceneAnimationPlayback>> animation)
-    -> ScriptBindingContext {
+auto ScriptBindingContext::ForAnimationLayer(
+    owe::SceneNode* layer, ref<str> property,
+    owe::SceneRef<owe::SceneAnimationLayer>            animation_layer,
+    Option<owe::SceneRef<owe::SceneAnimationPlayback>> animation) -> ScriptBindingContext {
     auto context            = ForLayer(layer, property, rstd::move(animation));
     context.object_kind     = ScriptPropertyObjectKind::AnimationLayer;
     context.animation_layer = Some(rstd::move(animation_layer));
@@ -298,8 +313,8 @@ auto ScriptBindingContext::ForAnimationLayer(owe::SceneNode* layer, ref<str> pro
 }
 
 auto ScriptBindingContext::ForEffect(owe::SceneNode* layer, owe::SceneImageEffectRef effect,
-                                     ref<str>                                 property,
-                                     Option<Arc<owe::SceneAnimationPlayback>> animation)
+                                     ref<str>                                           property,
+                                     Option<owe::SceneRef<owe::SceneAnimationPlayback>> animation)
     -> ScriptBindingContext {
     auto context        = ForLayer(layer, property, rstd::move(animation));
     context.object_kind = ScriptPropertyObjectKind::Effect;
@@ -308,8 +323,8 @@ auto ScriptBindingContext::ForEffect(owe::SceneNode* layer, owe::SceneImageEffec
 }
 
 auto ScriptBindingContext::ForMaterial(owe::SceneNode* layer, owe::SceneMaterial* material,
-                                       ref<str>                                 property,
-                                       Option<Arc<owe::SceneAnimationPlayback>> animation)
+                                       ref<str>                                           property,
+                                       Option<owe::SceneRef<owe::SceneAnimationPlayback>> animation)
     -> ScriptBindingContext {
     auto context        = ForLayer(layer, property, rstd::move(animation));
     context.object_kind = ScriptPropertyObjectKind::Material;
@@ -980,6 +995,25 @@ JSValue EngineRegisterAsset(JSContext* ctx, JSValueConst /*this_val*/, int argc,
     return JS_NewObject(ctx);
 }
 
+JSValue EngineOpenUserShortcut(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    auto* host = static_cast<EngineHostState*>(JS_GetContextOpaque(ctx));
+    if (! host || ! host->media_control || ! host->shortcut_event || ! host->shortcut_available ||
+        argc != 1 || ! JS_IsString(argv[0]))
+        return JS_NewBool(ctx, false);
+    size_t      length {};
+    const char* name = JS_ToCStringLen(ctx, &length, argv[0]);
+    if (! name) return JS_EXCEPTION;
+    const auto           key = rstd::cppstd::as_str(name);
+    Option<MediaControl> action;
+    if (key && key->len().to_primitive() == length && host->user_shortcuts.contains(*key)) {
+        if (auto binding = host->media_shortcuts.get(*key)) action = Some(MediaControl(**binding));
+    }
+    JS_FreeCString(ctx, name);
+    if (! action) return JS_NewBool(ctx, false);
+    host->shortcut_available = false;
+    return JS_NewBool(ctx, (*host->media_control)->operator()(*action));
+}
+
 void InstallEngineGlobal(JSContext* ctx) {
     // Run the bootstrap to create createScriptProperties + skeleton engine.
     const char* bootstrap = programs::BootstrapSource();
@@ -1026,6 +1060,7 @@ void InstallEngineGlobal(JSContext* ctx) {
     define_fn("clearTimeout", EngineClearDeferred, 1);
     define_fn("clearInterval", EngineClearDeferred, 1);
     define_fn("registerAsset", EngineRegisterAsset, 1);
+    define_fn("openUserShortcut", EngineOpenUserShortcut, 1);
 
     // A handful of corpus scripts call setTimeout/clearTimeout bare (no
     // `engine.` prefix). Mirror onto globalThis so they resolve.
@@ -1055,14 +1090,14 @@ static JSClassID s_material_class_id          = 0;
 static JSClassID s_particle_instance_class_id = 0;
 
 struct LayerHandle {
-    EngineHostState*              host { nullptr };
-    Option<Arc<ScriptLayerState>> state;
-    String                        name;
-    bool                          property_object { false };
+    EngineHostState*                        host { nullptr };
+    Option<owe::SceneRef<ScriptLayerState>> state;
+    String                                  name;
+    bool                                    property_object { false };
 };
 
 struct ParticleInstanceHandle {
-    Option<Arc<ScriptLayerState>> state;
+    Option<owe::SceneRef<ScriptLayerState>> state;
 };
 
 owe::SceneNode* ResolveLayerNode(LayerHandle* h) {
@@ -1082,16 +1117,16 @@ JSClassDef s_layer_class_def {
 };
 
 struct EffectHandle {
-    EngineHostState*              host { nullptr };
-    Option<SceneImageEffectRef>   ref;
-    Option<Arc<ScriptLayerState>> owner;
-    bool                          fallback_visible { true };
+    EngineHostState*                        host { nullptr };
+    Option<SceneImageEffectRef>             ref;
+    Option<owe::SceneRef<ScriptLayerState>> owner;
+    bool                                    fallback_visible { true };
 };
 
 struct MaterialHandle {
-    EngineHostState*              host { nullptr };
-    SceneMaterial*                material { nullptr };
-    Option<Arc<ScriptLayerState>> owner;
+    EngineHostState*                        host { nullptr };
+    SceneMaterial*                          material { nullptr };
+    Option<owe::SceneRef<ScriptLayerState>> owner;
 };
 
 int MaterialSetProperty(JSContext* ctx, JSValueConst obj, JSAtom atom, JSValueConst value,
@@ -1138,14 +1173,14 @@ inline owe::SceneNode* GetLayerNode(JSValueConst value) {
 }
 
 auto LayerStateForNode(EngineHostState* host, owe::SceneNode* node)
-    -> Option<Arc<ScriptLayerState>> {
-    Option<Arc<ScriptLayerState>> state;
+    -> Option<owe::SceneRef<ScriptLayerState>> {
+    Option<owe::SceneRef<ScriptLayerState>> state;
     if (host && node) {
         auto existing = host->layer_states.get(node);
         if (existing.is_some()) {
             state = Some((**existing).clone());
         } else {
-            auto created = Arc<ScriptLayerState>::make(ScriptLayerState { .node = node });
+            auto created = owe::SceneRef<ScriptLayerState>::make(ScriptLayerState { .node = node });
             state        = Some(created.clone());
             (void)host->layer_states.insert(node, rstd::move(created));
         }
@@ -2092,7 +2127,7 @@ bool TreeContains(owe::SceneNode* root, owe::SceneNode* needle) {
 }
 
 void PruneSceneLayerBindings(JSContext* ctx, EngineHostState& host, owe::SceneNode* root) {
-    host.layer_states.retain([&](owe::SceneNode* node, Arc<ScriptLayerState>& state) {
+    host.layer_states.retain([&](owe::SceneNode* node, owe::SceneRef<ScriptLayerState>& state) {
         if (TreeContains(root, node)) return true;
         state->node = nullptr;
         return false;
@@ -2259,8 +2294,8 @@ JSValue NodeSceneCreateLayer(JSContext* ctx, JSValueConst /*this_val*/, int argc
             JS_FreeCString(ctx, asset);
         }
     } else if (argc > 0 && JS_IsObject(argv[0]) && host->layer_config_factory.is_some()) {
-        Option<Json>                     config;
-        Option<Arc<owe::SceneModelData>> model;
+        Option<Json>                               config;
+        Option<owe::SceneRef<owe::SceneModelData>> model;
         if (auto* source_node = GetLayerNode(argv[0]); source_node != nullptr) {
             auto initial = host->initial_layer_configs.get(source_node);
             if (initial.is_some()) config = Some((**initial).clone());
@@ -2507,7 +2542,7 @@ JSValue MakeAnimationStub(JSContext* ctx) {
 static JSClassID s_animation_class_id = 0;
 
 struct AnimationHandle {
-    Arc<owe::SceneAnimationPlayback> playback;
+    owe::SceneRef<owe::SceneAnimationPlayback> playback;
 };
 
 void AnimationFinalizer(JSRuntime*, JSValue value) {
@@ -2622,9 +2657,9 @@ void InitAnimationClass(JSContext* ctx, JSRuntime* rt) {
 }
 
 auto ActivePropertyAnimation(JSContext* ctx, int argc, JSValueConst* argv)
-    -> Option<Arc<owe::SceneAnimationPlayback>> {
+    -> Option<owe::SceneRef<owe::SceneAnimationPlayback>> {
     auto* host = static_cast<EngineHostState*>(JS_GetContextOpaque(ctx));
-    Option<Arc<owe::SceneAnimationPlayback>> playback;
+    Option<owe::SceneRef<owe::SceneAnimationPlayback>> playback;
     if (host != nullptr && host->active_field_script != nullptr) {
         auto* script = host->active_field_script->m_impl.get();
         if (script->animation.is_some()) playback = Some((*script->animation).clone());
@@ -2643,7 +2678,7 @@ auto ActivePropertyAnimation(JSContext* ctx, int argc, JSValueConst* argv)
     return playback;
 }
 
-JSValue WrapAnimation(JSContext* ctx, Option<Arc<owe::SceneAnimationPlayback>> playback) {
+JSValue WrapAnimation(JSContext* ctx, Option<owe::SceneRef<owe::SceneAnimationPlayback>> playback) {
     if (playback.is_none()) return MakeAnimationStub(ctx);
     JSValue object = JS_NewObjectClass(ctx, s_animation_class_id);
     if (JS_IsException(object)) return object;
@@ -2655,7 +2690,8 @@ JSValue PropertyObjectGetAnimation(JSContext* ctx, JSValueConst, int argc, JSVal
     return WrapAnimation(ctx, ActivePropertyAnimation(ctx, argc, argv));
 }
 
-JSValue WrapAnimationLayer(JSContext* ctx, Option<Arc<owe::SceneAnimationPlayback>> playback) {
+JSValue WrapAnimationLayer(JSContext*                                         ctx,
+                           Option<owe::SceneRef<owe::SceneAnimationPlayback>> playback) {
     JSValue object    = JS_NewObject(ctx);
     JSValue animation = WrapAnimation(ctx, rstd::move(playback));
     JSValue getter    = JS_NewCFunctionData(
@@ -2675,8 +2711,8 @@ JSValue WrapAnimationLayer(JSContext* ctx, Option<Arc<owe::SceneAnimationPlaybac
 static JSClassID s_named_animation_layer_class_id = 0;
 
 struct NamedAnimationLayerHandle {
-    Arc<owe::SceneAnimationLayer> layer;
-    Option<Arc<ScriptLayerState>> owner;
+    owe::SceneRef<owe::SceneAnimationLayer> layer;
+    Option<owe::SceneRef<ScriptLayerState>> owner;
 };
 
 void NamedAnimationLayerFinalizer(JSRuntime*, JSValue value) {
@@ -2815,7 +2851,7 @@ JSValue NamedAnimationLayerGetAnimation(JSContext* ctx, JSValueConst value, int 
     return WrapAnimation(ctx, rstd::move(animation));
 }
 
-JSValue WrapNamedAnimationLayer(JSContext* ctx, Arc<owe::SceneAnimationLayer> layer,
+JSValue WrapNamedAnimationLayer(JSContext* ctx, owe::SceneRef<owe::SceneAnimationLayer> layer,
                                 owe::SceneNode* node) {
     JSValue object = JS_NewObjectClass(ctx, s_named_animation_layer_class_id);
     if (JS_IsException(object)) return object;
@@ -2895,8 +2931,8 @@ JSValue NodeGetAnimation(JSContext* ctx, JSValueConst this_val, int argc, JSValu
 static JSClassID s_video_texture_class_id = 0;
 
 struct VideoTextureHandle {
-    Arc<VideoPlaybackState>       playback;
-    Option<Arc<ScriptLayerState>> state;
+    Arc<VideoPlaybackState>                 playback;
+    Option<owe::SceneRef<ScriptLayerState>> state;
 };
 
 void VideoTextureFinalizer(JSRuntime*, JSValue value) {
@@ -3270,7 +3306,91 @@ JSValue MakeMediaPropertiesEvent(JSContext* ctx, const MediaStatus& status) {
     return ev;
 }
 
-JSValue MakeMediaThumbnailEvent(JSContext* ctx, const MediaStatus& status) {
+MediaThumbnailPalette ReadMediaThumbnailPalette(const Scene* scene, ref<str> art_url) {
+    MediaThumbnailPalette palette;
+    if (! scene || art_url.is_empty()) return palette;
+    auto image = scene->ParseImage(art_url);
+    if (! image || (*image)->header.format != TextureFormat::RGBA8) return palette;
+    const auto& slots = (*image)->content->slots;
+    if (slots.is_empty() || slots[usize()].mipmaps.is_empty()) return palette;
+    const auto& mip = slots[usize()].mipmaps[usize()];
+    if (! mip.data || mip.width <= 0 || mip.height <= 0 ||
+        mip.size.to_primitive() / 4 / mip.width < mip.height)
+        return palette;
+
+    struct Swatch {
+        int weight {}, r {}, g {}, b {};
+
+        void add(const unsigned char* pixel) {
+            weight += pixel[3];
+            r += pixel[0] * pixel[3];
+            g += pixel[1] * pixel[3];
+            b += pixel[2] * pixel[3];
+        }
+        ColorValue color() const {
+            const double scale = 255.0 * weight;
+            return { r / scale, g / scale, b / scale };
+        }
+    };
+    constexpr int hue_count = 12;
+    Swatch        hues[hue_count] {}, visible;
+    const int     columns = rstd::min(mip.width, 64), rows = rstd::min(mip.height, 64);
+    const auto*   rgba = mip.data.get();
+    for (int row = 0; row < rows; ++row) {
+        const auto y = static_cast<rstd::size_t>(2 * row + 1) * mip.height / (2 * rows);
+        for (int col = 0; col < columns; ++col) {
+            const auto  x     = static_cast<rstd::size_t>(2 * col + 1) * mip.width / (2 * columns);
+            const auto* pixel = rgba + 4 * (y * mip.width + x);
+            if (pixel[3] == 0) continue;
+            visible.add(pixel);
+            const int r = pixel[0], g = pixel[1], b = pixel[2];
+            const int hi     = rstd::cmp::max(rstd::cmp::max(r, g), b);
+            const int lo     = rstd::min(rstd::min(r, g), b);
+            const int chroma = hi - lo;
+            if (chroma < 16) continue;
+            const int hue = hi == r ? g - b : hi == g ? b - r + 2 * chroma : r - g + 4 * chroma;
+            const int bin = ((hue + 6 * chroma) * 2 + chroma / 2) / chroma % hue_count;
+            hues[bin].add(pixel);
+        }
+    }
+    if (! visible.weight) return palette;
+
+    // Prefer frequent hues and suppress adjacent bins so a gradient does not fill the palette.
+    palette.primary = visible.color();
+    ColorValue* colors[] { &palette.primary, &palette.secondary, &palette.tertiary };
+    int         selected = 0;
+    for (auto* color : colors) {
+        int best = 0;
+        for (int i = 1; i < hue_count; ++i) {
+            if (hues[i].weight > hues[best].weight) best = i;
+        }
+        if (! hues[best].weight) break;
+        *color = hues[best].color();
+        ++selected;
+        for (int offset = -1; offset <= 1; ++offset)
+            hues[(best + offset + hue_count) % hue_count].weight = 0;
+    }
+
+    auto luminance = [](const ColorValue& color) {
+        auto linear = [](double channel) {
+            return channel <= 0.04045 ? channel / 12.92 : std::pow((channel + 0.055) / 1.055, 2.4);
+        };
+        return 0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b);
+    };
+    const double primary = luminance(palette.primary) + 0.05;
+    if (1.05 / primary > primary / 0.05) palette.high_contrast = { 1, 1, 1 };
+    palette.text = palette.high_contrast;
+    for (int i = 1; i < selected; ++i) {
+        const double other = luminance(*colors[i]) + 0.05;
+        if (rstd::cmp::max(primary, other) / rstd::min(primary, other) < 4.5) continue;
+        palette.text = *colors[i];
+        break;
+    }
+    return palette;
+}
+
+JSValue MakeMediaThumbnailEvent(JSContext* ctx, const MediaStatus& status,
+                                const MediaThumbnailPalette& palette) {
     JSValue ev = JS_NewObject(ctx);
     JS_DefinePropertyValueStr(
         ctx, ev, "hasThumbnail", JS_NewBool(ctx, ! status.art_url.is_empty()), JS_PROP_C_W_E);
@@ -3298,11 +3418,15 @@ JSValue MakeMediaThumbnailEvent(JSContext* ctx, const MediaStatus& status) {
                         rstd::cppstd::as_string_view(status.previous_art_url.as_str()).data(),
                         status.previous_art_url.len().to_primitive()),
         JS_PROP_C_W_E);
-    JS_DefinePropertyValueStr(ctx, ev, "primaryColor", MakeVec3(ctx, 1, 1, 1), JS_PROP_C_W_E);
-    JS_DefinePropertyValueStr(ctx, ev, "secondaryColor", MakeVec3(ctx, 0, 0, 0), JS_PROP_C_W_E);
-    JS_DefinePropertyValueStr(ctx, ev, "tertiaryColor", MakeVec3(ctx, 0, 0, 0), JS_PROP_C_W_E);
-    JS_DefinePropertyValueStr(ctx, ev, "textColor", MakeVec3(ctx, 0, 0, 0), JS_PROP_C_W_E);
-    JS_DefinePropertyValueStr(ctx, ev, "highContrastColor", MakeVec3(ctx, 0, 0, 0), JS_PROP_C_W_E);
+    auto define_color = [&](const char* name, const ColorValue& color) {
+        JS_DefinePropertyValueStr(
+            ctx, ev, name, MakeVec3(ctx, color.r, color.g, color.b), JS_PROP_C_W_E);
+    };
+    define_color("primaryColor", palette.primary);
+    define_color("secondaryColor", palette.secondary);
+    define_color("tertiaryColor", palette.tertiary);
+    define_color("textColor", palette.text);
+    define_color("highContrastColor", palette.high_contrast);
     return ev;
 }
 
@@ -3463,8 +3587,33 @@ void JsRuntime::SetGeneralSettings(const Json& changes) {
     }
 }
 
+static Option<MediaControl> ParseMediaShortcut(const Json& property) {
+    auto value = property.get("value"_str);
+    if (! value) return None();
+    auto text = (*value)->as_str();
+    if (! text) return None();
+    if (*text == "play-pause"_str) return Some(MediaControl::PlayPause);
+    if (*text == "previous"_str) return Some(MediaControl::Previous);
+    if (*text == "next"_str) return Some(MediaControl::Next);
+    return None();
+}
+
 void JsRuntime::SetUserProperty(ref<str> key, const Json& property) {
     if (! m_impl->ctx) return;
+    auto& host = m_impl->host;
+    if (auto name = key.strip_prefix(MediaShortcutPrefix)) {
+        key = *name;
+        if (auto action = ParseMediaShortcut(property))
+            (void)host.media_shortcuts.insert(String::make(key), *action);
+        else
+            (void)host.media_shortcuts.remove(key);
+        // Bindings and declarations can arrive in either order.
+        if (! host.user_shortcuts.contains(key)) return;
+    } else if (auto type = property.get("type"_str)) {
+        auto text = (*type)->as_str();
+        if (text && *text == "usershortcut"_str)
+            (void)host.user_shortcuts.insert(String::make(key));
+    }
     auto key_bytes = Vec<u8>::from(key.as_bytes());
     key_bytes.push(u8());
     const char* key_str =
@@ -3479,12 +3628,17 @@ void JsRuntime::SetUserProperty(ref<str> key, const Json& property) {
         JS_DefinePropertyValueStr(
             ctx, engine, "userProperties", JS_DupValue(ctx, props), JS_PROP_C_W_E);
     }
-    JS_DefinePropertyValueStr(
-        ctx, props, key_str, UserPropertyValueToJs(ctx, property), JS_PROP_C_W_E);
+    const auto make_value = [&] {
+        if (! host.user_shortcuts.contains(key)) return UserPropertyValueToJs(ctx, property);
+        JSValue shortcut = JS_NewObject(ctx);
+        JS_SetPropertyStr(
+            ctx, shortcut, "isbound", JS_NewBool(ctx, host.media_shortcuts.get(key).is_some()));
+        return shortcut;
+    };
+    JS_DefinePropertyValueStr(ctx, props, key_str, make_value(), JS_PROP_C_W_E);
 
     JSValue changed = JS_NewObject(ctx);
-    JS_DefinePropertyValueStr(
-        ctx, changed, key_str, UserPropertyValueToJs(ctx, property), JS_PROP_C_W_E);
+    JS_DefinePropertyValueStr(ctx, changed, key_str, make_value(), JS_PROP_C_W_E);
     const auto script_count = m_impl->scripts.len();
     for (usize index {}; index < script_count; ++index) {
         auto* fs = m_impl->scripts[index].get();
@@ -3496,6 +3650,10 @@ void JsRuntime::SetUserProperty(ref<str> key, const Json& property) {
     JS_FreeValue(ctx, props);
     JS_FreeValue(ctx, engine);
     JS_FreeValue(ctx, global);
+}
+
+void JsRuntime::SetMediaControlCallback(MediaControlCallback callback) {
+    m_impl->host.media_control = Some(rstd::move(callback));
 }
 
 void JsRuntime::SetMediaStatus(const MediaStatus& status) {
@@ -3511,8 +3669,11 @@ void JsRuntime::SetMediaStatus(const MediaStatus& status) {
     const bool properties_changed = first || prev.title != status.title ||
                                     prev.artist != status.artist || prev.album != status.album ||
                                     prev.album_artist != status.album_artist;
+    const bool artwork_changed    = first || prev.art_url != status.art_url;
     const bool thumbnail_changed =
-        first || prev.art_url != status.art_url || prev.previous_art_url != status.previous_art_url;
+        artwork_changed || prev.previous_art_url != status.previous_art_url;
+    if (artwork_changed)
+        host.media_palette = ReadMediaThumbnailPalette(host.scene, status.art_url.as_str());
     const bool timeline_changed = status.timeline
                                       ? (! prev.timeline || *prev.timeline != *status.timeline ||
                                          playback_changed || properties_changed)
@@ -3540,7 +3701,7 @@ void JsRuntime::SetMediaStatus(const MediaStatus& status) {
             JS_FreeValue(ctx, ev);
         }
         if (thumbnail_changed) {
-            JSValue ev = MakeMediaThumbnailEvent(ctx, status);
+            JSValue ev = MakeMediaThumbnailEvent(ctx, status, host.media_palette);
             InvokeEventCallback(
                 ctx, I->module_ns, "mediaThumbnailChanged", ev, m_impl.get(), I->sha.as_str());
             JS_FreeValue(ctx, ev);
@@ -3680,11 +3841,11 @@ namespace
 {
 void DispatchPlaybackEndedCallbacks(JSContext* ctx, JsRuntime::Impl& runtime) {
     struct Pending {
-        FieldScript*                  owner;
-        Option<Arc<ScriptLayerState>> target;
-        JSValue                       function;
-        u64                           count;
-        const char*                   error;
+        FieldScript*                            owner;
+        Option<owe::SceneRef<ScriptLayerState>> target;
+        JSValue                                 function;
+        u64                                     count;
+        const char*                             error;
     };
     Vec<Pending> pending;
     auto         keep_target = [ctx](const auto& callback) {
@@ -3769,7 +3930,8 @@ void JsRuntime::TickAll(slice<owe::SceneAnimationEventDispatch> animation_events
     const auto               btn_pressed    = input.mouse_buttons_pressed & cursor_buttons;
     const auto               btn_release    = input.mouse_buttons_released & cursor_buttons;
     const auto held_buttons = input.mouse_buttons_down & cursor_buttons & ~btn_release;
-    bool       capturing    = false;
+    if (btn_pressed & 1u) m_impl->host.shortcut_available = true;
+    bool capturing = false;
 
     // Node animations run before scripts; cached script returns must not erase their values.
     for (usize index {}; index < script_count; ++index) {
@@ -3851,6 +4013,7 @@ void JsRuntime::TickAll(slice<owe::SceneAnimationEventDispatch> animation_events
         if (pressed_here) {
             for (int b = 0; b < 3; ++b) {
                 if (pressed_here & (1u << b)) {
+                    m_impl->host.shortcut_event = b == 0;
                     InvokeEventCallback(ctx,
                                         I->module_ns,
                                         "cursorDown",
@@ -3863,14 +4026,17 @@ void JsRuntime::TickAll(slice<owe::SceneAnimationEventDispatch> animation_events
                                         ensure_ev(b),
                                         m_impl.get(),
                                         I->sha.as_str());
+                    m_impl->host.shortcut_event = false;
                 }
             }
         }
         if (released_here) {
             for (int b = 0; b < 3; ++b) {
                 if (released_here & (1u << b)) {
+                    m_impl->host.shortcut_event = b == 0;
                     InvokeEventCallback(
                         ctx, I->module_ns, "cursorUp", ensure_ev(b), m_impl.get(), I->sha.as_str());
+                    m_impl->host.shortcut_event = false;
                 }
             }
         }
@@ -3878,6 +4044,7 @@ void JsRuntime::TickAll(slice<owe::SceneAnimationEventDispatch> animation_events
             InvokeEventCallback(
                 ctx, I->module_ns, "cursorLeave", ensure_ev(-1), m_impl.get(), I->sha.as_str());
     }
+    if (! (held_buttons & 1u)) m_impl->host.shortcut_available = false;
     if (! JS_IsUndefined(ev_shared)) JS_FreeValue(ctx, ev_shared);
 
     for (const auto& dispatch : animation_events) {
@@ -4133,10 +4300,11 @@ bool EvaluateFieldScriptModule(JSContext* ctx, JsRuntime::Impl* rt, FieldScript&
     BindFieldScriptContext(ctx, *I, rt->host.default_layer);
     if (! JS_IsUndefined(rt->wrapped_scene)) BindThisScene(ctx, rt->wrapped_scene);
     rt->host.active_field_script = &script;
-    rt->host.active_animation = I->animation.is_some() ? Some((*I->animation).clone())
-                                                       : None<Arc<owe::SceneAnimationPlayback>>();
-    JSModuleDef* module       = static_cast<JSModuleDef*>(JS_VALUE_GET_PTR(compiled));
-    JSValue      result       = AwaitModuleEvaluation(ctx, JS_EvalFunction(ctx, compiled));
+    rt->host.active_animation    = I->animation.is_some()
+                                       ? Some((*I->animation).clone())
+                                       : None<owe::SceneRef<owe::SceneAnimationPlayback>>();
+    JSModuleDef* module          = static_cast<JSModuleDef*>(JS_VALUE_GET_PTR(compiled));
+    JSValue      result          = AwaitModuleEvaluation(ctx, JS_EvalFunction(ctx, compiled));
     if (JS_IsException(result)) {
         rt->LogError(ctx, I->sha.as_str(), "module eval failed");
         JS_FreeValue(ctx, result);
@@ -4276,7 +4444,7 @@ FieldScript* JsRuntime::MakeFieldScript(ref<str> source, ref<str> script_sha,
                 : WrapAnimationLayer(ctx,
                                      context.animation.is_some()
                                          ? Some((*context.animation).clone())
-                                         : None<Arc<owe::SceneAnimationPlayback>>());
+                                         : None<owe::SceneRef<owe::SceneAnimationPlayback>>());
         break;
     }
     JSValueConst layer_value =
@@ -4285,7 +4453,7 @@ FieldScript* JsRuntime::MakeFieldScript(ref<str> source, ref<str> script_sha,
     BindThisContext(ctx, layer_value, object_value);
     m_impl->host.active_animation = context.animation.is_some()
                                         ? Some((*context.animation).clone())
-                                        : None<Arc<owe::SceneAnimationPlayback>>();
+                                        : None<owe::SceneRef<owe::SceneAnimationPlayback>>();
     I->property                   = rstd::move(context.property);
     if (! I->property.is_empty()) {
         auto name = CString::make(Vec<u8>::from(I->property.as_str().as_bytes()));

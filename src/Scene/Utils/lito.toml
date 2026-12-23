@@ -14,9 +14,6 @@ sources = [
   "src/Scene/Utils/Sha.cpp",
 ]
 
-[usage]
-public-include-directories = ["third_party"]
-
 [dependencies.owe-core]
 workspace = true
 pub = true

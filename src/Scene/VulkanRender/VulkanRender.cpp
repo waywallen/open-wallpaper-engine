@@ -193,7 +193,7 @@ void AppendVideoDeviceExtensions(Vec<Extension>& device_exts) {
 
 void ReleaseCompletedRetiredResources(const Device& device, RenderingResources& rr) {
     auto memory = rstd::dyn<owe::vulkan::MemoryBudgetSource>::from_ref(device);
-    rr.resources.Collect(memory.as_ref());
+    rr.Resources()->Collect(memory.as_ref());
 }
 
 enum class SceneRenderPreparationProgress
@@ -304,9 +304,9 @@ struct VulkanRender::Impl {
     SceneRenderState m_scene_render_state;
 
     struct FontUpdate {
-        rstd::sync::Arc<owe::text::AtlasPage> page;
-        owe::text::AtlasUpdateBatch           batch;
-        bool                                  recorded {};
+        owe::SceneRef<owe::text::AtlasPage> page;
+        owe::text::AtlasUpdateBatch         batch;
+        bool                                recorded {};
     };
     Vec<FontUpdate> m_pending_font_updates;
 };
@@ -386,7 +386,7 @@ auto VulkanRender::tryPumpVideoTextures(double dt_seconds)
     -> Result<PrepareOutcome, RenderPrepareError> {
     auto ready = pImpl->preparationReady();
     if (ready.is_err() || *ready != PrepareOutcome::Ready) return ready;
-    auto pumped = pImpl->m_rendering_resources.resources.TryPumpTextureProducers(dt_seconds);
+    auto pumped = pImpl->m_rendering_resources.Resources()->TryPumpTextureProducers(dt_seconds);
     if (pumped.is_err())
         return Err(RenderPrepareError::Resources(ResourcePrepareOperation::Video,
                                                  rstd::move(pumped).unwrap_err()));
@@ -433,7 +433,7 @@ auto VulkanRender::Impl::prepareFontUploads(
             upload.row_pitch = region.rect.w;
             upload.bytes     = region.bytes.clone();
             auto prepared =
-                m_rendering_resources.resources.PrepareRegion(*definition, rstd::move(upload));
+                m_rendering_resources.Resources()->PrepareRegion(*definition, rstd::move(upload));
             if (prepared.is_err()) {
                 auto error = rstd::move(prepared).unwrap_err();
                 error.textures.push({ definition->id(),
@@ -457,22 +457,22 @@ auto VulkanRender::Impl::prepareFontUploads(
 
 auto VulkanRender::Impl::createFrameSynchronization(FrameSynchronizationKind kind)
     -> Option<Arc<FrameSynchronizationOwner>> {
-    const bool            offscreen = kind != FrameSynchronizationKind::Window;
-    auto                  owner = Arc<FrameSynchronizationOwner>::make(FrameSynchronizationOwner {
-        *m_session,
-        Arc<vvk::Semaphore>::make(),
-        Arc<vvk::Semaphore>::make(),
-        offscreen ? Some(m_ex_swapchain->clone()) : None<ExSwapchainOwner>() });
-    VkSemaphoreCreateInfo info { VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
+    const bool                  offscreen = kind != FrameSynchronizationKind::Window;
+    FrameSynchronizationOwner   owner { *m_session,
+                                        Arc<vvk::Semaphore>::make(),
+                                        Arc<vvk::Semaphore>::make(),
+                                        offscreen ? Some(m_ex_swapchain->clone())
+                                                  : None<ExSwapchainOwner>() };
+    VkSemaphoreCreateInfo       info { VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
     VkExportSemaphoreCreateInfo exported { VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO };
     exported.handleTypes = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT;
     if (kind == FrameSynchronizationKind::External &&
         m_device->handle().Dispatch().vkGetSemaphoreFdKHR)
         info.pNext = &exported;
-    auto result =
-        m_device->handle().CreateSemaphore(info, offscreen ? *owner->signal : *owner->acquire);
+    auto& semaphore = offscreen ? owner.signal : owner.acquire;
+    auto  result    = m_device->handle().CreateSemaphore(info, *semaphore.get_mut().unwrap());
     if (result != VK_SUCCESS) return None();
-    return Some(rstd::move(owner));
+    return Some(Arc<FrameSynchronizationOwner>::make(rstd::move(owner)));
 }
 bool VulkanRender::Impl::beginFrame(vrento::texture::Submission work) {
     Vec<vrento::resource_registry::PreparedTextureUpdate> uploads;
@@ -494,7 +494,7 @@ bool VulkanRender::Impl::beginFrame(vrento::texture::Submission work) {
         return false;
     }
     auto& sync = *m_output->synchronization;
-    if (! m_rendering_resources.resources.AttachSignal(
+    if (! m_rendering_resources.Resources()->AttachSignal(
             work,
             vrento::vulkan::NativeSemaphoreSignal { .device    = *m_device->handle(),
                                                     .semaphore = **sync.signal,
@@ -544,7 +544,7 @@ bool VulkanRender::Impl::prepareOutputFrame(Scene& scene) {
     if (m_frame) return true;
     auto& rr = m_rendering_resources;
     if (! m_output->work) {
-        auto started = rr.resources.BeginFrame();
+        auto started = rr.Resources()->BeginFrame();
         if (started.is_err()) return false;
         m_output->work = Some(started.unwrap());
     }
@@ -605,9 +605,10 @@ auto VulkanRender::Impl::readFrameCapture() -> FrameCaptureResult {
                       FrameCaptureErrorKind kind = FrameCaptureErrorKind::Device) {
         return Err(FrameCaptureError { kind, String::make(message) });
     };
-    auto source   = m_texture_output.source();
-    auto prepared = source ? m_rendering_resources.resources.Prepared().Resolve(*source)
-                           : None<ref<resource_registry::PreparedTexture>>();
+    auto resources = m_rendering_resources.Resources();
+    auto source    = m_texture_output.source();
+    auto prepared  = source ? resources->Prepared().Resolve(*source)
+                            : None<ref<resource_registry::PreparedTexture>>();
     if (! prepared)
         return failure("final frame texture unavailable"_str, FrameCaptureErrorKind::NotReady);
     auto active = (*prepared)->ActiveTexture();
@@ -627,7 +628,7 @@ auto VulkanRender::Impl::readFrameCapture() -> FrameCaptureResult {
     if (size > u64(256 * 1024 * 1024))
         return failure("frame capture exceeds 256 MiB"_str, FrameCaptureErrorKind::InvalidInput);
 
-    auto&              queue   = m_rendering_resources.resources.TextureContext();
+    auto&              queue   = resources->TextureContext();
     auto               session = queue.session();
     VkBufferCreateInfo info { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
     info.size  = size.to_primitive();
@@ -695,8 +696,9 @@ void VulkanRender::Impl::closeOutput() {
         m_frame && (m_frame->receipt().submitted() || m_frame->receipt().uncertain());
     if (m_frame && ! submitted) m_frame->cancel();
     if (m_output && m_output->window_image && ! submitted && ! m_session->lost()) {
-        auto& queue   = m_rendering_resources.resources.TextureContext();
-        auto  started = queue.Begin();
+        auto  resources = m_rendering_resources.Resources();
+        auto& queue     = resources->TextureContext();
+        auto  started   = queue.Begin();
         if (started.is_err()) rstd::panic("cannot drain acquired window frame");
         auto work     = started.unwrap();
         auto attached = queue.AttachWait(
@@ -744,7 +746,7 @@ bool VulkanRender::framePending() const {
 bool VulkanRender::maintainResources() {
     if (! pImpl->m_inited) return false;
     auto memory = dyn<MemoryBudgetSource>::from_ref(*pImpl->m_device);
-    return pImpl->m_rendering_resources.resources.Collect(memory.as_ref());
+    return pImpl->m_rendering_resources.Resources()->Collect(memory.as_ref());
 }
 bool VulkanRender::frameSubmitted() const { return pImpl->m_frame_submitted; }
 
@@ -758,10 +760,14 @@ void VulkanRender::requestFrameCapture(FrameCaptureCallback callback) {
 }
 
 void VulkanRender::cancelFrameCapture() {
-    if (! pImpl->m_capture_callback) return;
+    failFrameCapture({ FrameCaptureErrorKind::Cancelled, "frame capture cancelled"_Str });
+}
+
+bool VulkanRender::failFrameCapture(FrameCaptureError error) {
+    if (! pImpl->m_capture_callback) return false;
     auto callback = pImpl->m_capture_callback.take().unwrap();
-    callback->call_once(
-        Err(FrameCaptureError { FrameCaptureErrorKind::Cancelled, "frame capture cancelled"_Str }));
+    callback->call_once(Err(rstd::move(error)));
+    return true;
 }
 
 auto VulkanRender::Impl::preparationReady() -> Result<PrepareOutcome, RenderPrepareError> {
@@ -790,7 +796,7 @@ auto VulkanRender::renderedTarget(ref<str> name)
     -> Result<vrento::Preparation<vrento::texture::TextureViewRef>, RenderPrepareError> {
     auto definition = pImpl->m_scene_render_state.textureResource(name);
     if (! definition) return Err(RenderPrepareError::State(PrepareStateError::NoTarget));
-    auto result = pImpl->m_rendering_resources.resources.RenderedTarget(*definition);
+    auto result = pImpl->m_rendering_resources.Resources()->RenderedTarget(*definition);
     if (result.is_err())
         return Err(RenderPrepareError::Resources(ResourcePrepareOperation::Target,
                                                  rstd::move(result).unwrap_err()));
@@ -881,8 +887,8 @@ auto VulkanRender::diagnostics() const -> RenderDiagnostics {
         value.renderer    = pImpl->m_renderer->statistics();
         value.pipelines   = pImpl->m_renderer->session().graphics_resources().pipelines.stats();
     }
-    value.preparation = pImpl->m_rendering_resources.resources.PrepareStatus().clone();
-    value.resources   = pImpl->m_rendering_resources.resources.Statistics();
+    value.preparation = pImpl->m_rendering_resources.Resources()->PrepareStatus().clone();
+    value.resources   = pImpl->m_rendering_resources.Resources()->Statistics();
     value.frame_error = pImpl->m_last_frame_error.clone();
     if (pImpl->m_frame) {
         value.frame       = Some(pImpl->m_frame->state());
@@ -894,7 +900,7 @@ Vec<PreparedPassDiagnostic> VulkanRender::preparedPassDiagnostics() const {
     return pImpl->preparedPassDiagnostics();
 }
 void VulkanRender::evictUnusedMeshes() {
-    if (pImpl->m_inited) pImpl->m_rendering_resources.resources.EvictUnusedBuffers();
+    if (pImpl->m_inited) pImpl->m_rendering_resources.Resources()->EvictUnusedBuffers();
 };
 void VulkanRender::UpdateCameraFillMode(Scene& scene, owe::FillMode fill) {
     pImpl->UpdateCameraFillMode(scene, fill);
@@ -1013,14 +1019,15 @@ bool VulkanRender::Impl::init(RenderInitInfo info, SceneLoadBenchRecorderView lo
     {
         auto device_span = SceneLoadSpan(load_bench, &SceneLoadProbeIds::vulkan_device);
         m_extent         = m_device->out_extent();
-        auto initialized = m_rendering_resources.resources.TryInitialize(*m_session);
+        auto initialized = m_rendering_resources.Resources()->TryInitialize(*m_session);
         if (initialized.is_err()) {
             rstd_error("resource registry init failed: {}",
                        DescribeNativeFailure(initialized.as_ref().unwrap_err()));
             return false;
         }
         if (info.pipeline_preparation == vrento::vulkan::PipelinePreparationMode::Deferred &&
-            m_rendering_resources.resources.SetPipelinePreparationMode(info.pipeline_preparation)
+            m_rendering_resources.Resources()
+                ->SetPipelinePreparationMode(info.pipeline_preparation)
                 .is_err())
             return false;
 #if __is_target_os(macos)
@@ -1035,7 +1042,7 @@ bool VulkanRender::Impl::init(RenderInitInfo info, SceneLoadBenchRecorderView lo
             owe::video::WavsenTextureFactory(
                 *m_session, { rstd::move(info.video_hwdec), rstd::move(info.video_render_node) }));
         auto registered =
-            m_rendering_resources.resources.SetTextureProducerFactory(rstd::move(provider));
+            m_rendering_resources.Resources()->SetTextureProducerFactory(rstd::move(provider));
         if (registered.is_err()) {
             rstd_error("video producer registration failed: {}",
                        DescribeNativeFailure(registered.as_ref().unwrap_err()));
@@ -1084,9 +1091,9 @@ bool VulkanRender::Impl::init(RenderInitInfo info, SceneLoadBenchRecorderView lo
         } else {
             auto output =
                 ! info.offscreen_export
-                    ? m_rendering_resources.resources.TryCreateHeadlessSurface(extent.width,
-                                                                               extent.height)
-                    : m_rendering_resources.resources.TryCreateLocalSwapchain(
+                    ? m_rendering_resources.Resources()->TryCreateHeadlessSurface(extent.width,
+                                                                                  extent.height)
+                    : m_rendering_resources.Resources()->TryCreateLocalSwapchain(
                           *m_device,
                           extent.width,
                           extent.height,
@@ -1129,7 +1136,7 @@ void VulkanRender::Impl::destroy() {
     if (m_device && m_device->handle()) {
         closeOutput();
         if (m_renderer) m_renderer->clear();
-        m_rendering_resources.resources.AbortPreparePlan();
+        m_rendering_resources.Resources()->AbortPreparePlan();
 
         // res
         m_scene_render_state.clearBindings();
@@ -1137,7 +1144,7 @@ void VulkanRender::Impl::destroy() {
         m_graphics = None();
         ReleaseCompletedRetiredResources(*m_device, m_rendering_resources);
         m_scene_render_state.clear();
-        m_rendering_resources.resources.Reset();
+        m_rendering_resources.Resources()->Reset();
     }
     m_sem_swap_finish_per_image.clear();
     DestroyRenderingResource(m_rendering_resources);
@@ -1155,7 +1162,8 @@ bool VulkanRender::Impl::CreateRenderingResource() {
         m_sem_swap_finish_per_image.clear();
         for (usize i {}; i < m_device->swapchain().images().len(); ++i) {
             auto semaphore = Arc<vvk::Semaphore>::make();
-            VVK_CHECK_BOOL_RE(m_device->handle().CreateSemaphore(info, *semaphore));
+            VVK_CHECK_BOOL_RE(
+                m_device->handle().CreateSemaphore(info, *semaphore.get_mut().unwrap()));
             m_sem_swap_finish_per_image.push(rstd::move(semaphore));
         }
     }
@@ -1169,7 +1177,7 @@ auto VulkanRender::Impl::waitForPreparedUploads(RenderingResources& rr)
     -> Result<empty, vrento::texture::Error> {
     auto wait_span =
         SceneLoadSpan(m_pending_load_bench, &SceneLoadProbeIds::render_texture_upload_wait);
-    auto waited = rr.resources.TryWaitForUploads(vk_wait_time);
+    auto waited = rr.Resources()->TryWaitForUploads(vk_wait_time);
     if (waited.is_err()) return waited;
     m_pending_load_bench = {};
     return Ok(empty {});
@@ -1207,8 +1215,8 @@ void VulkanRender::Impl::drawFrameSwapchain(Scene& scene) {
         auto           acquired = m_device->handle().AcquireNextImageKHR(
             *m_device->swapchain().handle(), vk_wait_time, **owner->acquire, {}, &image_index);
         if (acquired != VK_SUCCESS && acquired != VK_SUBOPTIMAL_KHR) return;
-        owner->signal     = m_sem_swap_finish_per_image[usize(image_index)].clone();
-        const auto serial = m_next_surface_acquire_serial++;
+        owner.get_mut().unwrap()->signal = m_sem_swap_finish_per_image[usize(image_index)].clone();
+        const auto serial                = m_next_surface_acquire_serial++;
         if (serial == u64()) rstd::panic("window acquisition serial exhausted");
         FrameSurfaceLease lease {
             .identity             = { u64(1), u32(image_index), serial },
@@ -1321,20 +1329,20 @@ void VulkanRender::Impl::UpdateCameraFillMode(owe::Scene& scene, owe::FillMode f
 
 void VulkanRender::Impl::clearLastRenderGraph(RenderGraphResourceRetention retention) {
     if (m_renderer) m_renderer->clear();
-    m_rendering_resources.resources.AbortPreparePlan();
+    m_rendering_resources.Resources()->AbortPreparePlan();
     m_scene_render_state.clearBindings();
     m_texture_output.clear();
     m_graphics = None();
     ReleaseCompletedRetiredResources(*m_device, m_rendering_resources);
     m_scene_render_state.clear();
-    m_rendering_resources.resources.ClearPreparedGraphics();
+    m_rendering_resources.Resources()->ClearPreparedGraphics();
     // The next plan can import an output that was write-only in the old graph.
     // CommitPreparePlan retires textures absent from that plan.
     if (retention == RenderGraphResourceRetention::ReleaseSceneTextures) {
         m_uniform_preparations.clear();
-        m_rendering_resources.resources.ClearTextures();
+        m_rendering_resources.Resources()->ClearTextures();
     }
-    m_rendering_resources.resources.EvictUnusedBuffers();
+    m_rendering_resources.Resources()->EvictUnusedBuffers();
 }
 
 void VulkanRender::Impl::configureRenderTargets(Scene& scene) {
@@ -1354,8 +1362,7 @@ auto VulkanRender::Impl::prepareSceneRenderState(Scene&                         
                                                  SceneLoadBenchRecorderView     load_bench)
     -> Result<PrepareOutcome, RenderPrepareError> {
     // Prepared refresh replaces binding owners before recreating equivalent bindings.
-    [[maybe_unused]] auto audio_demand_reconciliation =
-        scene.AudioDemandMut()->BeginReconciliation();
+    [[maybe_unused]] auto audio_demand_reconciliation = scene.AudioDemand()->BeginReconciliation();
     if (sections == resource::ResourcePlanTextures && ! m_graphics)
         return Err(RenderPrepareError::State(PrepareStateError::MissingGraphics));
     if (resource::ResourcePlanIncludes(sections, resource::ResourcePlanBuffers) !=
@@ -1369,7 +1376,7 @@ auto VulkanRender::Impl::prepareSceneRenderState(Scene&                         
     auto buffers  = dyn<resource::BufferContentProvider>::from_ref(declarations);
     auto started  = [&] {
         auto span = SceneLoadSpan(load_bench, &SceneLoadProbeIds::render_resources_prepare);
-        return m_rendering_resources.resources.BeginPreparePlan(
+        return m_rendering_resources.Resources()->BeginPreparePlan(
             m_scene_render_state.resourcePlan(),
             resource_registry::ResourceContentProviders { .texture = Some(content),
                                                           .buffer  = Some(buffers.as_mut_ref()) },
@@ -1392,7 +1399,7 @@ auto VulkanRender::Impl::prepareSceneRenderState(Scene&                         
 bool VulkanRender::Impl::sceneRenderReady() const {
     if (! m_scene_render_state.valid() || ! m_graphics || ! m_renderer || ! m_renderer->ready() ||
         m_renderer->status().kind != vrento::vulkan::CompileKind::Graph ||
-        m_rendering_resources.resources.PrepareStatus().state !=
+        m_rendering_resources.Resources()->PrepareStatus().state !=
             resource_registry::ResourcePrepareState::Committed)
         return false;
     auto compiled = m_renderer->compiled();
@@ -1400,7 +1407,7 @@ bool VulkanRender::Impl::sceneRenderReady() const {
 }
 void VulkanRender::Impl::abortSceneRenderPreparation() {
     m_renderer->cancel_compile();
-    m_rendering_resources.resources.AbortPreparePlan();
+    m_rendering_resources.Resources()->AbortPreparePlan();
 }
 auto VulkanRender::Impl::continueSceneRenderPreparation(Scene&                     scene,
                                                         SceneLoadBenchRecorderView bench)
@@ -1410,15 +1417,15 @@ auto VulkanRender::Impl::continueSceneRenderPreparation(Scene&                  
         auto span = SceneLoadSpan(bench, &SceneLoadProbeIds::render_renderer_compile);
         return SceneCompileProgress(m_renderer->continue_compile(m_renderer->status().id));
     }
-    auto&       resources   = m_rendering_resources.resources;
-    const auto& transaction = resources.PrepareStatus();
+    auto transaction = m_rendering_resources.Resources()->PrepareStatus().clone();
     if (transaction.state != resource_registry::ResourcePrepareState::Preparing)
         return Err(RenderPrepareError::State(PrepareStateError::NoTransaction));
     SnapshotTexturePrepareObserver observer(bench);
     auto observed = dyn<resource::TexturePrepareObserver>::from_ref(observer);
     auto progress = [&] {
         auto span = SceneLoadSpan(bench, &SceneLoadProbeIds::render_resources_prepare);
-        return resources.ContinuePreparePlan(transaction.id, Some(observed.as_mut_ref()));
+        return m_rendering_resources.Resources()->ContinuePreparePlan(transaction.id,
+                                                                      Some(observed.as_mut_ref()));
     }();
     if (progress.is_err())
         return Err(RenderPrepareError::Resources(ResourcePrepareOperation::Continue,
@@ -1427,8 +1434,9 @@ auto VulkanRender::Impl::continueSceneRenderPreparation(Scene&                  
         return Ok(Progress::BatchReady);
     if (transaction.sections == resource::ResourcePlanTextures) return Ok(Progress::Complete);
     {
-        auto span   = SceneLoadSpan(bench, &SceneLoadProbeIds::render_graphics_prepare);
-        auto shared = m_scene_render_state.sharedBuffers(resources.Prepared());
+        auto span = SceneLoadSpan(bench, &SceneLoadProbeIds::render_graphics_prepare);
+        auto shared =
+            m_scene_render_state.sharedBuffers(m_rendering_resources.Resources()->Prepared());
         if (shared.is_err())
             return Err(RenderPrepareError::Resources(ResourcePrepareOperation::SharedBuffers,
                                                      rstd::move(shared).unwrap_err()));
@@ -1467,7 +1475,7 @@ auto VulkanRender::Impl::finishSceneRenderPreparation(
     Scene& scene, Result<SceneRenderPreparationProgress, RenderPrepareError> status,
     SceneLoadBenchRecorderView load_bench) -> Result<PrepareOutcome, RenderPrepareError> {
     auto fail = [&](RenderPrepareError error) -> Result<PrepareOutcome, RenderPrepareError> {
-        error.context.resource_transaction = m_rendering_resources.resources.PrepareStatus().id;
+        error.context.resource_transaction = m_rendering_resources.Resources()->PrepareStatus().id;
         if (error.is_Compile()) error.context.compilation = m_renderer->status().id;
         error.context.scope = m_scene_render_state.inputGraph().scope();
         abortSceneRenderPreparation();
@@ -1477,9 +1485,11 @@ auto VulkanRender::Impl::finishSceneRenderPreparation(
         status = continueSceneRenderPreparation(scene, load_bench);
     if (status.is_err()) return fail(rstd::move(status).unwrap_err());
     if (*status == SceneRenderPreparationProgress::Pending) return Ok(PrepareOutcome::Pending);
-    auto  upload_span = SceneLoadSpan(load_bench, &SceneLoadProbeIds::render_upload_submit);
-    auto& resources   = m_rendering_resources.resources;
-    auto  committed   = resources.CommitPreparePlan(resources.PrepareStatus().id);
+    auto upload_span = SceneLoadSpan(load_bench, &SceneLoadProbeIds::render_upload_submit);
+    auto committed   = [&] {
+        auto resources = m_rendering_resources.Resources();
+        return resources->CommitPreparePlan(resources->PrepareStatus().id);
+    }();
     if (committed.is_err())
         return fail(RenderPrepareError::Resources(ResourcePrepareOperation::Commit,
                                                   rstd::move(committed).unwrap_err()));
@@ -1507,7 +1517,7 @@ auto VulkanRender::Impl::installSceneRenderState(Scene& scene, vulkan::SceneRend
         m_scene_render_state.clearBindings();
         m_texture_output.clear();
         m_graphics = None();
-        m_rendering_resources.resources.ClearPreparedGraphics();
+        m_rendering_resources.Resources()->ClearPreparedGraphics();
         m_scene_render_state = rstd::move(next);
         m_texture_output     = m_scene_render_state.createOutput();
     }

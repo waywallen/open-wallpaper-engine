@@ -1,6 +1,7 @@
 module wescene.scene_loader;
 import wescene.pkg_fs;
 import owe.user_property;
+import wescene.media;
 import rstd.log;
 using namespace rstd::prelude;
 using namespace rstd::literals;
@@ -46,10 +47,11 @@ void MergeProjectUserProperties(ref<Path> project_dir, rstd::json::Map& out) {
 
     (*object)->iter().for_each([&](auto entry) {
         auto [entry_key, entry_value] = entry;
-        const auto  raw_key           = entry_key->as_str();
-        const auto& value             = *entry_value;
-        auto        key               = CanonicalSceneUserPropertyKey(raw_key);
-        auto        current           = out.get(key);
+        const auto raw_key            = entry_key->as_str();
+        if (raw_key.starts_with(MediaShortcutPrefix)) return;
+        const auto& value      = *entry_value;
+        auto        key        = CanonicalSceneUserPropertyKey(raw_key);
+        auto        current    = out.get(key);
         auto        descriptor = current.is_some() ? MergeUserPropertyDescriptor(value, **current)
                                                    : MakeUserPropertyDescriptor(value.clone());
         out.insert(::alloc::string::String::make(key), rstd::move(descriptor));
@@ -159,7 +161,8 @@ auto LoadScene(SceneLoadRequest request, mut_ref<wavsen::audio::SoundManager> so
           .image_ready         = rstd::move(request.image_ready),
           .sound_unmount       = rstd::move(request.sound_unmount),
           .sound_mount         = rstd::move(request.sound_mount),
-          .texture_memory      = rstd::move(request.texture_memory) });
+          .texture_memory      = rstd::move(request.texture_memory),
+          .shadows             = request.shadows });
     if (parsed.is_err()) {
         auto error = parsed.unwrap_err();
         return Err(

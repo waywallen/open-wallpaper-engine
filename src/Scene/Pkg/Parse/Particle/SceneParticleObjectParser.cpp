@@ -174,29 +174,29 @@ Vec<float> ReadParticleOverride(const wpscene::ParticleInstanceoverride& state, 
 }
 
 struct ParticleOverrideControl {
-    Arc<wpscene::ParticleInstanceoverride> state;
-    String                                 field;
+    SceneRef<wpscene::ParticleInstanceoverride> state;
+    String                                      field;
 
-    void Apply(slice<float> values) { ApplyParticleOverride(*state, field.as_str(), values); }
+    void Apply(slice<float> values) const { ApplyParticleOverride(*state, field.as_str(), values); }
 };
 
 struct ParticleNodeControl {
-    Arc<wpscene::ParticleInstanceoverride> state;
-    Arc<ParticlePlaybackState>             playback;
+    SceneRef<wpscene::ParticleInstanceoverride> state;
+    Arc<ParticlePlaybackState>                  playback;
 
     Vec<float> Get(ref<str> field) const { return ReadParticleOverride(*state, field); }
-    void       Apply(ref<str> field, slice<float> values) {
+    void       Apply(ref<str> field, slice<float> values) const {
         ApplyParticleOverride(*state, field, values);
     }
-    void Play() {
+    void Play() const {
         playback->playing.store(true, rstd::sync::atomic::Ordering::Release);
         playback->reset_sequence.fetch_add(u32(1), rstd::sync::atomic::Ordering::AcqRel);
     }
-    void Stop() {
+    void Stop() const {
         playback->playing.store(false, rstd::sync::atomic::Ordering::Release);
         playback->reset_sequence.fetch_add(u32(1), rstd::sync::atomic::Ordering::AcqRel);
     }
-    void Pause() { playback->playing.store(false, rstd::sync::atomic::Ordering::Release); }
+    void Pause() const { playback->playing.store(false, rstd::sync::atomic::Ordering::Release); }
     bool IsPlaying() const { return playback->playing.load(rstd::sync::atomic::Ordering::Acquire); }
     void Emit(u32 count) const {
         auto pending = playback->pending_emit_count.load(rstd::sync::atomic::Ordering::Relaxed);
@@ -341,12 +341,12 @@ ParticleSubSystem::SpawnType ParseSpawnType(ref<str> str) {
 };
 
 struct ParticleChildPtr {
-    wpscene::ParticleChild*                        child { nullptr };
-    SceneNode*                                     node_parent { nullptr };
-    ParticleSubSystem*                             particle_parent { nullptr };
-    Option<Arc<ParticlePlaybackState>>             playback;
-    Option<Arc<wpscene::ParticleInstanceoverride>> instance_override;
-    bool                                           parent_world_space { false };
+    wpscene::ParticleChild*                             child { nullptr };
+    SceneNode*                                          node_parent { nullptr };
+    ParticleSubSystem*                                  particle_parent { nullptr };
+    Option<Arc<ParticlePlaybackState>>                  playback;
+    Option<SceneRef<wpscene::ParticleInstanceoverride>> instance_override;
+    bool                                                parent_world_space { false };
 
     // Effective world scale at node_parent. Particle child origins are
     // pre-divided by this so the shader's MVP scale recovers the authored
@@ -354,7 +354,7 @@ struct ParticleChildPtr {
     Eigen::Vector3f world_scale { 1.f, 1.f, 1.f };
 };
 
-void SetParticleUniformConfig(ParticleObjectParseOutput& output, const Arc<SceneNode>& node,
+void SetParticleUniformConfig(ParticleObjectParseOutput& output, const SceneRef<SceneNode>& node,
                               UniformNodeConfigDraft config) {
     config.configured = true;
     for (auto& entry : output.uniform_configs) {
@@ -384,8 +384,8 @@ void BuildParticleObjectNode(ParticleObjectParseServices& services,
         float                        probability { 1.0f };
     };
 
-    Option<Arc<SceneNode>> spNodeOpt;
-    ChildData              child_data;
+    Option<SceneRef<SceneNode>> spNodeOpt;
+    ChildData                   child_data;
 
     const bool is_child     = child_ptr.child != nullptr;
     auto&      particle_obj = is_child ? child_ptr.child->obj : wppartobj.particleObj;
@@ -405,16 +405,16 @@ void BuildParticleObjectNode(ParticleObjectParseServices& services,
                 if (f32(s).abs().to_primitive() > 1e-6f) corigin[i] /= s;
             }
         }
-        spNodeOpt = Some(Arc<SceneNode>::make(corigin,
-                                              Vector3f(child_ptr.child->scale.data()),
-                                              Vector3f(child_ptr.child->angles.data()),
-                                              child_ptr.child->name.as_str()));
+        spNodeOpt = Some(SceneRef<SceneNode>::make(corigin,
+                                                   Vector3f(child_ptr.child->scale.data()),
+                                                   Vector3f(child_ptr.child->angles.data()),
+                                                   child_ptr.child->name.as_str()));
 
     } else {
-        spNodeOpt    = Some(Arc<SceneNode>::make(Vector3f(wppartobj.origin.data()),
-                                                 Vector3f(wppartobj.scale.data()),
-                                                 Vector3f(wppartobj.angles.data()),
-                                                 wppartobj.name.as_str()));
+        spNodeOpt    = Some(SceneRef<SceneNode>::make(Vector3f(wppartobj.origin.data()),
+                                                      Vector3f(wppartobj.scale.data()),
+                                                      Vector3f(wppartobj.angles.data()),
+                                                      wppartobj.name.as_str()));
         auto& spNode = *spNodeOpt;
         spNode->ID() = wppartobj.id;
         if (! wppartobj.visible) {
@@ -446,8 +446,9 @@ void BuildParticleObjectNode(ParticleObjectParseServices& services,
         return;
     }
     auto override_state =
-        is_child ? (*child_ptr.instance_override).clone()
-                 : Arc<wpscene::ParticleInstanceoverride>::make(wppartobj.instanceoverride.clone());
+        is_child
+            ? (*child_ptr.instance_override).clone()
+            : SceneRef<wpscene::ParticleInstanceoverride>::make(wppartobj.instanceoverride.clone());
     auto modifiers =
         ParticleInstanceModifiers(override_state.clone(), particle_obj.flags, ! is_child);
     const auto& override = *override_state;
@@ -507,7 +508,7 @@ void BuildParticleObjectNode(ParticleObjectParseServices& services,
 
     u32 maxcount = rstd::cmp::min(u32(20000), particle_obj.maxcount);
 
-    Option<Arc<ParticleTrailUniformState>> trail_uniform_state;
+    Option<SceneRef<ParticleTrailUniformState>> trail_uniform_state;
     if (hastrail) {
         double          in_SegmentUVTimeOffset = 0.0;
         double          in_SegmentMaxCount     = rstd::as_cast<double>(maxcount) - 1.0;
@@ -519,7 +520,7 @@ void BuildParticleObjectNode(ParticleObjectParseServices& services,
         };
         (void)shaderInfo.baseConstSvs.insert(rstd::into(G_RENDERVAR0), ShaderValue(render_var));
         if (render_rope_trail) {
-            trail_uniform_state = Some(Arc<ParticleTrailUniformState>::make(
+            trail_uniform_state = Some(SceneRef<ParticleTrailUniformState>::make(
                 ParticleTrailUniformState { .render_var = render_var }));
         }
         (void)shaderInfo.combos.insert(rstd::into(WE_CB_TRAILRENDERER), "1"_Str);
@@ -566,7 +567,7 @@ void BuildParticleObjectNode(ParticleObjectParseServices& services,
         return;
     }
     LoadConstvalue(services.construction_context, material, particle_obj.material, shaderInfo);
-    auto  spMesh             = Arc<SceneMesh>::make(true);
+    auto  spMesh             = SceneRef<SceneMesh>::make(true);
     auto& mesh               = *spMesh;
     auto  sequencemultiplier = particle_obj.sequencemultiplier;
     bool  hasSprite          = material.hasSprite;

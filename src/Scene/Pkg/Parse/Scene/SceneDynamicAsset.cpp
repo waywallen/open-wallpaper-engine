@@ -89,9 +89,9 @@ void ResolveRegisteredAssets(SceneParseContext& context) {
     }
 }
 
-Option<Arc<SceneNode>> InstantiateResolvedAsset(SceneParseContext& context, SceneNode* owner,
-                                                ref<str> asset) {
-    auto attach = [&](i32 id) -> Option<Arc<SceneNode>> {
+Option<SceneRef<SceneNode>> InstantiateResolvedAsset(SceneParseContext& context, SceneNode* owner,
+                                                     ref<str> asset) {
+    auto attach = [&](i32 id) -> Option<SceneRef<SceneNode>> {
         auto draft = context.layer_build.node_id_map.remove(id);
         if (draft.is_none() || draft->node.is_none()) return None();
         SceneNode* parent =
@@ -146,8 +146,9 @@ Option<Arc<SceneNode>> InstantiateResolvedAsset(SceneParseContext& context, Scen
     }
 }
 
-Option<Arc<SceneNode>> InstantiateRegisteredAsset(SceneParseContext& context, SceneNode* owner,
-                                                  const script::LayerAssetReference& reference) {
+Option<SceneRef<SceneNode>>
+InstantiateRegisteredAsset(SceneParseContext& context, SceneNode* owner,
+                           const script::LayerAssetReference& reference) {
     auto resolved = ResolveLayerAssetPath(context, reference);
     if (resolved.is_none()) return None();
     return InstantiateResolvedAsset(context, owner, resolved->as_str());
@@ -243,7 +244,7 @@ Option<SceneLayerNodeDraft> BuildLayerConfiguration(SceneLayerBuildContext& cont
 }
 
 auto BuildModelConfiguration(SceneLayerBuildContext& context, const Json& config, i32 id,
-                             const Arc<SceneModelData>& model) -> Option<SceneLayerNodeDraft> {
+                             const SceneRef<SceneModelData>& model) -> Option<SceneLayerNodeDraft> {
     auto&           resources = *context.layer_resources;
     auto&           scene     = *context.scene;
     array<float, 3> origin {}, angles {}, scale { 1.0f, 1.0f, 1.0f };
@@ -255,7 +256,7 @@ auto BuildModelConfiguration(SceneLayerBuildContext& context, const Json& config
     GetJsonValue(config, "scale"_str, scale, false);
     GetJsonValue(config, "perspective"_str, perspective, false);
     GetJsonValue(config, "visible"_str, visible, false);
-    auto node = Arc<SceneNode>::make(
+    auto node = SceneRef<SceneNode>::make(
         Vector3f(origin.data()), Vector3f(scale.data()), Vector3f(angles.data()), name.as_str());
     context.TrackCreatedNode(node);
     const auto node_id = scene.RegisterNode(*node);
@@ -278,7 +279,7 @@ auto BuildModelConfiguration(SceneLayerBuildContext& context, const Json& config
         // Script-authored clip positions use WE's reversed depth convention.
         built->material.SetDepthCompare(CompareOp::GreaterEqual);
         LoadConstvalue(context, built->material, *material, built->shader_info);
-        auto slot = Arc<SceneMaterial>::make(rstd::move(built->material));
+        auto slot = SceneRef<SceneMaterial>::make(rstd::move(built->material));
         RegisterMaterialBindings(scene, slot, *material, built->shader_info, None(), node_id);
         WireMaterialShaderValueScripts(context, node, slot, *material, built->shader_info);
         mesh->MaterialSlots().push(rstd::move(slot));
@@ -290,7 +291,8 @@ auto BuildModelConfiguration(SceneLayerBuildContext& context, const Json& config
 }
 
 auto InstantiateModelConfiguration(SceneParseContext& context, SceneNode* owner, const Json& config,
-                                   const Arc<SceneModelData>& model) -> Option<Arc<SceneNode>> {
+                                   const SceneRef<SceneModelData>& model)
+    -> Option<SceneRef<SceneNode>> {
     auto built = BuildModelConfiguration(context, config, context.NextSyntheticObjectId(), model);
     if (! built || ! built->node) return None();
     auto  node = (*built->node).clone();
@@ -300,8 +302,8 @@ auto InstantiateModelConfiguration(SceneParseContext& context, SceneNode* owner,
     return Some(rstd::move(node));
 }
 
-Option<Arc<SceneNode>> InstantiateLayerConfiguration(SceneParseContext& context, SceneNode* owner,
-                                                     const Json& config) {
+Option<SceneRef<SceneNode>> InstantiateLayerConfiguration(SceneParseContext& context,
+                                                          SceneNode* owner, const Json& config) {
     auto built = BuildLayerConfiguration(context, config, context.NextSyntheticObjectId());
     if (built.is_none()) return None();
     SceneNode* parent =
@@ -316,9 +318,9 @@ struct RuntimeLayerFactory {
     Scene*                                   scene;
     script::ScriptScene*                     scripts;
     HashMap<String, wpscene::ParticleObject> particles;
-    Arc<SceneLayerResources>                 resources;
+    SceneRef<SceneLayerResources>            resources;
     SceneSyntheticObjectIds                  synthetic_object_ids;
-    Arc<UniformCameraResolver>               camera_resolver;
+    SceneRef<UniformCameraResolver>          camera_resolver;
 
     auto NextObjectId() -> i32 { return synthetic_object_ids.Allocate(); }
 
@@ -351,7 +353,7 @@ struct RuntimeLayerFactory {
     }
 
     auto Commit(SceneLayerBuildContext& context, SceneNode& parent,
-                Option<SceneLayerNodeDraft> built) -> Option<Arc<SceneNode>> {
+                Option<SceneLayerNodeDraft> built) -> Option<SceneRef<SceneNode>> {
         if (built.is_none()) {
             Rollback(context, nullptr);
             return None();
@@ -405,7 +407,7 @@ struct RuntimeLayerFactory {
         return Some(rstd::move(node));
     }
 
-    auto InstantiateConfig(SceneNode* owner, const Json& config) -> Option<Arc<SceneNode>> {
+    auto InstantiateConfig(SceneNode* owner, const Json& config) -> Option<SceneRef<SceneNode>> {
         auto kind = wpscene::ClassifySceneObject(config);
         if (kind != wpscene::SceneObjectKind::Image && kind != wpscene::SceneObjectKind::Text &&
             kind != wpscene::SceneObjectKind::Particle &&
@@ -500,8 +502,8 @@ struct RuntimeLayerFactory {
         return Commit(context, *parent, rstd::move(built));
     }
 
-    auto InstantiateModel(SceneNode* owner, const Json& config, const Arc<SceneModelData>& model)
-        -> Option<Arc<SceneNode>> {
+    auto InstantiateModel(SceneNode* owner, const Json& config,
+                          const SceneRef<SceneModelData>& model) -> Option<SceneRef<SceneNode>> {
         auto vfs = scene->ExtensionMut<fs::VFS>();
         if (! vfs) return None();
         SceneLayerBuildContext context(*scene, **vfs, resources.clone());
@@ -511,7 +513,7 @@ struct RuntimeLayerFactory {
             context, *parent, BuildModelConfiguration(context, config, NextObjectId(), model));
     }
 
-    auto InstantiateImageAsset(SceneNode& parent, ref<str> asset) -> Option<Arc<SceneNode>> {
+    auto InstantiateImageAsset(SceneNode& parent, ref<str> asset) -> Option<SceneRef<SceneNode>> {
         auto vfs = scene->ExtensionMut<fs::VFS>();
         if (vfs.is_none()) return None();
         auto path = fs::ResolveAssetPath(asset);
@@ -526,7 +528,7 @@ struct RuntimeLayerFactory {
         return Commit(context, parent, TakeCreatedLayer(context, image->id));
     }
 
-    auto Instantiate(SceneNode& parent, ref<str> asset) -> Option<Arc<SceneNode>> {
+    auto Instantiate(SceneNode& parent, ref<str> asset) -> Option<SceneRef<SceneNode>> {
         if (AssetEndsWith(asset, ".ogg"_str)) {
             auto vfs = scene->ExtensionMut<fs::VFS>();
             if (vfs.is_none()) return None();
@@ -611,7 +613,7 @@ struct RuntimeLayerFactory {
     }
 
     auto operator()(SceneNode* owner, script::LayerAssetReference request)
-        -> Option<Arc<SceneNode>> {
+        -> Option<SceneRef<SceneNode>> {
         SceneNode* parent =
             owner && owner->Parent() ? owner->Parent() : scene->RootMut().as_raw_ptr();
         auto node = Instantiate(*parent, request.path);
@@ -622,12 +624,12 @@ struct RuntimeLayerFactory {
     }
 };
 
-void InstallRuntimeLayerFactory(SceneParseContext&                context,
-                                const Arc<UniformCameraResolver>& camera_resolver) {
+void InstallRuntimeLayerFactory(SceneParseContext&                     context,
+                                const SceneRef<UniformCameraResolver>& camera_resolver) {
     auto& scene   = *context.scene;
     auto  scripts = scene.ExtensionMut<script::ScriptScene>();
     if (scripts.is_none()) return;
-    auto factory = Arc<RuntimeLayerFactory>::make(RuntimeLayerFactory {
+    auto factory = SceneRef<RuntimeLayerFactory>::make(RuntimeLayerFactory {
         .scene                = rstd::addressof(scene),
         .scripts              = rstd::addressof(**scripts),
         .particles            = rstd::move(context.dynamic_particle_prototypes),
@@ -640,7 +642,7 @@ void InstallRuntimeLayerFactory(SceneParseContext&                context,
             factory->RemoveNode(node);
         }));
     (**scripts).runtime().SetLayerFactory(script::JsRuntime::LayerFactory::make(
-        [factory = factory.clone()](SceneNode* owner, script::LayerAssetReference request) mutable {
+        [factory = factory.clone()](SceneNode* owner, script::LayerAssetReference request) {
             return factory->operator()(owner, request);
         }));
     (**scripts).runtime().SetLayerConfigFactory(script::JsRuntime::LayerConfigFactory::make(
@@ -648,7 +650,8 @@ void InstallRuntimeLayerFactory(SceneParseContext&                context,
             return factory->InstantiateConfig(owner, config);
         }));
     (**scripts).runtime().SetModelLayerFactory(script::JsRuntime::ModelLayerFactory::make(
-        [factory = rstd::move(factory)](SceneNode* owner, Json config, Arc<SceneModelData> model) {
+        [factory =
+             rstd::move(factory)](SceneNode* owner, Json config, SceneRef<SceneModelData> model) {
             return factory->InstantiateModel(owner, config, model);
         }));
 }

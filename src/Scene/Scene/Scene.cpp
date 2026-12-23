@@ -32,7 +32,7 @@ struct AudioResponseDemand::State {
         Option<Callback> callback;
     };
 
-    Mutex<Fields> fields { Fields {} };
+    mutable Mutex<Fields> fields { Fields {} };
 };
 
 struct AudioResponseDemand::Lease {
@@ -51,7 +51,7 @@ struct AudioResponseDemand::Lease {
     void KeepAlive() const {}
 };
 
-void AudioResponseDemand::Update(State& state, i32 delta) {
+void AudioResponseDemand::Update(const State& state, i32 delta) {
     Option<Callback> callback;
     bool             active = false;
     {
@@ -95,7 +95,7 @@ void AudioResponseDemand::ReconciliationScope::Finish() {
     if (state.is_some()) AudioResponseDemand::EndReconciliation(**state);
 }
 
-void AudioResponseDemand::BeginReconciliation(State& state) {
+void AudioResponseDemand::BeginReconciliation(const State& state) {
     auto fields = state.fields.lock().unwrap_unchecked();
     if (fields->reconciliation_depth == usize()) {
         fields->reconciliation_start_active     = fields->enabled && fields->leases != usize();
@@ -104,7 +104,7 @@ void AudioResponseDemand::BeginReconciliation(State& state) {
     fields->reconciliation_depth += usize(1);
 }
 
-void AudioResponseDemand::EndReconciliation(State& state) {
+void AudioResponseDemand::EndReconciliation(const State& state) {
     Option<Callback> callback;
     bool             active = false;
     {
@@ -123,16 +123,16 @@ void AudioResponseDemand::EndReconciliation(State& state) {
     if (callback.is_some()) (*callback)->operator()(active);
 }
 
-auto AudioResponseDemand::Acquire() -> Box<dyn<UniformBindingLease>> {
+auto AudioResponseDemand::Acquire() const -> Box<dyn<UniformBindingLease>> {
     Update(*m_state, i32(1));
     return Box<dyn<UniformBindingLease>>::make(Lease(m_state.downgrade()));
 }
 
-auto AudioResponseDemand::BeginReconciliation() -> ReconciliationScope {
+auto AudioResponseDemand::BeginReconciliation() const -> ReconciliationScope {
     return ReconciliationScope(m_state.clone());
 }
 
-void AudioResponseDemand::SetCallback(Option<Callback> callback) {
+void AudioResponseDemand::SetCallback(Option<Callback> callback) const {
     bool             active;
     Option<Callback> notify;
     {
@@ -148,7 +148,7 @@ void AudioResponseDemand::SetCallback(Option<Callback> callback) {
     if (notify.is_some()) (*notify)->operator()(active);
 }
 
-void AudioResponseDemand::SetEnabled(bool enabled) {
+void AudioResponseDemand::SetEnabled(bool enabled) const {
     Option<Callback> callback;
     bool             active;
     {
@@ -879,8 +879,6 @@ void RenderSceneSnapshot::Rebuild(Scene& scene, RenderSceneVersion version) {
         m_shadow_casters.push(RenderShadowCasterRecord {
             .render_item = id,
             .material    = (*view->material->shadow_variant).clone(),
-            .instance_count =
-                rstd::as_cast<u32>(m_shadow_definitions.first().unwrap()->viewports.len()),
         });
     }
 
@@ -1168,7 +1166,7 @@ auto SceneAnimationPlayback::Sample() const -> SceneAnimationSample {
     return { .current = frame, .end = end, .wraps = m_loop && m_clip->WrapLoop() };
 }
 
-void SceneAnimationSet::Register(Arc<SceneAnimationPlayback> playback) {
+void SceneAnimationSet::Register(SceneRef<SceneAnimationPlayback> playback) {
     bool found = false;
     for (const auto& value : m_players) found = found || value.as_ptr() == playback.as_ptr();
     if (found) return;
@@ -1177,18 +1175,18 @@ void SceneAnimationSet::Register(Arc<SceneAnimationPlayback> playback) {
     m_players.push(rstd::move(playback));
 }
 
-void SceneAnimationSet::Register(String property, Arc<SceneAnimationPlayback> playback) {
+void SceneAnimationSet::Register(String property, SceneRef<SceneAnimationPlayback> playback) {
     Register(playback.clone());
     (void)m_properties.insert(rstd::move(property), rstd::move(playback));
 }
 
 auto SceneAnimationSet::ForProperty(ref<str> property) const
-    -> Option<Arc<SceneAnimationPlayback>> {
+    -> Option<SceneRef<SceneAnimationPlayback>> {
     auto playback = m_properties.get(property);
     return playback.is_some() ? Some((**playback).clone()) : None();
 }
 
-auto SceneAnimationSet::Named(ref<str> name) const -> Option<Arc<SceneAnimationPlayback>> {
+auto SceneAnimationSet::Named(ref<str> name) const -> Option<SceneRef<SceneAnimationPlayback>> {
     auto playback = m_names.get(name);
     return playback.is_some() ? Some((**playback).clone()) : None();
 }
@@ -1203,8 +1201,8 @@ auto SceneAnimationLayer::FieldAnimation(ref<str> field) const -> Option<SceneAn
 }
 
 auto SceneAnimationLayer::NamedAnimation(ref<str> name) const
-    -> Option<Arc<SceneAnimationPlayback>> {
-    Option<Arc<SceneAnimationPlayback>> result;
+    -> Option<SceneRef<SceneAnimationPlayback>> {
+    Option<SceneRef<SceneAnimationPlayback>> result;
     m_fields.iter().for_each([&](auto entry) {
         auto [field, track] = entry;
         (void)field;
@@ -1233,11 +1231,11 @@ void SceneAnimationSet::Advance(SceneNode& owner, double runtime,
     }
 }
 
-void SceneNode::RegisterAnimation(Arc<SceneAnimationPlayback> playback) {
+void SceneNode::RegisterAnimation(SceneRef<SceneAnimationPlayback> playback) {
     m_animations.Register(rstd::move(playback));
 }
 
-void SceneNode::BindFieldAnimation(String field, Arc<SceneAnimationPlayback> playback) {
+void SceneNode::BindFieldAnimation(String field, SceneRef<SceneAnimationPlayback> playback) {
     m_animations.Register(rstd::move(field), rstd::move(playback));
 }
 
@@ -1284,7 +1282,7 @@ void SceneNode::SetAlphaAnimation(SceneAnimationTrack track) {
                       m_base_alpha);
 }
 
-auto SceneNode::FieldAnimation(ref<str> field) const -> Option<Arc<SceneAnimationPlayback>> {
+auto SceneNode::FieldAnimation(ref<str> field) const -> Option<SceneRef<SceneAnimationPlayback>> {
     return m_animations.ForProperty(field);
 }
 
@@ -1295,22 +1293,22 @@ bool SceneNode::HasFieldAnimationTrack(ref<str> field) const {
     return false;
 }
 
-auto SceneNode::NamedAnimation(ref<str> name) const -> Option<Arc<SceneAnimationPlayback>> {
+auto SceneNode::NamedAnimation(ref<str> name) const -> Option<SceneRef<SceneAnimationPlayback>> {
     return m_animations.Named(name);
 }
 
-void SceneNode::RegisterAnimationLayer(Arc<SceneAnimationLayer> layer) {
+void SceneNode::RegisterAnimationLayer(SceneRef<SceneAnimationLayer> layer) {
     m_animation_layers.push(rstd::move(layer));
 }
 
-auto SceneNode::AnimationLayer(ref<str> name) const -> Option<Arc<SceneAnimationLayer>> {
-    Option<Arc<SceneAnimationLayer>> result;
+auto SceneNode::AnimationLayer(ref<str> name) const -> Option<SceneRef<SceneAnimationLayer>> {
+    Option<SceneRef<SceneAnimationLayer>> result;
     for (const auto& layer : m_animation_layers)
         if (layer->Name() == name) result = Some(layer.clone());
     return result;
 }
 
-auto SceneNode::AnimationLayer(usize index) const -> Option<Arc<SceneAnimationLayer>> {
+auto SceneNode::AnimationLayer(usize index) const -> Option<SceneRef<SceneAnimationLayer>> {
     return index < m_animation_layers.len() ? Some(m_animation_layers[index].clone()) : None();
 }
 
@@ -1389,8 +1387,7 @@ void SceneCameraPath::CaptureQueueBase() {
 void SceneCameraPath::SelectQueueClip(bool initial) {
     if (queue.is_empty()) return;
     if (queue_mode == SceneCameraPathQueueMode::Random) {
-        queue_index =
-            usize(Random::get<unsigned>(0, rstd::as_cast<unsigned>(queue.len() - usize(1))));
+        queue_index = Random::get(usize(), queue.len() - usize(1));
     } else if (initial) {
         queue_index = usize();
     } else {
@@ -1577,10 +1574,10 @@ SceneNodeId Scene::RegisterNode(SceneNode& node, Option<WallpaperLayerId> wallpa
     return node.m_identity;
 }
 
-void Scene::RegisterLayerCompanions(SceneNode& node, slice<Arc<SceneNode>> companions) {
+void Scene::RegisterLayerCompanions(SceneNode& node, slice<SceneRef<SceneNode>> companions) {
     if (companions.is_empty()) return;
-    auto                id = RegisterNode(node);
-    Vec<Arc<SceneNode>> owned;
+    auto                     id = RegisterNode(node);
+    Vec<SceneRef<SceneNode>> owned;
     owned.reserve(companions.len());
     for (const auto& companion : companions) owned.push(companion.clone());
     (void)m_layer_companions.insert(scene_id_key(id), rstd::move(owned));
@@ -1606,10 +1603,10 @@ void Scene::ProcessLayerDeletions() {
     if (m_pending_layer_deletions.is_empty()) return;
     auto pending = rstd::move(m_pending_layer_deletions);
     m_pending_layer_deletions.clear();
-    Vec<Arc<SceneNode>> detached;
-    Vec<Arc<SceneNode>> nodes;
-    HashSet<SceneNode*> visited;
-    auto                collect = [&](auto& self, const Arc<SceneNode>& node) -> void {
+    Vec<SceneRef<SceneNode>> detached;
+    Vec<SceneRef<SceneNode>> nodes;
+    HashSet<SceneNode*>      visited;
+    auto                     collect = [&](auto& self, const SceneRef<SceneNode>& node) -> void {
         if (! node || ! visited.insert(node.as_ptr().as_raw_ptr())) return;
         nodes.push(node.clone());
         auto companions = m_layer_companions.remove(scene_id_key(node->Identity()));
@@ -1643,7 +1640,7 @@ void Scene::ProcessLayerDeletions() {
         if (auto* parent = node->Parent()) (void)parent->RemoveChild(*node);
     m_render_graph_dirty = true;
     RefreshResourceIndex();
-    Vec<Arc<SceneNode>> removed;
+    Vec<SceneRef<SceneNode>> removed;
     for (auto& node : nodes) {
         if (m_resource_index.nodeId(*node).is_some()) continue;
         node->Stop();
@@ -1658,7 +1655,7 @@ void Scene::ProcessLayerDeletions() {
     }
 }
 
-bool Scene::RemoveDetachedNodeRegistrations(slice<Arc<SceneNode>> nodes) {
+bool Scene::RemoveDetachedNodeRegistrations(slice<SceneRef<SceneNode>> nodes) {
     for (const auto& node : nodes) {
         if (! node) return false;
         auto id = node->Identity();
@@ -1677,7 +1674,7 @@ bool Scene::RemoveDetachedNodeRegistrations(slice<Arc<SceneNode>> nodes) {
         }
     }
     if (removed_camera_path) TickCameraPaths();
-    m_camera_paths.retain([&](const Arc<SceneCameraPath>& path) {
+    m_camera_paths.retain([&](const SceneRef<SceneCameraPath>& path) {
         for (const auto& node : nodes)
             if (path->node == node.as_ptr().as_raw_ptr()) return false;
         return true;
@@ -1740,7 +1737,7 @@ bool Scene::RemoveDetachedNodeRegistrations(slice<Arc<SceneNode>> nodes) {
 }
 
 SceneEffectId Scene::RegisterEffect(SceneNodeId owner, SceneNodeLayer& layer,
-                                    Arc<SceneImageEffect> effect) {
+                                    SceneRef<SceneImageEffect> effect) {
     if (! effect) return {};
     if (! owner.Valid() || owner.generation != m_resource_generation) return {};
     if (! effect->id.Valid() || effect->id.generation != m_resource_generation ||
@@ -2051,7 +2048,7 @@ void Scene::RegisterTransformUpdater(Box<dyn<FnMut<void(f64)>>> updater, SceneNo
     m_transform_updaters.push({ owner, rstd::move(updater) });
 }
 
-void Scene::RegisterShaderUserBinding(String key, Arc<SceneMaterial> material, String uniform,
+void Scene::RegisterShaderUserBinding(String key, SceneRef<SceneMaterial> material, String uniform,
                                       SceneNodeId owner) {
     if (owner.Valid() && owner.generation != m_resource_generation) return;
     m_shader_user_index.Register(
@@ -2085,7 +2082,8 @@ auto Scene::MaterialTextureUserBindings(ref<str> key) const -> Vec<MaterialTextu
 namespace
 {
 
-auto MakeImagePropertyBinding(const Arc<SceneNode>& node, slice<Arc<SceneMaterial>> materials)
+auto MakeImagePropertyBinding(const SceneRef<SceneNode>&     node,
+                              slice<SceneRef<SceneMaterial>> materials)
     -> Scene::ImagePropertyBinding {
     Scene::ImagePropertyBinding binding { .node = node.clone() };
     binding.materials.reserve(materials.len());
@@ -2097,15 +2095,15 @@ auto MakeImagePropertyBinding(const Arc<SceneNode>& node, slice<Arc<SceneMateria
 
 } // namespace
 
-void Scene::RegisterImageColorUserBinding(String key, const Arc<SceneNode>& node,
-                                          slice<Arc<SceneMaterial>> materials) {
+void Scene::RegisterImageColorUserBinding(String key, const SceneRef<SceneNode>& node,
+                                          slice<SceneRef<SceneMaterial>> materials) {
     auto owner = RegisterNode(*node);
     m_image_color_user_index.Register(
         rstd::move(key), MakeImagePropertyBinding(node, materials), owner);
 }
 
-void Scene::RegisterImageAlphaUserBinding(String key, const Arc<SceneNode>& node,
-                                          slice<Arc<SceneMaterial>> materials) {
+void Scene::RegisterImageAlphaUserBinding(String key, const SceneRef<SceneNode>& node,
+                                          slice<SceneRef<SceneMaterial>> materials) {
     auto owner = RegisterNode(*node);
     m_image_alpha_user_index.Register(
         rstd::move(key), MakeImagePropertyBinding(node, materials), owner);
@@ -2135,7 +2133,7 @@ usize Scene::RemoveNodeMaterialBindings(SceneNodeId owner) {
            m_material_texture_user_index.Remove(owner) + m_image_color_user_index.Remove(owner) +
            m_image_alpha_user_index.Remove(owner);
 }
-void Scene::RegisterCamera(String name, Arc<SceneCamera> camera) {
+void Scene::RegisterCamera(String name, SceneRef<SceneCamera> camera) {
     if (m_camera_owners.contains_key(name.as_str())) {
         rstd_error("camera '{}' belongs to a scene node", name);
         return;
@@ -2144,7 +2142,7 @@ void Scene::RegisterCamera(String name, Arc<SceneCamera> camera) {
     m_camera_registry->Register(rstd::move(name), rstd::move(camera));
 }
 
-bool Scene::RegisterNodeCamera(SceneNodeId owner, String name, Arc<SceneCamera> camera) {
+bool Scene::RegisterNodeCamera(SceneNodeId owner, String name, SceneRef<SceneCamera> camera) {
     if (! owner.Valid() || owner.generation != m_resource_generation || ! camera) return false;
     auto existing_owner = m_camera_owners.get(name.as_str());
     if (m_camera_registry->Camera(name.as_str()).is_some()) {
@@ -2216,7 +2214,7 @@ auto Scene::CameraMut(ref<str> name) -> Option<mut_ref<SceneCamera>> {
     return m_camera_registry->CameraMut(name);
 }
 
-auto Scene::CameraHandle(ref<str> name) const -> Option<Arc<SceneCamera>> {
+auto Scene::CameraHandle(ref<str> name) const -> Option<SceneRef<SceneCamera>> {
     return m_camera_registry->Handle(name);
 }
 
@@ -2238,7 +2236,7 @@ auto Scene::ActiveCamera() const -> Option<ref<SceneCamera>> {
     return name.is_some() ? Camera(*name) : None();
 }
 
-auto Scene::ActiveCameraHandle() const -> Option<Arc<SceneCamera>> {
+auto Scene::ActiveCameraHandle() const -> Option<SceneRef<SceneCamera>> {
     auto name = m_camera_registry->ActiveName();
     return name.is_some() ? CameraHandle(*name) : None();
 }
@@ -2341,8 +2339,8 @@ auto SceneMaterialCustomShader::Clone() const -> SceneMaterialCustomShader {
         .value_version    = value_version,
     };
     struct PlaybackClone {
-        const SceneAnimationPlayback* source { nullptr };
-        Arc<SceneAnimationPlayback>   instance;
+        const SceneAnimationPlayback*    source { nullptr };
+        SceneRef<SceneAnimationPlayback> instance;
     };
     Vec<PlaybackClone> playbacks;
     valueAnimations.iter().for_each([&](auto entry) {
@@ -2351,7 +2349,7 @@ auto SceneMaterialCustomShader::Clone() const -> SceneMaterialCustomShader {
         if (animation->track.is_some()) {
             const auto& source_track    = **animation->track;
             const auto* source_playback = source_track.playback.as_ptr().as_raw_ptr();
-            Option<Arc<SceneAnimationPlayback>> instance;
+            Option<SceneRef<SceneAnimationPlayback>> instance;
             for (const auto& candidate : playbacks) {
                 if (candidate.source == source_playback) {
                     instance = Some(candidate.instance.clone());
@@ -2359,7 +2357,7 @@ auto SceneMaterialCustomShader::Clone() const -> SceneMaterialCustomShader {
                 }
             }
             if (instance.is_none()) {
-                auto created = Arc<SceneAnimationPlayback>::make(
+                auto created = SceneRef<SceneAnimationPlayback>::make(
                     source_track.playback->Clip(), source_track.playback->StartsPaused());
                 instance = Some(created.clone());
                 playbacks.push(
@@ -2376,7 +2374,7 @@ auto SceneMaterialCustomShader::Clone() const -> SceneMaterialCustomShader {
 }
 
 auto SceneMaterial::ShaderValueAnimation(ref<str> uniform_name) const
-    -> Option<Arc<SceneAnimationPlayback>> {
+    -> Option<SceneRef<SceneAnimationPlayback>> {
     auto animation = customShader.valueAnimations.get(uniform_name);
     if (animation.is_none() || (**animation).track.is_none()) return None();
     return Some((**(**animation).track).playback.clone());
@@ -2574,7 +2572,7 @@ bool Scene::RefreshResourceIndex() {
     return refreshed;
 }
 
-void Scene::AttachRuntimeNode(SceneNode& parent, Arc<SceneNode> node) {
+void Scene::AttachRuntimeNode(SceneNode& parent, SceneRef<SceneNode> node) {
     (void)RegisterNode(*node);
     auto*      attached    = node.as_ptr().as_raw_ptr();
     const auto first_draw  = m_resource_index.DrawItems().len();
@@ -2631,7 +2629,7 @@ bool Scene::EnsureTextureDescriptor(ref<str> key) {
     SceneTexture texture;
     texture.url     = rstd::into(key);
     texture.sample  = header->sample;
-    texture.isVideo = header->type == ImageType::VIDEO;
+    texture.isVideo = header->HasPlayback();
     if (header->isSprite) {
         texture.isSprite   = true;
         texture.spriteAnim = header->spriteAnim.clone();
@@ -2641,13 +2639,14 @@ bool Scene::EnsureTextureDescriptor(ref<str> key) {
 }
 
 auto Scene::CaptureImageSource() const -> Arc<SceneImageSource> {
-    auto source      = Arc<SceneImageSource>::make();
+    auto owner       = Arc<SceneImageSource>::make();
+    auto source      = owner.get_mut().unwrap();
     source->m_parsed = m_parsed_images.clone();
     if (m_image_parser.is_some()) source->m_parser = Some(m_image_parser->clone());
     for (const auto& [key, image] : m_runtime_images.iter()) {
         (void)source->m_runtime_images.insert(key->clone(), image->clone());
     }
-    return source;
+    return owner;
 }
 
 auto Scene::ParseImage(ref<str> name) const -> Result<Arc<Image>, ImageParseError> {
@@ -3125,6 +3124,19 @@ bool Scene::SetImageEffectRuntimeVisible(const SceneImageEffectRef& ref, bool vi
     return true;
 }
 
+bool Scene::ApplyUserPostProcessBindings(ref<str> key, const Json& property) {
+    bool changed = false;
+    for (auto& chain : m_post_processes) {
+        auto enabled =
+            ResolveSceneUserVisibilityBinding(chain->enabled_user_binding, key, property);
+        if (! enabled || chain->enabled == *enabled) continue;
+        chain->enabled = *enabled;
+        changed        = true;
+    }
+    m_render_graph_dirty |= changed;
+    return changed;
+}
+
 bool Scene::ApplyUserImageEffectVisibilityBindings(ref<str> key, const Json& property) {
     RefreshResourceIndex();
 
@@ -3199,9 +3211,11 @@ bool Scene::ApplyUserCameraPathVisibilityBindings(ref<str> key, const Json& prop
     return changed;
 }
 
-void Scene::RegisterCameraPath(Arc<SceneCameraPath> path) { m_camera_paths.push(rstd::move(path)); }
+void Scene::RegisterCameraPath(SceneRef<SceneCameraPath> path) {
+    m_camera_paths.push(rstd::move(path));
+}
 
-void Scene::RegisterCameraPathUserBinding(String key, Arc<SceneCameraPath> path) {
+void Scene::RegisterCameraPathUserBinding(String key, SceneRef<SceneCameraPath> path) {
     auto owner = path->node ? RegisterNode(*path->node) : SceneNodeId {};
     m_camera_path_user_index.Register(rstd::move(key), rstd::move(path), owner);
 }

@@ -84,15 +84,14 @@ void MakeLightFrustum(SceneMesh& mesh) {
 } // namespace
 
 void BuildVolumetricPostProcess(SceneParseContext& context, fs::VFS& vfs) {
-    auto&               scene = *context.scene;
-    Vec<Arc<SceneNode>> light_nodes;
+    auto&                    scene = *context.scene;
+    Vec<SceneRef<SceneNode>> light_nodes;
     for (const auto& light : scene.Lights()) {
         const auto& desc = light->desc();
         if (! desc.cast_volumetrics) continue;
         if ((desc.type != SceneLightType::Point && desc.type != SceneLightType::Spot) ||
-            (desc.cast_shadow &&
-             (desc.type != SceneLightType::Spot || ! light->node() ||
-              ! context.layer_resources->shadow_layout->Find(light->node()->ID())))) {
+            (desc.cast_shadow && (! light->node() || ! context.layer_resources->shadow_layout->Find(
+                                                         light->node()->ID())))) {
             rstd_warn("volumetrics: light '{}' has no supported shadow projection",
                       light->node() ? light->node()->Name() : ""_str);
             continue;
@@ -139,17 +138,17 @@ void BuildVolumetricPostProcess(SceneParseContext& context, fs::VFS& vfs) {
     auto pp                        = Box<ScenePostProcess>::make();
     pp->name                       = "__volumetrics"_Str;
     pp->single_sample_depth_target = Some(String::make(SpecTex_Default));
-    auto sphere                    = Arc<SceneMesh>::make();
+    auto sphere                    = SceneRef<SceneMesh>::make();
     MakeLightSphere(*sphere);
-    auto frustum = Arc<SceneMesh>::make();
+    auto frustum = SceneRef<SceneMesh>::make();
     MakeLightFrustum(*frustum);
 
     auto add_pass = [&](ref<str> material_file,
                         ref<str>
                             output,
                         Option<VolumetricDrawKind>
-                                                      kind,
-                        const Option<Arc<SceneNode>>& light_node) {
+                                                           kind,
+                        const Option<SceneRef<SceneNode>>& light_node) {
         auto loaded = ReadJsonFile(
             vfs, fs::Path(rstd::format("/assets/materials/util/{}", material_file).as_str()));
         wpscene::Material wpmat;
@@ -177,7 +176,14 @@ void BuildVolumetricPostProcess(SceneParseContext& context, fs::VFS& vfs) {
                 wpmat.textures[usize(3)] = "_rt_volumetricsSingle"_Str;
             }
         }
-        if (output == SpecTex_Default) wpmat.alphawriting = "disabled"_Str;
+        if (output == SpecTex_Default) {
+            wpmat.alphawriting = "disabled"_Str;
+            if (wpmat.shader == "volumetricscombine"_str) {
+                // The separable blur has no matching full-resolution depth input.
+                (void)wpmat.combos.insert("DEPTHAWARE"_Str, i32(0));
+                wpmat.textures.truncate(usize(1));
+            }
+        }
         ShaderInfo info;
         info.baseConstSvs = context.layer_resources->global_base_uniforms.clone();
         auto built        = BuildMaterial(vfs,
@@ -202,14 +208,14 @@ void BuildVolumetricPostProcess(SceneParseContext& context, fs::VFS& vfs) {
         if (kind && *kind != VolumetricDrawKind::Back &&
             ! scene.SetMaterialDepthAttachmentSource(result.material, u32(1), SpecTex_Default))
             return false;
-        auto mesh = Arc<SceneMesh>::make();
+        auto mesh = SceneRef<SceneMesh>::make();
         mesh->ChangeMeshDataFrom(kind && *kind != VolumetricDrawKind::Fullscreen
                                      ? (spot ? *frustum : *sphere)
                                      : *scene.DefaultEffectMesh());
         mesh->AddMaterial(rstd::move(result.material));
         RegisterMaterialBindings(
             scene, mesh->MaterialSlots().first_mut().unwrap().get_mut(), wpmat, result.shader_info);
-        auto node = Arc<SceneNode>::make();
+        auto node = SceneRef<SceneNode>::make();
         node->SetCamera("effect"_str);
         node->AddMesh(mesh.clone());
         if (kind)

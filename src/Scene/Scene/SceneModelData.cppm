@@ -7,7 +7,6 @@ import wescene.types;
 using namespace rstd::prelude;
 using namespace rstd::literals;
 using rstd::sync::Arc;
-using rstd::sync::Weak;
 
 export namespace owe
 {
@@ -34,12 +33,12 @@ public:
         bool   dynamic_indices {};
     };
 
-    static auto Create(Vec<SceneModelShape> shapes) -> Result<Arc<SceneModelData>, String> {
+    static auto Create(Vec<SceneModelShape> shapes) -> Result<SceneRef<SceneModelData>, String> {
         if (shapes.is_empty()) return Err("model requires at least one shape"_Str);
         bool dynamic {};
         for (const auto& shape : shapes)
             dynamic = dynamic || shape.dynamic_vertices || shape.dynamic_indices;
-        auto model = Arc<SceneModelData>::make(dynamic);
+        auto model = SceneRef<SceneModelData>::make(dynamic);
         for (auto& shape : shapes) {
             usize stride {};
             for (const auto& attr : shape.attributes)
@@ -70,13 +69,13 @@ public:
         return Ok(rstd::move(model));
     }
 
-    explicit SceneModelData(bool dynamic): m_mesh(Arc<SceneMesh>::make(dynamic)) {
+    explicit SceneModelData(bool dynamic): m_mesh(SceneRef<SceneMesh>::make(dynamic)) {
         m_mesh->SetPrimitive(MeshPrimitive::TRIANGLE);
     }
 
     auto Shapes() const -> slice<Shape> { return m_shapes.as_slice(); }
 
-    auto Instantiate() -> Arc<SceneMesh> {
+    auto Instantiate() -> SceneRef<SceneMesh> {
         auto mesh = m_mesh->CloneInstance();
         m_instances.push(mesh.downgrade());
         return mesh;
@@ -116,7 +115,7 @@ public:
             }
         }
         if (changed) {
-            m_instances.retain([](const Weak<SceneMesh>& instance) {
+            m_instances.retain([](const SceneRef<SceneMesh>::Weak& instance) {
                 auto mesh = instance.upgrade();
                 if (! mesh) return false;
                 mesh->SetDirty();
@@ -127,9 +126,9 @@ public:
     }
 
 private:
-    Arc<SceneMesh>       m_mesh;
-    Vec<Shape>           m_shapes;
-    Vec<Weak<SceneMesh>> m_instances;
+    SceneRef<SceneMesh>            m_mesh;
+    Vec<Shape>                     m_shapes;
+    Vec<SceneRef<SceneMesh>::Weak> m_instances;
 };
 
 } // namespace owe

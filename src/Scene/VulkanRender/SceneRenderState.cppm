@@ -254,19 +254,20 @@ public:
                        const vrento::vulkan::PreparedGraphicsResources& prepared,
                        SceneUniformPreparationCache&                    uniform_cache)
         -> Result<empty, RenderPrepareError> {
-        auto graphics = dyn<resource_registry::GraphicsResourcePreparer>::from_ref(rr.resources);
+        auto resources = rr.Resources();
+        auto graphics  = dyn<resource_registry::GraphicsResourcePreparer>::from_ref(*resources);
         DrawResourceContext context {
             .resources = ref<resource_registry::PreparedResourceTable>::from_raw_parts(
-                &rr.resources.Prepared()),
+                &resources->Prepared()),
             .graphics         = graphics.as_mut_ref(),
             .pipeline_layouts = ref<PipelineLayoutAssignments>::from_raw_parts(&prepared.layouts())
         };
         for (auto& entry : draws) {
             for (const auto& descriptor : entry.source->parameters().descriptor_bindings)
-                rr.resources.RemovePreparedDescriptor(descriptor.binding);
+                resources->RemovePreparedDescriptor(descriptor.binding);
             entry.source->clearResources();
             auto resolved = entry.source->resolveResources(
-                rr.resources.TextureContext().session().device(), context);
+                resources->TextureContext().session().device(), context);
             if (resolved.is_err())
                 return Err(RenderPrepareError::Draw(entry.id,
                                                     entry.source->parameters().render_item,
@@ -279,7 +280,7 @@ public:
         uniform_cache.begin(scene.ResourceGeneration());
         for (auto& entry : draws) {
             auto created = entry.source->createUniformBufferUpdates(
-                uniform_prepare.as_ref(), rr.resources.Prepared(), uniform_cache, updates);
+                uniform_prepare.as_ref(), resources->Prepared(), uniform_cache, updates);
             if (created.is_err()) {
                 uniform_cache.prune();
                 auto error = rstd::move(created).unwrap_err_unchecked();
@@ -376,7 +377,7 @@ public:
                 if (graphics && (*source)->parameters().pipeline_use) {
                     auto prepared = graphics->pipeline(*(*source)->parameters().pipeline_use);
                     if (prepared) {
-                        const auto& pipeline = **prepared;
+                        const auto& pipeline = *prepared;
                         value.pipeline_cache_key =
                             Some(vrento::vulkan::PipelineVariantKey(pipeline.cache_key));
                         value.pipeline_cache_hit            = pipeline.cache_hit;
@@ -399,7 +400,8 @@ public:
     bool update(const SceneFrame& frame, VkExtent2D extent,
                 ref<dyn<SceneTextureAnimationView>> textures, RenderingResources& rr,
                 SceneRenderUpdateProgress& progress) {
-        auto buffer_writer = dyn<resource::BufferContentWriter>::from_ref(rr.resources);
+        auto resources     = rr.Resources();
+        auto buffer_writer = dyn<resource::BufferContentWriter>::from_ref(*resources);
         SceneRenderUniformFrameContext frame_context(
             frame,
             { static_cast<float>(extent.width), static_cast<float>(extent.height) },
@@ -414,11 +416,11 @@ public:
                 return false;
             }
         }
-        auto graphics = dyn<resource_registry::GraphicsResourcePreparer>::from_ref(rr.resources);
+        auto graphics = dyn<resource_registry::GraphicsResourcePreparer>::from_ref(*resources);
         DrawUpdateContext update_context {
             .buffers   = buffer_writer.as_mut_ref(),
             .resources = ref<resource_registry::PreparedResourceTable>::from_raw_parts(
-                &rr.resources.Prepared()),
+                &resources->Prepared()),
             .graphics = graphics.as_mut_ref(),
             .textures = textures,
         };

@@ -23,7 +23,7 @@ namespace
 struct FakeParticleOverrideControl {
     float* observed;
 
-    void Apply(slice<float> values) {
+    void Apply(slice<float> values) const {
         if (! values.is_empty()) *observed = values[usize()];
     }
 };
@@ -227,7 +227,7 @@ TEST(SceneUserProperty, ScriptStorageIsReadyBeforeModuleEvaluationAndInitializat
 
 TEST(SceneUserProperty, AppliesRegisteredShaderUniformBinding) {
     owe::Scene scene;
-    auto       material = Arc<owe::SceneMaterial>::make();
+    auto       material = owe::SceneRef<owe::SceneMaterial>::make();
     scene.RegisterShaderUserBinding(
         String::make("brightness"_str), material.clone(), String::make("u_Brightness"_str));
 
@@ -243,9 +243,9 @@ TEST(SceneUserProperty, AppliesRegisteredShaderUniformBinding) {
 
 TEST(SceneUserProperty, RemovesMaterialBindingsByOwnerAndKeepsSnapshotsAlive) {
     owe::Scene scene;
-    auto       first     = Arc<owe::SceneNode>::make();
-    auto       second    = Arc<owe::SceneNode>::make();
-    auto       material  = Arc<owe::SceneMaterial>::make();
+    auto       first     = owe::SceneRef<owe::SceneNode>::make();
+    auto       second    = owe::SceneRef<owe::SceneNode>::make();
+    auto       material  = owe::SceneRef<owe::SceneMaterial>::make();
     auto       first_id  = scene.RegisterNode(*first);
     auto       second_id = scene.RegisterNode(*second);
     scene.RegisterShaderUserBinding("brightness"_Str, material.clone(), "u_First"_Str, first_id);
@@ -261,7 +261,7 @@ TEST(SceneUserProperty, RemovesMaterialBindingsByOwnerAndKeepsSnapshotsAlive) {
         owe::Scene::MaterialTextureUserBinding {
             .material = material.clone(), .slot = u32(), .fallback = "fallback"_Str },
         first_id);
-    rstd::array<Arc<owe::SceneMaterial>, 1> materials { material.clone() };
+    rstd::array<owe::SceneRef<owe::SceneMaterial>, 1> materials { material.clone() };
     scene.RegisterImageColorUserBinding("color"_Str, first, materials.as_slice());
     scene.RegisterImageAlphaUserBinding("alpha"_Str, first, materials.as_slice());
     auto snapshot = scene.ShaderUserBindings("brightness"_str);
@@ -283,9 +283,9 @@ TEST(SceneUserProperty, RemovesMaterialBindingsByOwnerAndKeepsSnapshotsAlive) {
 TEST(SceneUserProperty, RecompilesComboAndSkipsUnchangedValue) {
     owe::Scene scene;
     scene.InstallExtension(Box<owe::fs::VFS>::make());
-    auto cache = Arc<owe::ShaderCache>::make();
-    scene.InstallExtension(Box<Arc<owe::ShaderCache>>::make(cache.clone()));
-    auto                        material = Arc<owe::SceneMaterial>::make();
+    auto cache = owe::SceneRef<owe::ShaderCache>::make();
+    scene.InstallExtension(Box<owe::SceneRef<owe::ShaderCache>>::make(cache.clone()));
+    auto                        material = owe::SceneRef<owe::SceneMaterial>::make();
     owe::SceneShaderVariantDesc variant;
     variant.scene_id    = "combo-property"_Str;
     variant.shader_name = "combo-property"_Str;
@@ -349,7 +349,7 @@ TEST(SceneUserProperty, RecompilesComboAndSkipsUnchangedValue) {
 
 TEST(SceneUserProperty, ReportsRegisteredShaderComboWithoutVfs) {
     owe::Scene                         scene;
-    auto                               material = Arc<owe::SceneMaterial>::make();
+    auto                               material = owe::SceneRef<owe::SceneMaterial>::make();
     owe::Scene::ShaderComboUserBinding binding {
         .material = material.clone(),
         .combo    = String::make("QUALITY"_str),
@@ -393,7 +393,7 @@ TEST(SceneUserProperty, ValidatesCompleteShaderComboIntegerTokens) {
         SCOPED_TRACE(item.value);
         owe::Scene scene;
         scene.InstallExtension(Box<owe::fs::VFS>::make());
-        auto                               material = Arc<owe::SceneMaterial>::make();
+        auto                               material = owe::SceneRef<owe::SceneMaterial>::make();
         owe::Scene::ShaderComboUserBinding binding {
             .material = material.clone(),
             .combo    = "QUALITY"_Str,
@@ -413,7 +413,7 @@ TEST(SceneUserProperty, ValidatesCompleteShaderComboIntegerTokens) {
 
 TEST(SceneUserProperty, AppliesRegisteredMaterialTextureBinding) {
     owe::Scene scene;
-    auto       material = Arc<owe::SceneMaterial>::make();
+    auto       material = owe::SceneRef<owe::SceneMaterial>::make();
     scene.RegisterTexture(String::make("tex/new"_str), owe::SceneTexture { .url = "tex/new"_Str });
     material->textures.push("tex/old"_Str);
     scene.RegisterMaterialTextureUserBinding(String::make("cover"_str),
@@ -433,10 +433,10 @@ TEST(SceneUserProperty, AppliesRegisteredMaterialTextureBinding) {
 }
 
 TEST(SceneUserProperty, AppliesRegisteredImageColorBinding) {
-    owe::Scene                              scene;
-    auto                                    node     = Arc<owe::SceneNode>::make();
-    auto                                    material = Arc<owe::SceneMaterial>::make();
-    rstd::array<Arc<owe::SceneMaterial>, 1> materials { material.clone() };
+    owe::Scene scene;
+    auto       node     = owe::SceneRef<owe::SceneNode>::make();
+    auto       material = owe::SceneRef<owe::SceneMaterial>::make();
+    rstd::array<owe::SceneRef<owe::SceneMaterial>, 1> materials { material.clone() };
     scene.RegisterImageColorUserBinding(String::make("tint"_str), node, materials.as_slice());
 
     auto property = rstd::json::from_str(R"({"type":"color","value":"0.2 0.4 0.6"})"_str).unwrap();
@@ -459,9 +459,9 @@ TEST(SceneUserProperty, AppliesRegisteredImageColorBinding) {
 TEST(SceneUserProperty, KeepsImageColorBindingTargetsAliveAfterParse) {
     owe::Scene scene;
     {
-        auto                                    node     = Arc<owe::SceneNode>::make();
-        auto                                    material = Arc<owe::SceneMaterial>::make();
-        rstd::array<Arc<owe::SceneMaterial>, 1> materials { material.clone() };
+        auto node     = owe::SceneRef<owe::SceneNode>::make();
+        auto material = owe::SceneRef<owe::SceneMaterial>::make();
+        rstd::array<owe::SceneRef<owe::SceneMaterial>, 1> materials { material.clone() };
         scene.RegisterImageColorUserBinding(String::make("tint"_str), node, materials.as_slice());
     }
 
@@ -479,9 +479,9 @@ TEST(SceneUserProperty, KeepsImageColorBindingTargetsAliveAfterParse) {
 TEST(SceneUserProperty, KeepsImageAlphaBindingTargetsAliveAfterParse) {
     owe::Scene scene;
     {
-        auto                                    node     = Arc<owe::SceneNode>::make();
-        auto                                    material = Arc<owe::SceneMaterial>::make();
-        rstd::array<Arc<owe::SceneMaterial>, 1> materials { material.clone() };
+        auto node     = owe::SceneRef<owe::SceneNode>::make();
+        auto material = owe::SceneRef<owe::SceneMaterial>::make();
+        rstd::array<owe::SceneRef<owe::SceneMaterial>, 1> materials { material.clone() };
         scene.RegisterImageAlphaUserBinding(String::make("fade"_str), node, materials.as_slice());
     }
 
@@ -495,13 +495,13 @@ TEST(SceneUserProperty, KeepsImageAlphaBindingTargetsAliveAfterParse) {
 
 TEST(SceneUserProperty, ImageAlphaDoesNotOverwriteEffectParameter) {
     owe::Scene scene;
-    auto       node   = Arc<owe::SceneNode>::make();
-    auto       layer  = Arc<owe::SceneMaterial>::make();
-    auto       effect = Arc<owe::SceneMaterial>::make();
+    auto       node   = owe::SceneRef<owe::SceneNode>::make();
+    auto       layer  = owe::SceneRef<owe::SceneMaterial>::make();
+    auto       effect = owe::SceneRef<owe::SceneMaterial>::make();
     layer->SetShaderValue("g_UserAlpha"_str, owe::ShaderValue(1.0f));
     effect->SetShaderValue("g_UserAlpha"_str, owe::ShaderValue(0.01f));
     effect->customShader.owned_parameters.push("g_UserAlpha"_Str);
-    rstd::array<Arc<owe::SceneMaterial>, 2> materials { layer.clone(), effect.clone() };
+    rstd::array<owe::SceneRef<owe::SceneMaterial>, 2> materials { layer.clone(), effect.clone() };
     scene.RegisterImageAlphaUserBinding("fade"_Str, node, materials.as_slice());
 
     auto property = rstd::json::from_str(R"({"type":"slider","value":0.25})"_str).unwrap();
@@ -532,8 +532,8 @@ TEST(SceneUserProperty, AppliesRegisteredParticleOverrideBinding) {
 
 TEST(SceneUserProperty, RemovesParticleOverrideBindingsByNodeOwner) {
     owe::Scene scene;
-    auto       first        = Arc<owe::SceneNode>::make();
-    auto       second       = Arc<owe::SceneNode>::make();
+    auto       first        = owe::SceneRef<owe::SceneNode>::make();
+    auto       second       = owe::SceneRef<owe::SceneNode>::make();
     auto       first_id     = scene.RegisterNode(*first);
     auto       second_id    = scene.RegisterNode(*second);
     float      first_value  = 0.0f;
@@ -548,7 +548,7 @@ TEST(SceneUserProperty, RemovesParticleOverrideBindingsByNodeOwner) {
         Arc<dyn<owe::SceneParticleOverrideControl>>::make(
             FakeParticleOverrideControl { .observed = &second_value }),
         second_id);
-    array<Arc<owe::SceneNode>, 1> removed { first.clone() };
+    array<owe::SceneRef<owe::SceneNode>, 1> removed { first.clone() };
     ASSERT_TRUE(scene.RemoveDetachedNodeRegistrations(removed.as_slice()));
     auto property = rstd::json::from_str(R"({"type":"slider","value":2.5})"_str).unwrap();
     (void)owe::SceneUserPropertyApplier::Apply(scene, "rate"_str, property);
@@ -631,4 +631,206 @@ TEST(SceneUserProperty, UserPictureCoversTheLayerWithoutStretching) {
     const auto wide = owe::CoverUvExtent({ 400.0f, 400.0f }, { 1600.0f, 800.0f });
     EXPECT_FLOAT_EQ(wide[rstd::usize()], 0.5f);
     EXPECT_FLOAT_EQ(wide[rstd::usize(1)], 1.0f);
+}
+
+TEST(SceneUserProperty, SolidLayerWhiteFallbackResetsTintOnTextureReplaceAndRestoresOnClear) {
+    auto directory = rstd::fs::TempDir::make("owe-solid-layer-user-texture"_str).unwrap();
+    auto project   = rstd::path::PathBuf::from(directory.path());
+    ASSERT_TRUE(rstd::fs::create_dir(project.join("models"_str).as_path()).is_ok());
+    ASSERT_TRUE(rstd::fs::create_dir(project.join("materials"_str).as_path()).is_ok());
+    ASSERT_TRUE(rstd::fs::create_dir(project.join("shaders"_str).as_path()).is_ok());
+    ASSERT_TRUE(rstd::fs::write(project.join("shaders/solid_test.vert"_str).as_path(),
+                                "attribute vec3 a_Position;\n"
+                                "attribute vec2 a_TexCoord;\n"
+                                "varying vec2 v_TexCoord;\n"
+                                "void main() {\n"
+                                "  v_TexCoord = a_TexCoord;\n"
+                                "  gl_Position = vec4(a_Position, 1.0);\n"
+                                "}\n"_bytes)
+                    .is_ok());
+    ASSERT_TRUE(rstd::fs::write(project.join("shaders/solid_test.frag"_str).as_path(),
+                                "uniform sampler2D g_Texture0;\n"
+                                "uniform vec4 g_Color4;\n"
+                                "varying vec2 v_TexCoord;\n"
+                                "void main() {\n"
+                                "  gl_FragColor = texSample2D(g_Texture0, v_TexCoord) * g_Color4;\n"
+                                "}\n"_bytes)
+                    .is_ok());
+    ASSERT_TRUE(
+        rstd::fs::write(
+            project.join("materials/solid_test.json"_str).as_path(),
+            R"JSON({"passes":[{"blending":"translucent","cullmode":"nocull","depthtest":"disabled","depthwrite":"disabled","shader":"solid_test","textures":["util/white"]}]})JSON"_bytes)
+            .is_ok());
+    ASSERT_TRUE(rstd::fs::write(
+                    project.join("models/solid.json"_str).as_path(),
+                    R"JSON({"material":"materials/solid_test.json","solidlayer":true})JSON"_bytes)
+                    .is_ok());
+    ASSERT_TRUE(rstd::fs::write(
+                    project.join("models/nonsolid.json"_str).as_path(),
+                    R"JSON({"material":"materials/solid_test.json","solidlayer":false})JSON"_bytes)
+                    .is_ok());
+    ASSERT_TRUE(rstd::fs::write(project.join("scene.json"_str).as_path(),
+                                R"JSON({
+                "camera":{},
+                "general":{},
+                "objects":[
+                    {
+                        "id":1,
+                        "name":"SolidCover",
+                        "image":"models/solid.json",
+                        "size":"64 64",
+                        "color":"0.11765 0.11765 0.11765",
+                        "alpha":0.75,
+                        "instance":{
+                            "textures":["util/white"],
+                            "usertextures":[{"type":"system","name":"$mediaThumbnail"}]
+                        }
+                    },
+                    {
+                        "id":2,
+                        "name":"NonSolidCover",
+                        "image":"models/nonsolid.json",
+                        "size":"64 64",
+                        "color":"0.11765 0.11765 0.11765",
+                        "alpha":0.75,
+                        "instance":{
+                            "textures":["util/white"],
+                            "usertextures":[{"type":"system","name":"$mediaThumbnail"}]
+                        }
+                    }
+                ]
+            })JSON"_bytes)
+                    .is_ok());
+
+    wavsen::audio::SoundManager sound;
+    auto                        result = owe::LoadScene(
+        {
+            .source_pkg_path = project.join("scene.pkg"_str),
+            .assets_dir      = project.clone(),
+        },
+        mut_ref<wavsen::audio::SoundManager>::from_raw_parts(&sound));
+    ASSERT_TRUE(result.is_ok()) << rstd::cppstd::to_string(result.unwrap_err().message);
+    auto  loaded = rstd::move(result).unwrap();
+    auto& scene  = *loaded.parsed.scene;
+    scene.RegisterTexture("tex/bright"_Str, owe::SceneTexture { .url = "tex/bright"_Str });
+
+    auto* solid_node     = scene.RootMut()->FindByName("SolidCover"_str);
+    auto* non_solid_node = scene.RootMut()->FindByName("NonSolidCover"_str);
+    ASSERT_NE(solid_node, nullptr);
+    ASSERT_NE(non_solid_node, nullptr);
+    ASSERT_NE(solid_node->Mesh(), nullptr);
+    ASSERT_NE(non_solid_node->Mesh(), nullptr);
+    auto* solid_mat     = solid_node->Mesh()->Material();
+    auto* non_solid_mat = non_solid_node->Mesh()->Material();
+    ASSERT_NE(solid_mat, nullptr);
+    ASSERT_NE(non_solid_mat, nullptr);
+
+    auto expect_color =
+        [](const owe::SceneMaterial& mat, const owe::SceneNode& node, float rgb, float alpha) {
+            auto color4 = mat.customShader.constValues.get("g_Color4"_str);
+            auto color3 = mat.customShader.constValues.get("g_Color"_str);
+            ASSERT_TRUE(color4.is_some());
+            ASSERT_TRUE(color3.is_some());
+            EXPECT_FLOAT_EQ((**color4)[usize(0)], rgb);
+            EXPECT_FLOAT_EQ((**color4)[usize(1)], rgb);
+            EXPECT_FLOAT_EQ((**color4)[usize(2)], rgb);
+            EXPECT_FLOAT_EQ((**color4)[usize(3)], alpha);
+            EXPECT_FLOAT_EQ((**color3)[usize(0)], rgb);
+            EXPECT_FLOAT_EQ((**color3)[usize(1)], rgb);
+            EXPECT_FLOAT_EQ((**color3)[usize(2)], rgb);
+            EXPECT_FLOAT_EQ(node.BaseColor().x(), rgb);
+            EXPECT_FLOAT_EQ(node.BaseColor().y(), rgb);
+            EXPECT_FLOAT_EQ(node.BaseColor().z(), rgb);
+        };
+
+    // 1. Initial fallback state keeps authored placeholder color.
+    EXPECT_EQ(solid_mat->textures[usize()].as_str(), "util/white"_str);
+    EXPECT_EQ(non_solid_mat->textures[usize()].as_str(), "util/white"_str);
+    expect_color(*solid_mat, *solid_node, 0.11765f, 0.75f);
+    expect_color(*non_solid_mat, *non_solid_node, 0.11765f, 0.75f);
+
+    // 2. Replacing util/white with a real texture resets solid RGB to (1,1,1), preserving alpha
+    //    and leaving the non-solid control untouched.
+    auto bright =
+        rstd::json::from_str(R"({"type":"scenetexture","value":"tex/bright"})"_str).unwrap();
+    (void)owe::SceneUserPropertyApplier::ApplyTexture(scene, "$mediaThumbnail"_str, bright);
+    EXPECT_EQ(solid_mat->textures[usize()].as_str(), "tex/bright"_str);
+    EXPECT_EQ(non_solid_mat->textures[usize()].as_str(), "tex/bright"_str);
+    expect_color(*solid_mat, *solid_node, 1.0f, 0.75f);
+    expect_color(*non_solid_mat, *non_solid_node, 0.11765f, 0.75f);
+
+    // 3. Overriding alpha must not reapply the dark solid placeholder color in ColorUniformSource.
+    struct Color4Sink {
+        owe::UniformValue value;
+        bool              written { false };
+        bool              Wants(owe::UniformOutputId out) const {
+            return out == owe::ToUniformOutput(owe::ColorUniformOutput::Color4);
+        }
+        auto Write(owe::UniformOutputId, owe::UniformValueView v)
+            -> rstd::Result<rstd::empty, owe::UniformError> {
+            value   = owe::UniformValue(v);
+            written = true;
+            return rstd::Ok(rstd::empty {});
+        }
+    };
+    struct DummyResources {
+        auto Texture(rstd::usize) const -> rstd::Option<owe::UniformTextureView> {
+            return rstd::None();
+        }
+        auto Viewport() const -> rstd::array<float, 2> { return { 64.0f, 64.0f }; }
+        auto TexelSize() const -> rstd::array<float, 2> { return { 1.0f / 64.0f, 1.0f / 64.0f }; }
+    };
+    struct DummyContext {
+        rstd::ref<owe::SceneFrame>                     frame;
+        rstd::ref<rstd::dyn<owe::UniformResourceView>> resources;
+        auto Frame() const -> rstd::ref<owe::SceneFrame> { return frame; }
+        auto Resources() const -> rstd::ref<rstd::dyn<owe::UniformResourceView>> {
+            return resources;
+        }
+        auto RenderView() const -> owe::SceneRenderViewKind {
+            return owe::SceneRenderViewKind::Primary;
+        }
+    };
+    auto eval_color4 = [&](const owe::SceneRef<owe::SceneNode>& node) -> owe::UniformValue {
+        DummyResources resources;
+        DummyContext   ctx_impl {
+            .frame     = rstd::ref<owe::SceneFrame>::from_raw_parts(&scene.Runtime().Frame()),
+            .resources = rstd::dyn<owe::UniformResourceView>::from_ref(resources),
+        };
+        Color4Sink              sink_impl;
+        auto                    ctx  = rstd::dyn<owe::UniformUpdateContext>::from_ref(ctx_impl);
+        auto                    sink = rstd::dyn<owe::UniformValueSink>::from_ref(sink_impl);
+        owe::ColorUniformSource source(node.clone());
+        EXPECT_TRUE(source.Evaluate(ctx.as_ref(), sink.as_mut_ref()).is_ok());
+        EXPECT_TRUE(sink_impl.written);
+        return sink_impl.value;
+    };
+
+    auto bindings = scene.MaterialTextureUserBindings("$mediaThumbnail"_str);
+    ASSERT_EQ(bindings.len(), usize(2));
+    ASSERT_TRUE(bindings[usize()].solid_color_node.is_some());
+    EXPECT_TRUE(bindings[usize(1)].solid_color_node.is_none());
+    auto solid_ref = (*bindings[usize()].solid_color_node).clone();
+    solid_ref->SetUserAlpha(0.4f);
+    auto replaced_eval = eval_color4(solid_ref);
+    ASSERT_EQ(replaced_eval.size().to_primitive(), 4u);
+    EXPECT_FLOAT_EQ(replaced_eval[usize(0)], 1.0f);
+    EXPECT_FLOAT_EQ(replaced_eval[usize(1)], 1.0f);
+    EXPECT_FLOAT_EQ(replaced_eval[usize(2)], 1.0f);
+    EXPECT_FLOAT_EQ(replaced_eval[usize(3)], 0.4f);
+
+    // 4. Clearing the user texture restores util/white and the authored solid color while retaining
+    //    both the material's authored alpha and the overridden runtime alpha.
+    auto cleared = rstd::json::from_str(R"({"type":"scenetexture","value":""})"_str).unwrap();
+    (void)owe::SceneUserPropertyApplier::ApplyTexture(scene, "$mediaThumbnail"_str, cleared);
+    EXPECT_EQ(solid_mat->textures[usize()].as_str(), "util/white"_str);
+    EXPECT_EQ(non_solid_mat->textures[usize()].as_str(), "util/white"_str);
+    expect_color(*solid_mat, *solid_node, 0.11765f, 0.75f);
+    expect_color(*non_solid_mat, *non_solid_node, 0.11765f, 0.75f);
+    auto restored_eval = eval_color4(solid_ref);
+    ASSERT_EQ(restored_eval.size().to_primitive(), 4u);
+    EXPECT_FLOAT_EQ(restored_eval[usize(0)], 0.11765f);
+    EXPECT_FLOAT_EQ(restored_eval[usize(1)], 0.11765f);
+    EXPECT_FLOAT_EQ(restored_eval[usize(2)], 0.11765f);
+    EXPECT_FLOAT_EQ(restored_eval[usize(3)], 0.4f);
 }

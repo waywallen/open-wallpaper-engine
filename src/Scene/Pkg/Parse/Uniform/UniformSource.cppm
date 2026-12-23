@@ -3,6 +3,8 @@ export import owe.scene_audio_response;
 import rstd;
 import wescene.json;
 import wescene.pkg.puppet;
+import :mdl_parser;
+import eigen;
 import wescene.scene;
 import wescene.pkg.scene_obj;
 export import :global_uniform;
@@ -17,22 +19,67 @@ export namespace owe
 
 struct ShadowLightBinding {
     i32   object_id;
-    usize first_view;
-    usize view_count;
+    usize first_tile;
+    usize batch;
+};
+
+struct ShadowBatch {
+    usize first_tile;
+    usize tile_count;
+    bool  point;
+};
+
+enum class SceneShadowQuality : rstd::uint8_t
+{
+    Medium = 2,
+    High   = 3,
+    Ultra  = 4
+};
+
+struct SceneShadowSettings {
+    SceneShadowQuality quality { SceneShadowQuality::Medium };
+    bool               pcss { false };
+
+    static auto ParseQuality(ref<str> name) -> Option<SceneShadowQuality> {
+        using namespace rstd::literals;
+        if (name == "medium"_str) return Some(SceneShadowQuality::Medium);
+        if (name == "high"_str) return Some(SceneShadowQuality::High);
+        if (name == "ultra"_str) return Some(SceneShadowQuality::Ultra);
+        return None();
+    }
 };
 
 class ShadowAtlasLayout {
 public:
-    static constexpr u32 kTileExtent { 256 };
+    explicit ShadowAtlasLayout(SceneShadowSettings settings = {}): m_settings(settings) {
+        if (m_settings.pcss && m_settings.quality == SceneShadowQuality::Medium)
+            m_settings.quality = SceneShadowQuality::High;
+    }
+    auto Settings() const -> SceneShadowSettings { return m_settings; }
+    auto TileExtent() const -> u32 {
+        switch (m_settings.quality) {
+        case SceneShadowQuality::Medium: return u32(256);
+        case SceneShadowQuality::High: return u32(512);
+        case SceneShadowQuality::Ultra: return u32(1024);
+        }
+        rstd::unreachable();
+    }
+
+    static constexpr usize kMaxTiles { 6 };
+    static constexpr usize kMaxViewsPerBatch { 6 };
 
     auto Add(i32 object_id, SceneLightType type) -> bool {
-        if (Find(object_id)) return false;
+        if (type == SceneLightType::Tube || Find(object_id)) return false;
         const auto count = type == SceneLightType::Directional ? usize(3) : usize(1);
-        if ((type != SceneLightType::Spot && type != SceneLightType::Directional) ||
-            m_view_count + count > usize(6))
-            return false;
-        m_lights.push(ShadowLightBinding { object_id, m_view_count, count });
-        m_view_count += count;
+        if (m_tile_count + count > kMaxTiles) return false;
+        const bool point = type == SceneLightType::Point;
+        if (point || m_batches.is_empty() || m_batches[m_batches.len() - usize(1)].point)
+            m_batches.push(ShadowBatch { m_tile_count, count, point });
+        else
+            m_batches[m_batches.len() - usize(1)].tile_count += count;
+        m_lights.push(ShadowLightBinding { object_id, m_tile_count, m_batches.len() - usize(1) });
+        m_tile_count += count;
+        m_has_point |= point;
         return true;
     }
     auto Find(i32 object_id) const -> Option<ref<ShadowLightBinding>> {
@@ -41,16 +88,31 @@ public:
                 return Some(ref<ShadowLightBinding>::from_raw_parts(&light));
         return None();
     }
-    auto ViewCount() const -> usize { return m_view_count; }
-    auto Transform(usize view) const -> array<float, 4> {
-        if (view >= m_view_count) return {};
-        const auto scale = 1.0f / static_cast<float>(m_view_count.to_primitive());
-        return { static_cast<float>(view.to_primitive()) * scale, 0.0f, scale, 1.0f };
+    auto ActiveBinding(i32 object_id) const -> Option<ref<ShadowLightBinding>>;
+    void PrepareLights(const Scene&, u64 revision);
+    bool LightInView(const SceneLight&) const;
+    auto TileCount() const -> usize { return m_tile_count; }
+    auto HasPoint() const -> bool { return m_has_point; }
+    auto Batches() const -> slice<ShadowBatch> { return m_batches.as_slice(); }
+    auto PointFaceExtent() const -> array<u32, 2> {
+        return { TileExtent() / u32(2), TileExtent() / u32(3) };
+    }
+    auto Viewports(usize batch) const -> Vec<SceneShadowViewport>;
+    auto Transform(usize tile) const -> array<float, 4> {
+        if (tile >= m_tile_count) return {};
+        const auto scale = 1.0f / static_cast<float>(m_tile_count.to_primitive());
+        return { static_cast<float>(tile.to_primitive()) * scale, 0.0f, scale, 1.0f };
     }
 
 private:
-    Vec<ShadowLightBinding> m_lights;
-    usize                   m_view_count {};
+    SceneShadowSettings          m_settings;
+    Vec<ShadowLightBinding>      m_lights;
+    Vec<ShadowBatch>             m_batches;
+    usize                        m_tile_count {};
+    bool                         m_has_point {};
+    Option<u64>                  m_light_revision;
+    array<ShadowLightBinding, 6> m_active_points {};
+    usize                        m_point_count {};
 };
 
 auto SpotLightViewProjection(const SceneLight&) -> Eigen::Matrix4d;
@@ -110,6 +172,9 @@ enum class ShadowUniformOutput : rstd::uint32_t
 {
     ViewProjectionMatrices,
     AtlasTransforms,
+    ShadowParams,
+    BatchIndex,
+    ViewIndices,
 };
 
 enum class ColorUniformOutput : rstd::uint32_t
@@ -232,9 +297,11 @@ struct UniformNodeConfigDraft {
     bool                          ride_parent_parallax { false };
     bool                          use_camera_eye_position { false };
     Option<array<float, 3>>       eye_position_override;
+    Option<ModelBounds>           mesh_bounds;
+    Option<SceneRef<PuppetLayer>> shadow_puppet;
     bool                          vertices_in_world_space { false };
     bool                          reverse_depth { false };
-    Option<Arc<SceneNode>>        effect_projection_node;
+    Option<SceneRef<SceneNode>>   effect_projection_node;
     array<float, 2>               effect_projection_size { 0.0f, 0.0f };
 
     void SetParallaxContract(wpscene::ParallaxDepthBinding binding, i32 owner = i32(),
@@ -243,37 +310,38 @@ struct UniformNodeConfigDraft {
 
 class UniformCameraResolver {
 public:
-    explicit UniformCameraResolver(Arc<SceneCamera> active_camera)
+    explicit UniformCameraResolver(SceneRef<SceneCamera> active_camera)
         : m_active_camera(rstd::move(active_camera)) {}
-    UniformCameraResolver(Arc<SceneCamera> active_camera, Arc<SceneCameraRegistry> cameras)
+    UniformCameraResolver(SceneRef<SceneCamera>         active_camera,
+                          SceneRef<SceneCameraRegistry> cameras)
         : m_cameras(Some(rstd::move(cameras))), m_active_camera(rstd::move(active_camera)) {}
 
-    void Add(String name, Arc<SceneCamera> camera);
+    void Add(String name, SceneRef<SceneCamera> camera);
 
     auto Resolve(const SceneNode& node) const -> Option<mut_ref<SceneCamera>>;
     auto Active() const -> mut_ref<SceneCamera>;
 
 private:
-    Option<Arc<SceneCameraRegistry>>  m_cameras;
-    HashMap<String, Arc<SceneCamera>> m_local_cameras;
-    Arc<SceneCamera>                  m_active_camera;
+    Option<SceneRef<SceneCameraRegistry>>  m_cameras;
+    HashMap<String, SceneRef<SceneCamera>> m_local_cameras;
+    SceneRef<SceneCamera>                  m_active_camera;
 };
 
 struct UniformNodeState {
-    Arc<SceneNode>                node;
-    Arc<UniformCameraResolver>    camera_resolver;
-    i32                           object_id { 0 };
-    wpscene::ParallaxDepthBinding parallax;
-    bool                          propagate_parallax_to_children { true };
-    bool                          ride_parent_parallax { false };
-    bool                          use_camera_eye_position { false };
-    Option<array<float, 3>>       eye_position_override;
-    bool                          vertices_in_world_space { false };
-    bool                          reverse_depth { false };
-    Option<Arc<SceneNode>>        effect_projection_node;
-    array<float, 2>               effect_projection_size { 0.0f, 0.0f };
+    SceneRef<SceneNode>             node;
+    SceneRef<UniformCameraResolver> camera_resolver;
+    i32                             object_id { 0 };
+    wpscene::ParallaxDepthBinding   parallax;
+    bool                            propagate_parallax_to_children { true };
+    bool                            ride_parent_parallax { false };
+    bool                            use_camera_eye_position { false };
+    Option<array<float, 3>>         eye_position_override;
+    bool                            vertices_in_world_space { false };
+    bool                            reverse_depth { false };
+    Option<SceneRef<SceneNode>>     effect_projection_node;
+    array<float, 2>                 effect_projection_size { 0.0f, 0.0f };
 
-    UniformNodeState(Arc<SceneNode> value, Arc<UniformCameraResolver> resolver)
+    UniformNodeState(SceneRef<SceneNode> value, SceneRef<UniformCameraResolver> resolver)
         : node(rstd::move(value)), camera_resolver(rstd::move(resolver)) {}
 };
 
@@ -283,12 +351,15 @@ struct UniformFrameInputs {
     scene_audio::Buffers audio;
 };
 
+class ShadowUniformSource;
+
 class UniformSceneState {
 public:
     explicit UniformSceneState(Arc<AudioResponseDemand> demand)
         : m_audio_demand(rstd::move(demand)) {}
 
-    void SetNodeState(SceneNodeId, Arc<UniformNodeState>);
+    Option<SceneRef<ShadowUniformSource>> shadows;
+    void                                  SetNodeState(SceneNodeId, SceneRef<UniformNodeState>);
     void RegisterNodeParallaxContract(const SceneNode&, i32, const wpscene::ParallaxDepthBinding&);
     bool RemoveNodeState(SceneNodeId);
     void RemoveNodeParallaxContract(const SceneNode&);
@@ -339,13 +410,13 @@ private:
         return u64((generation << 32U) | index);
     }
 
-    HashMap<u64, Arc<UniformNodeState>>              m_nodes;
-    HashMap<const SceneNode*, Arc<UniformNodeState>> m_nodes_by_address;
-    HashMap<i32, Vec<Arc<UniformNodeState>>>         m_nodes_by_object;
-    HashMap<i32, array<float, 2>>                    m_object_parallax_depths;
-    HashMap<const SceneNode*, i32>                   m_parallax_owners;
-    HashMap<i32, usize>                              m_parallax_owner_counts;
-    HashMap<const SceneNode*, array<float, 2>>       m_node_parallax_depths;
+    HashMap<u64, SceneRef<UniformNodeState>>              m_nodes;
+    HashMap<const SceneNode*, SceneRef<UniformNodeState>> m_nodes_by_address;
+    HashMap<i32, Vec<SceneRef<UniformNodeState>>>         m_nodes_by_object;
+    HashMap<i32, array<float, 2>>                         m_object_parallax_depths;
+    HashMap<const SceneNode*, i32>                        m_parallax_owners;
+    HashMap<i32, usize>                                   m_parallax_owner_counts;
+    HashMap<const SceneNode*, array<float, 2>>            m_node_parallax_depths;
 
     auto LogicalParallaxState(const UniformNodeState&) const -> const UniformNodeState*;
     auto ParentParallaxState(const UniformNodeState&) const -> const UniformNodeState*;
@@ -366,7 +437,7 @@ private:
 
 class UniformRuntimeInput {
 public:
-    explicit UniformRuntimeInput(Arc<UniformSceneState> state): m_state(rstd::move(state)) {}
+    explicit UniformRuntimeInput(SceneRef<UniformSceneState> state): m_state(rstd::move(state)) {}
 
     void SetPointerInput(double x, double y) { m_state->SetPointerInput(x, y); }
     void SetMouseParallax(bool enabled) { m_state->SetMouseParallax(enabled); }
@@ -375,25 +446,25 @@ public:
     }
 
 private:
-    Arc<UniformSceneState> m_state;
+    SceneRef<UniformSceneState> m_state;
 };
 
 class UniformRuntimeSystem {
 public:
-    UniformRuntimeSystem(Arc<UniformSceneState> state, Scene& scene, bool orthographic)
+    UniformRuntimeSystem(SceneRef<UniformSceneState> state, Scene& scene, bool orthographic)
         : m_state(rstd::move(state)), m_scene(scene), m_orthographic(orthographic) {}
 
     void Update(ref<SceneFrame> frame);
 
 private:
-    Arc<UniformSceneState> m_state;
-    Scene&                 m_scene;
-    bool                   m_orthographic;
+    SceneRef<UniformSceneState> m_state;
+    Scene&                      m_scene;
+    bool                        m_orthographic;
 };
 
 class TransformUniformSource {
 public:
-    TransformUniformSource(Arc<UniformSceneState> state, Arc<UniformNodeState> node)
+    TransformUniformSource(SceneRef<UniformSceneState> state, SceneRef<UniformNodeState> node)
         : m_state(rstd::move(state)), m_node(rstd::move(node)) {}
 
     auto Describe(mut_ref<dyn<UniformBindingSink>>) const -> Result<empty, UniformError>;
@@ -403,13 +474,13 @@ public:
     auto AcquireBindingLease() const -> Option<Box<dyn<UniformBindingLease>>> { return None(); }
 
 private:
-    Arc<UniformSceneState> m_state;
-    Arc<UniformNodeState>  m_node;
+    SceneRef<UniformSceneState> m_state;
+    SceneRef<UniformNodeState>  m_node;
 };
 
 class FrameUniformSource {
 public:
-    explicit FrameUniformSource(Arc<UniformSceneState> state): m_state(rstd::move(state)) {}
+    explicit FrameUniformSource(SceneRef<UniformSceneState> state): m_state(rstd::move(state)) {}
 
     auto Describe(mut_ref<dyn<UniformBindingSink>>) const -> Result<empty, UniformError>;
     auto Version(ref<dyn<UniformUpdateContext>>) const -> u64;
@@ -418,12 +489,12 @@ public:
     auto AcquireBindingLease() const -> Option<Box<dyn<UniformBindingLease>>> { return None(); }
 
 private:
-    Arc<UniformSceneState> m_state;
+    SceneRef<UniformSceneState> m_state;
 };
 
 class AudioUniformSource {
 public:
-    explicit AudioUniformSource(Arc<UniformSceneState> state): m_state(rstd::move(state)) {}
+    explicit AudioUniformSource(SceneRef<UniformSceneState> state): m_state(rstd::move(state)) {}
 
     auto Describe(mut_ref<dyn<UniformBindingSink>>) const -> Result<empty, UniformError>;
     auto Version(ref<dyn<UniformUpdateContext>>) const -> u64;
@@ -432,12 +503,12 @@ public:
     auto AcquireBindingLease() const -> Option<Box<dyn<UniformBindingLease>>>;
 
 private:
-    Arc<UniformSceneState> m_state;
+    SceneRef<UniformSceneState> m_state;
 };
 
 class ColorUniformSource {
 public:
-    explicit ColorUniformSource(Arc<SceneNode> node): m_node(rstd::move(node)) {}
+    explicit ColorUniformSource(SceneRef<SceneNode> node): m_node(rstd::move(node)) {}
 
     auto Describe(mut_ref<dyn<UniformBindingSink>>) const -> Result<empty, UniformError>;
     auto Version(ref<dyn<UniformUpdateContext>>) const -> u64;
@@ -446,12 +517,14 @@ public:
     auto AcquireBindingLease() const -> Option<Box<dyn<UniformBindingLease>>> { return None(); }
 
 private:
-    Arc<SceneNode> m_node;
+    SceneRef<SceneNode> m_node;
 };
 
 class LightUniformSource {
 public:
-    explicit LightUniformSource(ref<Scene> scene): m_scene(scene) {}
+    explicit LightUniformSource(
+        ref<Scene> scene, SceneRef<ShadowAtlasLayout> shadows = SceneRef<ShadowAtlasLayout>::make())
+        : m_scene(scene), m_shadows(rstd::move(shadows)) {}
 
     auto Describe(mut_ref<dyn<UniformBindingSink>>) const -> Result<empty, UniformError>;
     auto Version(ref<dyn<UniformUpdateContext>>) const -> u64;
@@ -460,13 +533,15 @@ public:
     auto AcquireBindingLease() const -> Option<Box<dyn<UniformBindingLease>>> { return None(); }
 
 private:
-    ref<Scene> m_scene;
+    ref<Scene>                  m_scene;
+    SceneRef<ShadowAtlasLayout> m_shadows;
 };
 
 class SceneLightUniformSource {
 public:
-    SceneLightUniformSource(ref<Scene> scene, SceneLightingUniformConfig config,
-                            Arc<ShadowAtlasLayout> shadows = Arc<ShadowAtlasLayout>::make())
+    SceneLightUniformSource(
+        ref<Scene> scene, SceneLightingUniformConfig config,
+        SceneRef<ShadowAtlasLayout> shadows = SceneRef<ShadowAtlasLayout>::make())
         : m_scene(scene), m_config(config), m_shadows(rstd::move(shadows)) {}
 
     auto Describe(mut_ref<dyn<UniformBindingSink>>) const -> Result<empty, UniformError>;
@@ -476,15 +551,16 @@ public:
     auto AcquireBindingLease() const -> Option<Box<dyn<UniformBindingLease>>> { return None(); }
 
 private:
-    ref<Scene>                 m_scene;
-    SceneLightingUniformConfig m_config;
-    Arc<ShadowAtlasLayout>     m_shadows;
+    ref<Scene>                  m_scene;
+    SceneLightingUniformConfig  m_config;
+    SceneRef<ShadowAtlasLayout> m_shadows;
 };
 
 class VolumetricUniformSource {
 public:
-    VolumetricUniformSource(ref<Scene> scene, Arc<SceneNode> light_node, VolumetricDrawKind kind,
-                            Arc<ShadowAtlasLayout> shadows = Arc<ShadowAtlasLayout>::make())
+    VolumetricUniformSource(
+        ref<Scene> scene, SceneRef<SceneNode> light_node, VolumetricDrawKind kind,
+        SceneRef<ShadowAtlasLayout> shadows = SceneRef<ShadowAtlasLayout>::make())
         : m_scene(scene),
           m_light_node(rstd::move(light_node)),
           m_kind(kind),
@@ -497,16 +573,32 @@ public:
     auto AcquireBindingLease() const -> Option<Box<dyn<UniformBindingLease>>> { return None(); }
 
 private:
-    ref<Scene>             m_scene;
-    Arc<SceneNode>         m_light_node;
-    VolumetricDrawKind     m_kind;
-    Arc<ShadowAtlasLayout> m_shadows;
+    ref<Scene>                  m_scene;
+    SceneRef<SceneNode>         m_light_node;
+    VolumetricDrawKind          m_kind;
+    SceneRef<ShadowAtlasLayout> m_shadows;
 };
 
 class ShadowUniformSource {
 public:
-    ShadowUniformSource(Arc<SceneCamera> camera, ref<Scene> scene, Arc<ShadowAtlasLayout> shadows)
+    ShadowUniformSource(SceneRef<SceneCamera> camera, ref<Scene> scene,
+                        SceneRef<ShadowAtlasLayout> shadows)
         : m_camera(rstd::move(camera)), m_scene(scene), m_shadows(rstd::move(shadows)) {}
+
+    auto Receiver() const -> ShadowUniformSource { return ShadowUniformSource(*this, None()); }
+    auto ForBatch(usize batch) const -> ShadowUniformSource {
+        return ShadowUniformSource(*this, Some(batch));
+    }
+    auto ForCaster(SceneRef<SceneNode> node, const Option<ModelBounds>& mesh_bounds,
+                   const Option<SceneRef<PuppetLayer>>& puppet = None()) const
+        -> ShadowUniformSource {
+        ShadowUniformSource source(*this, None());
+        Caster              caster { rstd::move(node) };
+        if (mesh_bounds) caster.mesh_bounds = Some(ModelBounds(*mesh_bounds));
+        if (puppet) caster.puppet = Some((*puppet).clone());
+        source.m_caster = Some(rstd::move(caster));
+        return source;
+    }
 
     auto Describe(mut_ref<dyn<UniformBindingSink>>) const -> Result<empty, UniformError>;
     auto Version(ref<dyn<UniformUpdateContext>>) const -> u64;
@@ -515,9 +607,41 @@ public:
     auto AcquireBindingLease() const -> Option<Box<dyn<UniformBindingLease>>> { return None(); }
 
 private:
-    Arc<SceneCamera>       m_camera;
-    ref<Scene>             m_scene;
-    Arc<ShadowAtlasLayout> m_shadows;
+    ShadowUniformSource(const ShadowUniformSource& source, Option<usize> batch)
+        : m_camera(source.m_camera.clone()),
+          m_scene(source.m_scene),
+          m_shadows(source.m_shadows.clone()),
+          m_frame(source.m_frame.clone()),
+          m_batch(batch) {}
+    struct Frustum {
+        array<Eigen::Vector4f, 6> planes {};
+        bool                      active {};
+        void                      Set(const float* matrix);
+        bool                      Intersects(const Eigen::Vector3f& center, float radius) const;
+    };
+    struct Frame {
+        Option<u64>                 revision;
+        array<array<Frustum, 6>, 6> frusta {};
+        array<float, 96>            matrices {};
+        array<float, 24>            transforms {};
+        array<float, 24>            params {};
+        array<array<float, 96>, 6>  batches {};
+    };
+    struct Caster {
+        SceneRef<SceneNode>           node;
+        Option<ModelBounds>           mesh_bounds;
+        Option<SceneRef<PuppetLayer>> puppet;
+        mutable Option<u64>           revision;
+        mutable array<float, 8>       indices {};
+    };
+    void                        SelectViews(const Frame&, const Caster&) const;
+    void                        Update(Frame&) const;
+    Option<Caster>              m_caster;
+    SceneRef<SceneCamera>       m_camera;
+    ref<Scene>                  m_scene;
+    SceneRef<ShadowAtlasLayout> m_shadows;
+    SceneRef<Frame>             m_frame { SceneRef<Frame>::make() };
+    Option<usize>               m_batch;
 };
 
 class TextureUniformSource {
@@ -531,7 +655,7 @@ public:
 
 class ParticleTrailUniformSource {
 public:
-    explicit ParticleTrailUniformSource(Arc<ParticleTrailUniformState> state)
+    explicit ParticleTrailUniformSource(SceneRef<ParticleTrailUniformState> state)
         : m_state(rstd::move(state)) {}
 
     auto Describe(mut_ref<dyn<UniformBindingSink>>) const -> Result<empty, UniformError>;
@@ -541,12 +665,12 @@ public:
     auto AcquireBindingLease() const -> Option<Box<dyn<UniformBindingLease>>>;
 
 private:
-    Arc<ParticleTrailUniformState> m_state;
+    SceneRef<ParticleTrailUniformState> m_state;
 };
 
 class PuppetUniformSource {
 public:
-    explicit PuppetUniformSource(Arc<PuppetLayer> layer): m_layer(rstd::move(layer)) {}
+    explicit PuppetUniformSource(SceneRef<PuppetLayer> layer): m_layer(rstd::move(layer)) {}
 
     auto Describe(mut_ref<dyn<UniformBindingSink>>) const -> Result<empty, UniformError>;
     auto Version(ref<dyn<UniformUpdateContext>>) const -> u64;
@@ -555,7 +679,7 @@ public:
     auto AcquireBindingLease() const -> Option<Box<dyn<UniformBindingLease>>> { return None(); }
 
 private:
-    Arc<PuppetLayer> m_layer;
+    SceneRef<PuppetLayer> m_layer;
 };
 
 } // namespace owe

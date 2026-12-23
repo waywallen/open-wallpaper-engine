@@ -456,3 +456,19 @@ msgstr "Мастерская"
 #: plugin-web.toml.in:24
 msgid "Chromium / owe-web"
 msgstr "Chromium / owe-web"
+
+#: wallpaper_engine/wallpaper.lua:260
+msgid "Unbound"
+msgstr "Не назначено"
+
+#: wallpaper_engine/wallpaper.lua:261
+msgid "Play/Pause"
+msgstr "Воспроизведение/пауза"
+
+#: wallpaper_engine/wallpaper.lua:262
+msgid "Previous track"
+msgstr "Предыдущий трек"
+
+#: wallpaper_engine/wallpaper.lua:263
+msgid "Next track"
+msgstr "Следующий трек"

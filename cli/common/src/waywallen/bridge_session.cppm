@@ -26,25 +26,26 @@ public:
 
     bool valid() const noexcept { return m_pool != nullptr && m_send_socket >= 0; }
 
-    int  advertiseCaps(rstd::uint32_t width, rstd::uint32_t height, rstd::uint32_t mem_hints);
-    int  applyDirective(const ww_pool_directive_t& directive);
+    bool requestMediaControl(owe::MediaControl action) const;
+    int  advertiseCaps(rstd::uint32_t width, rstd::uint32_t height, rstd::uint32_t mem_hints) const;
+    int  applyDirective(const ww_pool_directive_t& directive) const;
     int  prepareTarget(const ww_pool_directive_t& directive, rstd::uint32_t width,
-                       rstd::uint32_t height);
-    int  commitTarget(rstd::uint64_t& generation);
-    void abortTarget();
-    int  sendTargetCapabilities(const waywallen_render_target_capabilities_t& caps);
-    int  sendTargetResult(const waywallen_render_target_outcome_t& result);
-    int  getExtent(rstd::uint32_t& out_width, rstd::uint32_t& out_height);
-    int  tryAcquireAnyForRender(ww_pool_slot_acquire_result_t& out_result);
+                       rstd::uint32_t height) const;
+    int  commitTarget(rstd::uint64_t& generation) const;
+    void abortTarget() const;
+    int  sendTargetCapabilities(const waywallen_render_target_capabilities_t& caps) const;
+    int  sendTargetResult(const waywallen_render_target_outcome_t& result) const;
+    int  getExtent(rstd::uint32_t& out_width, rstd::uint32_t& out_height) const;
+    int  tryAcquireAnyForRender(ww_pool_slot_acquire_result_t& out_result) const;
     int  submitAcquiredSlot(const ww_pool_slot_identity_t& identity, int producer_sync_fd,
-                            ww_pool_slot_submit_result_t& out_result);
-    int  tryRepublishLatest(ww_pool_republish_result_t& out_result);
+                            ww_pool_slot_submit_result_t& out_result) const;
+    int  tryRepublishLatest(ww_pool_republish_result_t& out_result) const;
     int  waitRepublishLatest(ww_pool_cancel_fn cancel, void* userdata,
-                             ww_pool_republish_result_t& out_result);
-    int  abortAcquiredSlot(const ww_pool_slot_identity_t& identity);
-    int  sendBindFailed(const waywallen_bind_failure_t& failure);
-    int  sendClearColor(float r, float g, float b, float a);
-    int  setEventSubscriptions(rstd::uint64_t revision, const BTreeSet<String>& kinds);
+                             ww_pool_republish_result_t& out_result) const;
+    int  abortAcquiredSlot(const ww_pool_slot_identity_t& identity) const;
+    int  sendBindFailed(const waywallen_bind_failure_t& failure) const;
+    int  sendClearColor(float r, float g, float b, float a) const;
+    int  setEventSubscriptions(rstd::uint64_t revision, const BTreeSet<String>& kinds) const;
 
 private:
     ww_pool_t*         m_pool { nullptr };
@@ -57,9 +58,9 @@ public:
     explicit BridgeSubscriptionController(Arc<BridgeSession> session)
         : m_session(rstd::move(session)) {}
 
-    bool replace(BTreeSet<String> kinds);
-    bool set(ref<str> kind, bool enabled);
-    void applied(const waywallen_event_subscription_result_t& event);
+    bool replace(BTreeSet<String> kinds) const;
+    bool set(ref<str> kind, bool enabled) const;
+    void applied(const waywallen_event_subscription_result_t& event) const;
     bool acceptsAudio(rstd::uint64_t revision) const;
 
 private:
@@ -71,10 +72,10 @@ private:
         BTreeSet<String> applied { BTreeSet<String>::make() };
         bool             dirty { false };
     };
-    bool sendLocked(State& state);
+    bool sendLocked(State& state) const;
 
-    Arc<BridgeSession>   m_session;
-    mutable Mutex<State> m_state;
+    Arc<BridgeSession> m_session;
+    Mutex<State>       m_state;
 };
 
 } // namespace ww_wescene

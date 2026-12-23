@@ -51,10 +51,11 @@ class RenderMsg final {
               (Init, (Box<RenderInitInfo> info; Option<SceneLoadBenchHandle> load_bench;)),
               (BeginSceneLoad, (Arc<SceneLoadState> load;)),
               (SetScene,
-               (Arc<SceneLoadState> load; Box<Scene> scene; Arc<UniformRuntimeInput> uniform_input;
+               (Arc<SceneLoadState> load; Box<Scene> scene; Box<UniformRuntimeInput> uniform_input;
                 Option<SceneLoadBenchHandle> load_bench; Option<u64> random_seed;)),
               (SetFillMode, (FillMode mode;)), (SetSpeed, (f32 speed;)),
               (SetMouseParallax, (bool enabled;)), (SetUserProperty, (String key; Json property;)),
+              (SetMediaControlCallback, (MediaControlCallback callback;)),
               (SetMediaStatus, (MediaStatus status;)),
               (SetAudioResponseDemandCallback, (AudioResponseDemandCallback callback;)),
               (SetAudioResponseEnabled, (bool enabled;)),
@@ -90,6 +91,7 @@ class MainMsg final {
               (LoadBenchBatch,
                (Option<SceneLoadBenchHandle> context; rstd::bench::probe::ProbeBatch batch;)),
               (LoadBenchFinish, (Option<SceneLoadBenchHandle> context;)),
+              (PreparationFailed, (Arc<SceneLoadState> load; String message; bool captured;)),
               (FirstFrame, (Option<SceneLoadBenchHandle>           context;
                             Option<rstd::bench::probe::ProbeBatch> batch;)),
               (Shutdown))
@@ -97,10 +99,6 @@ class MainMsg final {
 
 namespace
 {
-
-auto BenchContext(Option<SceneLoadBenchHandle>& handle) -> SceneLoadBenchContext& {
-    return **handle;
-}
 
 auto BenchContext(const Option<SceneLoadBenchHandle>& handle) -> const SceneLoadBenchContext& {
     return **handle;
@@ -197,6 +195,7 @@ public:
     void on(MainMsg::LoadBenchBatch_payload&&);
     void on(MainMsg::LoadBenchFinish_payload&&);
     void on(MainMsg::FirstFrame_payload&&);
+    void on(MainMsg::PreparationFailed_payload&&);
 
     bool isGenGraphviz() const { return m_config.graphviz; }
 
@@ -268,6 +267,7 @@ public:
     void on(RenderMsg::SetSpeed_payload&&);
     void on(RenderMsg::SetMouseParallax_payload&&);
     void on(RenderMsg::SetUserProperty_payload&&);
+    void on(RenderMsg::SetMediaControlCallback_payload&&);
     void on(RenderMsg::SetMediaStatus_payload&&);
     void on(RenderMsg::SetAudioResponseDemandCallback_payload&&);
     void on(RenderMsg::SetAudioResponseEnabled_payload&&);
@@ -329,15 +329,18 @@ private:
     }
     void applyPendingChanges();
     void applyMediaStatus();
+    void preparationFailed(const ScenePrepareError&);
 
     SceneRuntimeController&     m_main;
     Option<Arc<SceneLoadState>> m_scene_load;
+    Option<Arc<SceneLoadState>> m_pipeline_load;
+    Option<String>              m_terminal_error;
 
     Box<vulkan::VulkanRender>                 m_render;
     Option<Box<Scene>>                        m_scene_owner;
     Option<RenderMsg::SetScene_payload>       m_pending_scene;
     Scene*                                    m_scene { nullptr };
-    Option<Arc<UniformRuntimeInput>>          m_uniform_input_owner;
+    Option<Box<UniformRuntimeInput>>          m_uniform_input_owner;
     UniformRuntimeInput*                      m_uniform_input { nullptr };
     Option<Box<SceneRenderPipeline>>          m_pipeline;
     f32                                       m_speed { 1.0f };
@@ -352,6 +355,7 @@ private:
     double                                    m_frame_delta {};
     Option<Instant>                           m_maintenance_deadline;
     Vec<RenderMsg::SetUserProperty_payload>   m_pending_properties;
+    Option<MediaControlCallback>              m_media_control_callback;
     Option<MediaStatus>                       m_media_status;
     bool                                      m_media_status_pending {};
     bool                                      m_pending_view_config {};
@@ -393,7 +397,7 @@ auto SceneRenderController::loadBenchView() -> SceneLoadBenchRecorderView {
 
 void SceneRenderController::detachSceneAudioResponseDemandCallback() {
     if (! m_scene) return;
-    m_scene->AudioDemandMut()->SetCallback(None<AudioResponseDemandCallback>());
+    m_scene->AudioDemand()->SetCallback(None<AudioResponseDemandCallback>());
 }
 
 void SceneRenderController::start() {
@@ -431,6 +435,7 @@ void SceneRenderController::start() {
                 RSTD_CASE_PAYLOAD(SetSpeed, value) { on(rstd::move(value)); }
                 RSTD_CASE_PAYLOAD(SetMouseParallax, value) { on(rstd::move(value)); }
                 RSTD_CASE_PAYLOAD(SetUserProperty, value) { on(rstd::move(value)); }
+                RSTD_CASE_PAYLOAD(SetMediaControlCallback, value) { on(rstd::move(value)); }
                 RSTD_CASE_PAYLOAD(SetMediaStatus, value) { on(rstd::move(value)); }
                 RSTD_CASE_PAYLOAD(SetAudioResponseDemandCallback, value) { on(rstd::move(value)); }
                 RSTD_CASE_PAYLOAD(SetAudioResponseEnabled, value) { on(rstd::move(value)); }
@@ -489,7 +494,7 @@ void SceneRenderController::stop() {
 
 void SceneRenderController::on(RenderMsg::Stop_payload&& m) {
     m_stopped = m.stop;
-    if (m.stop)
+    if (m.stop || m_terminal_error)
         frame_timer.Stop();
     else
         frame_timer.Run();
@@ -515,9 +520,9 @@ void SceneRenderController::applyPendingChanges() {
 void SceneRenderController::onDraw() {
     if (m_pending_swapchain && ! m_render->framePending()) on(m_pending_swapchain.take().unwrap());
     if (m_pending_scene && ! m_render->framePending()) on(m_pending_scene.take().unwrap());
-    applyPendingChanges();
+    if (! m_terminal_error) applyPendingChanges();
     frame_timer.FrameBegin();
-    if (m_pipeline.is_some() && m_scene && renderInited()) {
+    if (! m_terminal_error && m_pipeline.is_some() && m_scene && renderInited()) {
         const bool first_draw = ! m_first_frame_ok;
         auto       load_bench = loadBenchView();
         auto       first_frame_span =
@@ -559,7 +564,7 @@ void SceneRenderController::onDraw() {
             return (*m_pipeline)->prepare(fi, load_bench);
         }();
         if (prepared.is_err() || *prepared != PrepareOutcome::Ready) {
-            if (prepared.is_err()) ReportScenePreparationError(prepared.unwrap_err());
+            if (prepared.is_err()) preparationFailed(prepared.unwrap_err());
             frame_timer.FrameEnd();
             return;
         }
@@ -599,6 +604,22 @@ void SceneRenderController::onDraw() {
     frame_timer.FrameEnd();
 }
 
+void SceneRenderController::preparationFailed(const ScenePrepareError& error) {
+    if (m_terminal_error) return;
+    m_terminal_error = error.terminalReason();
+    if (! m_terminal_error) {
+        ReportScenePreparationError(error);
+        return;
+    }
+    frame_timer.Stop();
+    if (! m_pipeline_load || ! (*m_pipeline_load)->active.load()) return;
+    bool captured = m_render->failFrameCapture(
+        { FrameCaptureErrorKind::Unsupported, m_terminal_error->clone() });
+    if (m_main_tx)
+        (void)m_main_tx->send(MainMsg::PreparationFailed(
+            m_pipeline_load->clone(), m_terminal_error->clone(), captured));
+}
+
 void SceneRenderController::on(RenderMsg::SetFillMode_payload&& m) {
     m_fillmode = m.mode;
     if (frameBusy()) {
@@ -613,9 +634,9 @@ void SceneRenderController::on(RenderMsg::SetFillMode_payload&& m) {
 void SceneRenderController::rebuildRenderGraph(vulkan::RenderGraphResourceRetention retention,
                                                bool                                 evict_meshes,
                                                SceneLoadBenchRecorderView           load_bench) {
-    if (m_pipeline) {
+    if (m_pipeline && ! m_terminal_error) {
         auto result = (*m_pipeline)->rebuild(retention, evict_meshes, load_bench);
-        if (result.is_err()) ReportScenePreparationError(result.unwrap_err());
+        if (result.is_err()) preparationFailed(result.unwrap_err());
     }
 }
 
@@ -637,24 +658,27 @@ void SceneRenderController::on(RenderMsg::SetScene_payload&& m) {
     auto load_bench = loadBenchView();
     auto load_span  = SceneLoadSpan(load_bench, &SceneLoadProbeIds::render_load);
     if (m.random_seed.is_some()) {
-        using Seed = decltype(Random::max());
-        Random::seed(static_cast<Seed>(m.random_seed->to_primitive()));
+        Random::seed(*m.random_seed);
     }
     detachSceneAudioResponseDemandCallback();
-    m_pipeline = None();
+    m_pipeline      = None();
+    m_pipeline_load = Some(rstd::move(m.load));
+    if (m_terminal_error.take() && ! m_stopped) frame_timer.Run();
     m_pending_properties.clear();
     m_scene               = nullptr;
     m_uniform_input       = nullptr;
     m_scene_owner         = Some(rstd::move(m.scene));
     m_uniform_input_owner = Some(rstd::move(m.uniform_input));
     m_scene               = m_scene_owner->get();
-    m_uniform_input       = m_uniform_input_owner->as_ptr().as_raw_ptr();
+    m_uniform_input       = m_uniform_input_owner->get();
     m_uniform_input->SetMouseParallax(m_mouse_parallax);
     m_scene_audio_response.end();
     m_first_frame_ok = false;
     if (m_scene) {
-        m_scene->AudioDemandMut()->SetEnabled(m_audio_response_enabled);
-        m_scene->AudioDemandMut()->SetCallback(
+        if (m_media_control_callback)
+            script::SetSceneMediaControlCallback(*m_scene, m_media_control_callback->clone());
+        m_scene->AudioDemand()->SetEnabled(m_audio_response_enabled);
+        m_scene->AudioDemand()->SetCallback(
             CloneAudioResponseDemandCallback(m_audio_response_demand_callback));
     }
     m_media_status_pending = m_media_status.is_some();
@@ -680,7 +704,7 @@ void SceneRenderController::on(RenderMsg::SetMouseParallax_payload&& m) {
 }
 
 void SceneRenderController::on(RenderMsg::SetUserProperty_payload&& m) {
-    if (! m_scene) return;
+    if (! m_scene || m_terminal_error) return;
     if (frameBusy()) {
         for (auto& pending : m_pending_properties) {
             if (pending.key == m.key) {
@@ -720,8 +744,13 @@ void SceneRenderController::on(RenderMsg::SetUserProperty_payload&& m) {
         auto refresh_span =
             SceneLoadSpan(load_bench, &SceneLoadProbeIds::render_user_property_refresh);
         auto result = (*m_pipeline)->refreshMaterials();
-        if (result.is_err()) ReportScenePreparationError(result.unwrap_err());
+        if (result.is_err()) preparationFailed(result.unwrap_err());
     }
+}
+
+void SceneRenderController::on(RenderMsg::SetMediaControlCallback_payload&& m) {
+    m_media_control_callback = Some(rstd::move(m.callback));
+    if (m_scene) script::SetSceneMediaControlCallback(*m_scene, m_media_control_callback->clone());
 }
 
 void SceneRenderController::on(RenderMsg::SetMediaStatus_payload&& m) {
@@ -731,7 +760,7 @@ void SceneRenderController::on(RenderMsg::SetMediaStatus_payload&& m) {
 }
 
 void SceneRenderController::applyMediaStatus() {
-    if (! m_scene || frameBusy() || ! m_media_status ||
+    if (! m_scene || m_terminal_error || frameBusy() || ! m_media_status ||
         ! rstd::exchange(m_media_status_pending, false))
         return;
     const auto& status = *m_media_status;
@@ -746,21 +775,21 @@ void SceneRenderController::applyMediaStatus() {
         RuntimeTextureProperty(status.previous_art_url.as_str()));
     if (renderInited() && (m_pipeline.is_some() && (*m_pipeline)->hasGraph())) {
         auto result = (*m_pipeline)->refreshMaterials();
-        if (result.is_err()) ReportScenePreparationError(result.unwrap_err());
+        if (result.is_err()) preparationFailed(result.unwrap_err());
     }
 }
 
 void SceneRenderController::on(RenderMsg::SetAudioResponseDemandCallback_payload&& m) {
     m_audio_response_demand_callback = Some(rstd::move(m.callback));
     if (m_scene) {
-        m_scene->AudioDemandMut()->SetCallback(
+        m_scene->AudioDemand()->SetCallback(
             CloneAudioResponseDemandCallback(m_audio_response_demand_callback));
     }
 }
 
 void SceneRenderController::on(RenderMsg::SetAudioResponseEnabled_payload&& m) {
     m_audio_response_enabled = m.enabled;
-    if (m_scene) m_scene->AudioDemandMut()->SetEnabled(m.enabled);
+    if (m_scene) m_scene->AudioDemand()->SetEnabled(m.enabled);
     if (! m.enabled) {
         m_audio_response_engine.end();
         m_scene_audio_response.end();
@@ -845,7 +874,7 @@ void SceneRenderController::on(RenderMsg::SwapchainReady_payload&& m) {
     if (extent_changed && m_scene && (m_pipeline.is_some() && (*m_pipeline)->hasGraph())) {
         rebuildRenderGraph(vulkan::RenderGraphResourceRetention::KeepSceneTextures, false);
     }
-    if (m_stopped) {
+    if (m_stopped || m_terminal_error) {
         frame_timer.Stop();
         if (extent_changed && m_tx) (void)m_tx->send(RenderMsg::Draw());
     } else
@@ -861,6 +890,12 @@ void SceneRenderController::on(RenderMsg::RequestPreparationDiagnostics_payload&
 }
 
 void SceneRenderController::on(RenderMsg::RequestFrameCapture_payload&& m) {
+    if (m_terminal_error && m_pipeline_load && m_scene_load &&
+        Arc<SceneLoadState>::ptr_eq(*m_pipeline_load, *m_scene_load)) {
+        m.cb->call_once(Err(
+            FrameCaptureError { FrameCaptureErrorKind::Unsupported, m_terminal_error->clone() }));
+        return;
+    }
     m_render->requestFrameCapture(rstd::move(m.cb));
     if (m_tx) (void)m_tx->send(RenderMsg::Draw());
 }
@@ -1033,6 +1068,7 @@ void SceneRuntimeController::startMainLoop() {
                 RSTD_CASE_PAYLOAD(LoadBenchBatch, value) { on(rstd::move(value)); }
                 RSTD_CASE_PAYLOAD(LoadBenchFinish, value) { on(rstd::move(value)); }
                 RSTD_CASE_PAYLOAD(FirstFrame, value) { on(rstd::move(value)); }
+                RSTD_CASE_PAYLOAD(PreparationFailed, value) { on(rstd::move(value)); }
                 RSTD_CASE(Shutdown) {
                     m_sound_manager->shutdown();
                     finishLoadBench();
@@ -1243,6 +1279,16 @@ void SceneRuntimeController::on(MainMsg::LoadBenchFinish_payload&& m) {
     }
 }
 
+void SceneRuntimeController::on(MainMsg::PreparationFailed_payload&& m) {
+    if (! m_loading_scene || ! Arc<SceneLoadState>::ptr_eq(*m_loading_scene, m.load)) return;
+    m.load->active.store(false);
+    finishLoadBench();
+    if (m_config.on_preparation_failure)
+        (*m_config.on_preparation_failure)->operator()(rstd::move(m.message));
+    else if (! m.captured)
+        rstd_error("{}", m.message);
+}
+
 void SceneRuntimeController::on(MainMsg::FirstFrame_payload&& m) {
     if (m.batch) ingestLoadBenchBatch(m.context, rstd::move(*m.batch));
     if (m_load_bench && m.context &&
@@ -1280,8 +1326,7 @@ void SceneRuntimeController::loadScene() {
     };
 
     if (m_config.random_seed.is_some()) {
-        using Seed = decltype(Random::max());
-        Random::seed(static_cast<Seed>(m_config.random_seed->to_primitive()));
+        Random::seed(*m_config.random_seed);
     }
 
     rstd_info("loading scene: {}", m_config.source_pkg_path.as_path().to_string_lossy());
@@ -1317,6 +1362,7 @@ void SceneRuntimeController::loadScene() {
                                                    rstd::move(mount))).is_ok();
             })),
         .texture_memory = m_texture_memory.clone(),
+        .shadows = m_config.shadows,
     }, mut_ref<wavsen::audio::SoundManager>::from_raw_parts(m_sound_manager.get()));
     if (loaded.is_err()) {
         rstd_error("scene load failed: {}", loaded.unwrap_err().message);
@@ -1448,6 +1494,10 @@ void SceneWallpaper::setSpeed(float speed) { m_runtime->post(MainMsg::SetSpeed(f
 
 void SceneWallpaper::setMouseParallax(bool enabled) {
     m_runtime->post(MainMsg::SetMouseParallax(enabled));
+}
+
+void SceneWallpaper::setMediaControlCallback(MediaControlCallback callback) {
+    m_runtime->post(RenderMsg::SetMediaControlCallback(rstd::move(callback)));
 }
 
 void SceneWallpaper::setMediaStatus(MediaStatus status) {

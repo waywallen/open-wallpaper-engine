@@ -8,7 +8,6 @@ name = "owe-scene"
 module = "wescene"
 archive = "owe-scene"
 sources = [
-  "third_party/stb_image.cppm",
   "src/Scene/Audio/SceneAudioResponse.cppm",
   "src/Scene/Audio/SceneAudioResponse.cpp",
   "src/Scene/Audio/SpatialSoundMixer.cppm",
@@ -17,6 +16,7 @@ sources = [
   "src/Scene/MediaStatus.cppm",
   "src/Scene/FrameCapture.cppm",
   "src/Scene/FrameCapture.cpp",
+  "src/Scene/ImageAnimation.cppm",
   "src/Scene/Particle/Particle.cppm",
   "src/Scene/Particle/ParticleProgram.cppm",
   "src/Scene/Pkg/AssetVersion.cppm",
@@ -92,6 +92,7 @@ sources = [
   "src/Scene/Resource/Resource.cppm",
   "src/Scene/Scene/Id.cppm",
   "src/Scene/Scene/Runtime.cppm",
+  "src/Scene/Scene/SceneRef.cppm",
   "src/Scene/Scene/Scene.cppm",
   "src/Scene/Scene/Scene.cpp",
   "src/Scene/Scene/SceneModelData.cppm",
@@ -106,6 +107,8 @@ sources = [
   "src/Scene/SceneLoader.cpp",
   "src/Scene/ScenePrepareError.cppm",
   "src/Scene/VulkanRender/PrepareError.cppm",
+  "src/Scene/VulkanRender/MediaTexture.cppm",
+  "src/Scene/VulkanRender/AnimationTexture.cppm",
   "src/Scene/VulkanRender/Video.cppm",
   "src/Scene/VulkanRender/VideoError.cppm",
   "src/Scene/SceneRenderPipeline.cppm",
@@ -153,7 +156,6 @@ sources = [
 
 [usage]
 public-include-directories = [
-  "third_party",
   "src",
   "src/Scene",
   "src/Scene/Scene",

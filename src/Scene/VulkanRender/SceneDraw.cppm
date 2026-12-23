@@ -33,18 +33,20 @@ public:
     };
 
     struct UpdateSource {
-        Option<mut_ref<SceneNode>> node;
-        Option<Arc<SceneMaterial>> material_override;
+        Option<mut_ref<SceneNode>>           node;
+        Option<owe::SceneRef<SceneMaterial>> material_override;
     };
     struct Desc {
-        SceneDrawItemId     draw_item;
-        RenderItemId        render_item;
-        SceneRenderViewKind render_view { SceneRenderViewKind::Primary };
-        bool                depth_only { false };
-        u32                 instance_count { 1 };
-        Vec<VkViewport>     viewports;
-        Vec<VkRect2D>       scissors;
-        usize               graph_pass_index { 0 };
+        SceneDrawItemId                 draw_item;
+        RenderItemId                    render_item;
+        SceneRenderViewKind             render_view { SceneRenderViewKind::Primary };
+        bool                            depth_only { false };
+        u32                             instance_count { 1 };
+        usize                           shadow_batch {};
+        Option<UniformSourceAttachment> uniform_source;
+        Vec<VkViewport>                 viewports;
+        Vec<VkRect2D>                   scissors;
+        usize                           graph_pass_index { 0 };
         // Which submesh of node->Mesh() this pass renders. SceneToRenderGraph
         // emits one pass per (node, submesh).
         u32                                    submesh_index { 0 };

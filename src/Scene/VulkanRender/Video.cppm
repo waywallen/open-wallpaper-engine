@@ -8,7 +8,8 @@ module;
 
 export module wescene.video;
 import vrento;
-export import wescene.video_error;
+import wescene.animation_texture;
+export import wescene.media_texture;
 import rstd;
 import rstd.log;
 import wavsen.video;
@@ -17,6 +18,7 @@ using namespace rstd::prelude;
 using namespace rstd::literals;
 using rstd::ffi::CString;
 using rstd::sync::Arc;
+using rstd::sync::Mutex;
 using rstd::sync::Weak;
 
 using namespace vrento::vulkan;
@@ -37,52 +39,20 @@ struct MediaDecodeOptions {
     auto   clone() const -> MediaDecodeOptions { return { hwdec.clone(), render_node.clone() }; }
 };
 
-enum class MediaSourceKind
-{
-    Unknown,
-    Software,
-    VulkanShared,
-    VaapiDrm,
-    VideoToolbox,
-};
-
-struct MediaTextureProducer {
-    using Trait                  = MediaTextureProducer;
-    static constexpr bool direct = false;
-    template<typename Self, typename = void>
-    struct Api {
-        using Trait = MediaTextureProducer;
-        auto Pump(TextureContext& context, double seconds) -> Result<bool, MediaError> {
-            return rstd::trait_call<0>(this, context, seconds);
-        }
-        auto ContentRevision() const -> u64 { return rstd::trait_call<1>(this); }
-        auto SourceKind() const -> MediaSourceKind { return rstd::trait_call<2>(this); }
-    };
-    template<typename T>
-    using Funcs = rstd::TraitFuncs<&T::Pump, &T::ContentRevision, &T::SourceKind>;
-};
-
-struct PreparedMediaTexture {
-    tex::TextureViewRef            view;
-    tex::SamplerRef                sampler;
-    Vec<tex::TextureUpload>        uploads;
-    Arc<dyn<MediaTextureProducer>> producer;
-};
-
 class MediaRegistry {
 public:
     struct State;
     explicit MediaRegistry(DeviceSession session, MediaDecodeOptions options = {});
     auto Prepare(TextureContext& context, const Image& image,
-                 Option<Arc<dyn<VideoPlayback>>> playback = None())
+                 Option<Arc<dyn<VideoPlayback>>> playback = None()) const
         -> Result<PreparedMediaTexture, MediaError>;
     auto Pump(TextureContext& context, double seconds) -> Result<usize, MediaError>;
-    auto Drain(u64 timeout_ns) -> Result<empty, MediaError>;
+    auto Drain(u64 timeout_ns) const -> Result<empty, MediaError>;
     void SetOptions(MediaDecodeOptions options);
-    void Clear();
+    void Clear() const;
 
 private:
-    Arc<State> state_;
+    Arc<Mutex<State>> state_;
 };
 
 } // namespace owe::video
@@ -314,17 +284,17 @@ struct MediaRegistry::State {
     }
 #endif
 
+    struct Entry;
     struct Runtime {
-        Runtime(Arc<State> state, tex::TextureViewRef view)
-            : shared_state(rstd::move(state)), typed_target(rstd::move(view)) {}
+        Runtime(DeviceSession owner, tex::TextureViewRef view)
+            : session(rstd::move(owner)), typed_target(rstd::move(view)) {}
         Runtime(const Runtime&)                = delete;
         Runtime& operator=(const Runtime&)     = delete;
         Runtime(Runtime&&) noexcept            = default;
         Runtime& operator=(Runtime&&) noexcept = default;
         ~Runtime();
 
-        Arc<State>                               shared_state;
-        Weak<Runtime>                            self { Weak<Runtime>::make() };
+        DeviceSession                            session;
         tex::TextureViewRef                      typed_target;
         Option<MediaError>                       error;
         bool                                     updated { false };
@@ -353,7 +323,8 @@ struct MediaRegistry::State {
         bool                            prepare_apple_upload_slot(AppleUploadSlot&);
         bool                            ensure_apple_upload_command(AppleUploadSlot&);
         void                            retire_apple_upload_slot(AppleUploadSlot&);
-        bool upload_apple_frame(const wavsen::video::AppleFrameLease&, const ImageParameters&,
+        bool upload_apple_frame(State& registry, const wavsen::video::AppleFrameLease&,
+                                const ImageParameters&,
                                 Option<wavsen::video::ConversionSubmission>&, bool&);
 #endif
         f64  pts_acc {};
@@ -366,11 +337,26 @@ struct MediaRegistry::State {
         u64  applied_seek_sequence {};
         u64  attempted_seek_sequence {};
 
-        auto device() const -> const Device& { return shared_state->session.device(); }
-        void Pump(TextureContext& context, double dt_seconds);
+        auto device() const -> const Device& { return session.device(); }
+        void Pump(State& registry, const Arc<Entry>& owner, TextureContext& context,
+                  double dt_seconds);
     };
-    Vec<Weak<Runtime>> runtimes;
-    Vec<Weak<Runtime>> retiring;
+    struct Entry {
+        Entry(Arc<Mutex<State>> owner, Runtime runtime)
+            : registry(rstd::move(owner)), playback(rstd::move(runtime)) {}
+        Arc<Mutex<State>> registry;
+        Mutex<Runtime>    playback;
+
+        static auto Pump(State& state, const Arc<Entry>& owner, TextureContext& context,
+                         double seconds) -> Result<bool, MediaError> {
+            auto runtime = owner->playback.lock().unwrap();
+            runtime->Pump(state, owner, context, seconds);
+            if (runtime->error) return Err(runtime->error.take().unwrap());
+            return Ok(runtime->updated);
+        }
+    };
+    Vec<Weak<Entry>> runtimes;
+    Vec<Weak<Entry>> retiring;
 
     const wavsen::video::Producer* ensureProducer(rstd::uint32_t width, rstd::uint32_t height) {
         const auto& device = session.device();
@@ -464,10 +450,10 @@ void MediaRegistry::State::Runtime::retire_apple_upload_slot(AppleUploadSlot& sl
 }
 
 bool MediaRegistry::State::Runtime::upload_apple_frame(
-    const wavsen::video::AppleFrameLease& frame, const ImageParameters& target,
+    State& registry, const wavsen::video::AppleFrameLease& frame, const ImageParameters& target,
     Option<wavsen::video::ConversionSubmission>& result, bool& submit_attempted) {
     if (! frame.valid()) return false;
-    if (! shared_state->ensureAppleTimeline()) return false;
+    if (! registry.ensureAppleTimeline()) return false;
     if (metal_device == nullptr && ! metal_device_queried) {
         metal_device         = ExportMetalDeviceHandle(device());
         metal_device_queried = true;
@@ -605,9 +591,9 @@ bool MediaRegistry::State::Runtime::upload_apple_frame(
         retire_apple_upload_slot(slot);
         return false;
     }
-    auto value = shared_state->apple_completion + u64(1);
+    auto value = registry.apple_completion + u64(1);
     if (value == u64()) return false;
-    auto                          semaphore    = (*shared_state->apple_timeline)->handle();
+    auto                          semaphore    = (*registry.apple_timeline)->handle();
     auto                          native_value = value.to_primitive();
     VkTimelineSemaphoreSubmitInfo timeline {
         .sType                     = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO,
@@ -627,9 +613,9 @@ bool MediaRegistry::State::Runtime::upload_apple_frame(
         // The producer reservation retains the source until uncertain work is drained.
         return false;
     }
-    slot.pending                   = true;
-    shared_state->apple_completion = value;
-    vvk::SubmissionToken readiness { (*shared_state->apple_timeline)->source(), value };
+    slot.pending              = true;
+    registry.apple_completion = value;
+    vvk::SubmissionToken readiness { (*registry.apple_timeline)->source(), value };
     result = Some(wavsen::video::ConversionSubmission {
         .target               = target.handle,
         .width                = u32(width),
@@ -639,21 +625,23 @@ bool MediaRegistry::State::Runtime::upload_apple_frame(
         .final_queue_family   = device().graphics_queue().family_index,
         .content_revision     = value,
         .readiness            = readiness,
-        .execution_dependency = { Some((*shared_state->apple_timeline).clone()), readiness },
+        .execution_dependency = { Some((*registry.apple_timeline).clone()), readiness },
     });
     return true;
 }
 #endif
 
 struct MediaProducerLease {
-    Arc<MediaRegistry::State::Runtime> runtime;
-    auto Pump(TextureContext& context, double seconds) -> Result<bool, MediaError> {
-        runtime->Pump(context, seconds);
-        if (runtime->error.is_some()) return Err(runtime->error.take().unwrap());
-        return Ok(runtime->updated);
+    Arc<MediaRegistry::State::Entry> entry;
+    auto Pump(TextureContext& context, double seconds) const -> Result<bool, MediaError> {
+        auto registry = entry->registry->lock().unwrap();
+        return MediaRegistry::State::Entry::Pump(*registry, entry, context, seconds);
     }
-    auto ContentRevision() const -> u64 { return runtime->content_revision; }
+    auto ContentRevision() const -> u64 {
+        return entry->playback.lock().unwrap()->content_revision;
+    }
     auto SourceKind() const -> MediaSourceKind {
+        auto runtime = entry->playback.lock().unwrap();
         if (runtime->decoder.is_none()) return MediaSourceKind::Unknown;
         switch ((*runtime->decoder)->kind()) {
         case wavsen::video::FrameKind::Sw: return MediaSourceKind::Software;
@@ -672,7 +660,7 @@ namespace rstd
 template<>
 struct Impl<owe::video::MediaTextureProducer, owe::video::MediaProducerLease>
     : ImplBase<owe::video::MediaProducerLease> {
-    auto Pump(vrento::vulkan::TextureContext& context, double seconds)
+    auto Pump(vrento::vulkan::TextureContext& context, double seconds) const
         -> Result<bool, owe::video::MediaError> {
         return self().Pump(context, seconds);
     }
@@ -683,11 +671,12 @@ struct Impl<owe::video::MediaTextureProducer, owe::video::MediaProducerLease>
 
 namespace owe::video
 {
-void MediaRegistry::State::Runtime::Pump(TextureContext& context, double dt_seconds) {
+void MediaRegistry::State::Runtime::Pump(State& registry, const Arc<Entry>& owner,
+                                         TextureContext& context, double dt_seconds) {
     updated = false;
     error   = None();
     if (decoder.is_none()) return;
-    if (context.session().epoch() != shared_state->session.epoch()) {
+    if (context.session().epoch() != registry.session.epoch()) {
         error = Some(MediaError::texture(tex::Error { tex::ErrorKind::DeviceMismatch }));
         return;
     }
@@ -760,18 +749,13 @@ void MediaRegistry::State::Runtime::Pump(TextureContext& context, double dt_seco
         }
     }
 
-    auto runtime_owner = self.upgrade();
-    if (! runtime_owner) {
-        error = Some(MediaError::texture(tex::Error { tex::ErrorKind::Closed }));
-        return;
-    }
     auto final         = native_access({ tex::Access::Sampled, tex::Stages::Fragment });
     final.queue_family = device().graphics_queue().family_index;
     auto reserved      = context.BeginProducerWrite({
         .view         = typed_target,
         .final        = { tex::Access::Sampled, tex::Stages::Fragment },
         .native_final = Some(final),
-        .owner        = Arc<dyn<rstd::any::Any>>::make(rstd::move(runtime_owner)),
+        .owner        = Arc<dyn<rstd::any::Any>>::make(owner.clone()),
     });
     if (reserved.is_err()) {
         auto failure = reserved.unwrap_err();
@@ -799,13 +783,13 @@ void MediaRegistry::State::Runtime::Pump(TextureContext& context, double dt_seco
     const auto                fkind = (*s.decoder)->kind();
     wavsen::video::YuvToRgba* yuv   = nullptr;
     if (fkind != wavsen::video::FrameKind::VideoToolbox) {
-        auto converted = shared_state->ensureYuv(s.width, s.height);
+        auto converted = registry.ensureYuv(s.width, s.height);
         if (converted.is_err()) {
             error = Some(converted.unwrap_err());
             publish_time();
             return;
         }
-        yuv = shared_state->yuv->get();
+        yuv = registry.yuv->get();
     }
     if (! yuv && fkind != wavsen::video::FrameKind::VideoToolbox) {
         publish_time();
@@ -1033,7 +1017,7 @@ void MediaRegistry::State::Runtime::Pump(TextureContext& context, double dt_seco
     case wavsen::video::FrameKind::VideoToolbox:
 #if __is_target_os(macos)
         if (apple_frame.is_none() ||
-            ! s.upload_apple_frame(*apple_frame, ip, converted_frame, submit_attempted)) {
+            ! s.upload_apple_frame(registry, *apple_frame, ip, converted_frame, submit_attempted)) {
             cv = Err(wavsen::video::Error(rstd::format("VideoToolbox Metal→Vulkan copy failed")));
         } else {
             cv = Ok(-1);
@@ -1068,7 +1052,7 @@ void MediaRegistry::State::Runtime::Pump(TextureContext& context, double dt_seco
     }
     CloseSyncFd(rstd::move(cv).unwrap());
     if (converted_frame.is_some() && fkind != wavsen::video::FrameKind::VideoToolbox)
-        shared_state->yuv_completion = Some(converted_frame->readiness);
+        registry.yuv_completion = Some(converted_frame->readiness);
     if (converted_frame.is_none() || ! converted_frame->submitted() ||
         converted_frame->target_kind != wavsen::video::ConvertTarget::SampledLocal ||
         converted_frame->target != ip.handle || converted_frame->width != u32(s.width) ||
@@ -1108,11 +1092,12 @@ void MediaRegistry::State::Runtime::Pump(TextureContext& context, double dt_seco
 }
 
 MediaRegistry::MediaRegistry(DeviceSession session, MediaDecodeOptions options)
-    : state_(Arc<State>::make(rstd::move(session), rstd::move(options))) {}
+    : state_(Arc<Mutex<State>>::make(rstd::move(session), rstd::move(options))) {}
 
-auto OpenMediaRuntime(Arc<MediaRegistry::State> state, const Image& image, tex::TextureViewRef view,
+auto OpenMediaRuntime(Arc<Mutex<MediaRegistry::State>> state, MediaRegistry::State& registry,
+                      const Image& image, tex::TextureViewRef view,
                       Option<Arc<dyn<VideoPlayback>>> playback)
-    -> Result<Arc<MediaRegistry::State::Runtime>, MediaError> {
+    -> Result<Arc<MediaRegistry::State::Entry>, MediaError> {
     if (image.header.kind != ImageKind::Video || image.slots.is_empty() ||
         image.slots[usize()].mipmaps.is_empty())
         return Err(
@@ -1122,8 +1107,7 @@ auto OpenMediaRuntime(Arc<MediaRegistry::State> state, const Image& image, tex::
         return Err(
             MediaError { MediaOperation::Open, MediaCause::Invalid("invalid video input"_Str) });
     auto                          video_source = mip.video_source->clone();
-    auto*                         registry     = rstd::addressof(*state);
-    MediaRegistry::State::Runtime runtime(state.clone(), rstd::move(view));
+    MediaRegistry::State::Runtime runtime(registry.session, rstd::move(view));
     runtime.key      = image.key.clone();
     auto extent      = tex::mip_extent(runtime.typed_target.texture().description(),
                                        runtime.typed_target.description().range.first_mip);
@@ -1131,17 +1115,17 @@ auto OpenMediaRuntime(Arc<MediaRegistry::State> state, const Image& image, tex::
     runtime.height   = extent.height;
     runtime.playback = rstd::move(playback);
 #if ! __is_target_os(macos)
-    auto converted = registry->ensureYuv(runtime.width, runtime.height);
+    auto converted = registry.ensureYuv(runtime.width, runtime.height);
     if (converted.is_err()) return Err(converted.unwrap_err());
 #endif
     auto factory = Box<dyn<FnMut<Box<dyn<wavsen::video::InputStream>>()>>>::make(
         [source = rstd::move(video_source)]() -> Box<dyn<wavsen::video::InputStream>> {
             return Box<dyn<wavsen::video::InputStream>>::make(RangeInputStream(source.clone()));
         });
-    const auto              requested_hwdec = ParseHwdec(registry->options.hwdec.as_str());
+    const auto              requested_hwdec = ParseHwdec(registry.options.hwdec.as_str());
     wavsen::video::OpenOpts opts {
         requested_hwdec,
-        registry->options.render_node.clone(),
+        registry.options.render_node.clone(),
     };
     const wavsen::video::Producer* producer = nullptr;
 #if __is_target_os(macos)
@@ -1150,7 +1134,7 @@ auto OpenMediaRuntime(Arc<MediaRegistry::State> state, const Image& image, tex::
     const bool needs_shared_vulkan = requested_hwdec != wavsen::video::HwAccel::None;
 #endif
     if (needs_shared_vulkan) {
-        producer = registry->ensureProducer(runtime.width, runtime.height);
+        producer = registry.ensureProducer(runtime.width, runtime.height);
         if (! producer) opts.hwaccel = wavsen::video::HwAccel::None;
     }
     // Keep EOF visible to playback control instead of rewinding inside the decoder.
@@ -1160,13 +1144,17 @@ auto OpenMediaRuntime(Arc<MediaRegistry::State> state, const Image& image, tex::
                                                                /*loop=*/false,
                                                                producer,
                                                                opts);
-    if (dec_r.is_err())
+    if (dec_r.is_err()) {
+        auto error = rstd::move(dec_r).unwrap_err();
         return Err(
-            MediaError::decoder(MediaOperation::Open, rstd::move(dec_r).unwrap_err().message));
+            MediaError::decoder(MediaOperation::Open,
+                                rstd::move(error.message),
+                                error.kind == wavsen::video::Error::Kind::DecoderUnavailable));
+    }
     runtime.decoder = rstd::Some(rstd::move(dec_r).unwrap());
 #if __is_target_os(macos)
     if ((*runtime.decoder)->kind() != wavsen::video::FrameKind::VideoToolbox) {
-        auto converted = registry->ensureYuv(runtime.width, runtime.height);
+        auto converted = registry.ensureYuv(runtime.width, runtime.height);
         if (converted.is_err()) return Err(converted.unwrap_err());
     }
 #endif
@@ -1178,16 +1166,16 @@ auto OpenMediaRuntime(Arc<MediaRegistry::State> state, const Image& image, tex::
               HwdecLabel(requested_hwdec),
               FrameKindLabel((*runtime.decoder)->kind()));
 
-    auto owned  = Arc<MediaRegistry::State::Runtime>::make(rstd::move(runtime));
-    owned->self = owned.downgrade();
-    state->runtimes.push(owned.downgrade());
+    auto owned = Arc<MediaRegistry::State::Entry>::make(rstd::move(state), rstd::move(runtime));
+    registry.runtimes.push(owned.downgrade());
     return Ok(rstd::move(owned));
 }
 
 auto MediaRegistry::Prepare(TextureContext& context, const Image& image,
-                            Option<Arc<dyn<VideoPlayback>>> playback)
+                            Option<Arc<dyn<VideoPlayback>>> playback) const
     -> Result<PreparedMediaTexture, MediaError> {
-    if (context.session().epoch() != state_->session.epoch())
+    auto state = state_->lock().unwrap();
+    if (context.session().epoch() != state->session.epoch())
         return Err(MediaError::texture(tex::Error { tex::ErrorKind::DeviceMismatch }));
     if (image.header.kind != ImageKind::Video || image.slots.is_empty() ||
         image.slots[usize()].mipmaps.is_empty())
@@ -1209,7 +1197,7 @@ auto MediaRegistry::Prepare(TextureContext& context, const Image& image,
     auto target  = rstd::move(view).unwrap();
     auto sampler = context.CreateSampler({ image.header.sample });
     if (sampler.is_err()) return Err(MediaError::texture(sampler.unwrap_err()));
-    auto runtime = OpenMediaRuntime(state_.clone(), image, target, rstd::move(playback));
+    auto runtime = OpenMediaRuntime(state_.clone(), *state, image, target, rstd::move(playback));
     if (runtime.is_err()) return Err(runtime.unwrap_err());
     tex::TextureUpload upload;
     upload.target = target;
@@ -1231,22 +1219,22 @@ auto MediaRegistry::Prepare(TextureContext& context, const Image& image,
 }
 
 auto MediaRegistry::Pump(TextureContext& context, double seconds) -> Result<usize, MediaError> {
-    if (context.session().epoch() != state_->session.epoch())
+    auto state = state_->lock().unwrap();
+    if (context.session().epoch() != state->session.epoch())
         return Err(MediaError::texture(tex::Error { tex::ErrorKind::DeviceMismatch }));
-    state_->runtimes.retain([](const auto& weak) {
+    state->runtimes.retain([](const auto& weak) {
         return ! weak.expired();
     });
     usize updated {};
-    for (const auto& weak : state_->runtimes) {
+    for (const auto& weak : state->runtimes) {
         auto runtime = weak.upgrade();
         if (! runtime) continue;
-        runtime->Pump(context, seconds);
-        if (runtime->error.is_some()) return Err(runtime->error.take().unwrap());
-        if (runtime->updated) ++updated;
+        if (rstd_try(State::Entry::Pump(*state, runtime, context, seconds))) ++updated;
     }
     return Ok(updated);
 }
-auto MediaRegistry::Drain(u64 timeout_ns) -> Result<empty, MediaError> {
+auto MediaRegistry::Drain(u64 timeout_ns) const -> Result<empty, MediaError> {
+    auto state     = state_->lock().unwrap();
     auto started   = rstd::time::Instant::now();
     auto remaining = [&] {
         auto elapsed = rstd::try_from<u64>((rstd::time::Instant::now() - started).as_nanos())
@@ -1254,10 +1242,11 @@ auto MediaRegistry::Drain(u64 timeout_ns) -> Result<empty, MediaError> {
         return elapsed >= timeout_ns ? u64() : timeout_ns - elapsed;
     };
 #if __is_target_os(macos)
-    auto drain_slots = [&](const Vec<Weak<State::Runtime>>& runtimes) -> Result<empty, tex::Error> {
+    auto drain_slots = [&](const Vec<Weak<State::Entry>>& runtimes) -> Result<empty, tex::Error> {
         for (const auto& weak : runtimes) {
-            auto runtime = weak.upgrade();
-            if (! runtime) continue;
+            auto entry = weak.upgrade();
+            if (! entry) continue;
+            auto runtime = entry->playback.lock().unwrap();
             for (auto& slot : runtime->apple_upload_slots) {
                 if (slot.pending && slot.fence) {
                     auto result = slot.fence.Wait(remaining().to_primitive());
@@ -1268,45 +1257,47 @@ auto MediaRegistry::Drain(u64 timeout_ns) -> Result<empty, MediaError> {
         }
         return Ok(empty {});
     };
-    auto active = drain_slots(state_->runtimes);
+    auto active = drain_slots(state->runtimes);
     if (active.is_err()) return Err(MediaError::texture(active.unwrap_err()));
-    auto retired = drain_slots(state_->retiring);
+    auto retired = drain_slots(state->retiring);
     if (retired.is_err()) return Err(MediaError::texture(retired.unwrap_err()));
 #endif
-    if (state_->yuv.is_none()) return Ok(empty {});
-    if (state_->yuv_completion.is_some()) {
-        const auto observed = (*state_->yuv)->wait_completion(*state_->yuv_completion, remaining());
+    if (state->yuv.is_none()) return Ok(empty {});
+    if (state->yuv_completion.is_some()) {
+        const auto observed = (*state->yuv)->wait_completion(*state->yuv_completion, remaining());
         if (! observed.observed() || ! observed.completed.valid() ||
-            ! vvk::CompletionCovers(observed.completed, *state_->yuv_completion))
+            ! vvk::CompletionCovers(observed.completed, *state->yuv_completion))
             return Err(MediaError::texture(texture_error(
                 observed.api_result == VK_SUCCESS ? VK_TIMEOUT : observed.api_result)));
     }
-    auto drained = (*state_->yuv)->drain_submissions(remaining());
+    auto drained = (*state->yuv)->drain_submissions(remaining());
     if (drained.is_err()) {
         return Err(MediaError::decoder(MediaOperation::Convert, drained.unwrap_err().message));
     }
-    (void)state_->yuv_completion.take();
-    state_->retiring.retain([](const auto& weak) {
+    (void)state->yuv_completion.take();
+    state->retiring.retain([](const auto& weak) {
         return ! weak.expired();
     });
     return Ok(empty {});
 }
 void MediaRegistry::SetOptions(MediaDecodeOptions options) {
-    state_->options = rstd::move(options);
-    state_->runtimes.retain([](const auto& weak) {
+    auto state     = state_->lock().unwrap();
+    state->options = rstd::move(options);
+    state->runtimes.retain([](const auto& weak) {
         return ! weak.expired();
     });
-    state_->retiring.retain([](const auto& weak) {
+    state->retiring.retain([](const auto& weak) {
         return ! weak.expired();
     });
-    if (state_->runtimes.is_empty() && state_->retiring.is_empty()) (void)state_->producer.take();
+    if (state->runtimes.is_empty() && state->retiring.is_empty()) (void)state->producer.take();
 }
-void MediaRegistry::Clear() {
-    state_->retiring.retain([](const auto& weak) {
+void MediaRegistry::Clear() const {
+    auto state = state_->lock().unwrap();
+    state->retiring.retain([](const auto& weak) {
         return ! weak.expired();
     });
-    for (auto& weak : state_->runtimes) state_->retiring.push(rstd::move(weak));
-    state_->runtimes.clear();
+    for (auto& weak : state->runtimes) state->retiring.push(rstd::move(weak));
+    state->runtimes.clear();
 }
 
 } // namespace owe::video
@@ -1314,9 +1305,13 @@ void MediaRegistry::Clear() {
 export namespace owe::video
 {
 inline auto ResourceFailure(MediaError error) -> vrento::resource::ResourceError {
-    return vrento::resource::ResourceError::external(
-        rstd::format("video operation={}", int(error.operation)),
-        Box<dyn<rstd::error::Error>>::make(rstd::move(error)));
+    const bool unavailable = error.cause.is_Decoder() && error.cause.as_Decoder().unavailable;
+    auto       message     = unavailable ? error.cause.as_Decoder().message.clone()
+                                         : rstd::format("media operation={}", int(error.operation));
+    auto       failure     = vrento::resource::ResourceError::external(
+        rstd::move(message), Box<dyn<rstd::error::Error>>::make(rstd::move(error)));
+    if (unavailable) failure.kind = vrento::resource::ResourceErrorKind::Unsupported;
+    return failure;
 }
 struct WavsenTextureFactory {
     MediaRegistry media;
@@ -1331,7 +1326,7 @@ template<>
 struct Impl<vrento::resource_registry::TextureProducer,
             sync::Arc<dyn<owe::video::MediaTextureProducer>>>
     : ImplBase<sync::Arc<dyn<owe::video::MediaTextureProducer>>> {
-    auto Pump(vrento::vulkan::TextureContext& context, double seconds)
+    auto Pump(vrento::vulkan::TextureContext& context, double seconds) const
         -> Result<empty, vrento::resource::ResourceError> {
         auto result = self()->Pump(context, seconds);
         if (result.is_err()) return Err(owe::video::ResourceFailure(result.unwrap_err()));
@@ -1342,9 +1337,11 @@ template<>
 struct Impl<vrento::resource_registry::TextureProducerFactory, owe::video::WavsenTextureFactory>
     : ImplBase<owe::video::WavsenTextureFactory> {
     auto Create(vrento::vulkan::TextureContext& context, sync::Arc<vrento::Image> image,
-                Option<sync::Arc<dyn<vrento::VideoPlayback>>> playback)
+                Option<sync::Arc<dyn<vrento::VideoPlayback>>> playback) const
         -> Result<vrento::resource_registry::ProducedTexture, vrento::resource::ResourceError> {
-        auto result = self().media.Prepare(context, *image, rstd::move(playback));
+        auto result = image->header.kind == vrento::ImageKind::Dynamic
+                          ? owe::video::PrepareAnimation(context, *image, rstd::move(playback))
+                          : self().media.Prepare(context, *image, rstd::move(playback));
         if (result.is_err()) return Err(owe::video::ResourceFailure(result.unwrap_err()));
         auto                                       media = rstd::move(result).unwrap();
         vrento::resource_registry::ProducedTexture produced;
@@ -1354,8 +1351,8 @@ struct Impl<vrento::resource_registry::TextureProducerFactory, owe::video::Wavse
             rstd::move(media.producer)));
         return Ok(rstd::move(produced));
     }
-    void Clear() { self().media.Clear(); }
-    auto Drain(u64 timeout) -> Result<empty, vrento::resource::ResourceError> {
+    void Clear() const { self().media.Clear(); }
+    auto Drain(u64 timeout) const -> Result<empty, vrento::resource::ResourceError> {
         auto result = self().media.Drain(timeout);
         if (result.is_err()) return Err(owe::video::ResourceFailure(result.unwrap_err()));
         return Ok(empty {});

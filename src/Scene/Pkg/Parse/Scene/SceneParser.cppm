@@ -48,11 +48,12 @@ struct SceneParseOptions {
     Option<SceneSoundUnmountCallback> sound_unmount;
     Option<SceneSoundMountCallback>   sound_mount;
     TextureMemoryOptions              texture_memory;
+    SceneShadowSettings               shadows;
 };
 
 struct ParsedScene {
     Box<Scene>               scene;
-    Arc<UniformRuntimeInput> runtime_input;
+    Box<UniformRuntimeInput> runtime_input;
 };
 
 class SceneParser {

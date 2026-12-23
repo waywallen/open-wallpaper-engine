@@ -5,7 +5,6 @@ PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ENV_FILE="$PROJECT_DIR/environment.yml"
 ENV_NAME="${OWE_CONDA_ENV:-owe-plugin}"
 ENV_PREFIX="${OWE_CONDA_PREFIX:-$PROJECT_DIR/build/conda-envs/$ENV_NAME}"
-BUILD_TYPE="${BUILD_TYPE:-Release}"
 WAYWALLEN_REF="${WAYWALLEN_REF:-main}"
 WAYWALLEN_SRC="${WAYWALLEN_SRC:-$PROJECT_DIR/build/waywallen-src}"
 BRIDGE_INSTALL_DIR="${BRIDGE_INSTALL_DIR:-$PROJECT_DIR/build/waywallen-bridge-install}"
@@ -18,12 +17,12 @@ PACKAGE_NAME="open-wallpaper-engine"
 info() { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
 fail() { printf '\033[1;31mERROR:\033[0m %s\n' "$*" >&2; exit 1; }
 
-case "$BUILD_TYPE" in
-    Debug) LITO_PROFILE="${LITO_PROFILE:-debug}" ;;
-    Release) LITO_PROFILE="${LITO_PROFILE:-release}" ;;
-    RelWithDebInfo) LITO_PROFILE="${LITO_PROFILE:-relwithdebinfo}" ;;
-    *) fail "unsupported BUILD_TYPE for lito profile: $BUILD_TYPE" ;;
-esac
+profile="${LITO_PROFILE:-appimage}"
+bridge_profile="$profile"
+if [[ "$profile" == appimage ]]; then
+    # Older Waywallen refs only provide the built-in profiles.
+    bridge_profile=release
+fi
 
 host_arch="$(uname -m)"
 case "$host_arch" in
@@ -41,6 +40,9 @@ ENV_MERGED_FILE="$PROJECT_DIR/build/environment-${CONDA_TARGET}.yml"
 CONDA_TARGET_PACKAGES=(
     "clang_${CONDA_TARGET}=22"
     "clangxx_${CONDA_TARGET}=22"
+    # Vui's plugin needs std::quoted stream operators from import std.
+    "libstdcxx-devel_${CONDA_TARGET}=16"
+    "libstdcxx=16"
     "sysroot_${CONDA_TARGET}=2.28"
     "mesa-libgbm-devel-conda-${CONDA_GBM_ARCH}=23.1.4"
 )
@@ -136,6 +138,7 @@ set -u
 
 command -v patchelf >/dev/null || fail "patchelf not found; install it before building the package"
 command -v llvm-objcopy >/dev/null || fail "llvm-objcopy not found"
+command -v patchelf >/dev/null || fail "patchelf not found"
 command -v wayland-scanner >/dev/null || fail "wayland-scanner not found"
 
 if [[ ! -d "$WAYWALLEN_SRC/.git" ]]; then
@@ -155,17 +158,17 @@ else
 fi
 
 info "Preparing shared waywallen build dependencies"
-bash "$WAYWALLEN_SRC/scripts/build_ffmpeg.sh"
+FFMPEG_VERSION="${FFMPEG_VERSION:-n7.1.6}" bash "$WAYWALLEN_SRC/scripts/build_ffmpeg.sh"
 bash "$WAYWALLEN_SRC/scripts/copy_syslibs.sh"
 
 info "Cleaning install prefixes"
 rm -rf "$BRIDGE_INSTALL_DIR" "$SCENE_DIR" "$WEB_DIR"
 mkdir -p "$BRIDGE_INSTALL_DIR" "$SCENE_DIR" "$WEB_DIR" "$DIST_DIR"
 
-info "Building waywallen bridge"
+info "Building waywallen bridge ($bridge_profile)"
 "$LITO_BIN" -C "$WAYWALLEN_SRC" install -p waywallen-bridge \
     --no-config \
-    --profile "$LITO_PROFILE" \
+    --profile "$bridge_profile" \
     --prefix "$BRIDGE_INSTALL_DIR" \
     --config "tools.pkg-config.search-path=[\"$CONDA_PREFIX/lib/pkgconfig\"]"
 
@@ -178,7 +181,7 @@ OWE_WAYWALLEN_VARIANT=scene OWE_WAYWALLEN_PLUGIN_BUNDLE_LAYOUT=ON "$LITO_BIN" in
     --no-config \
     --no-default-features \
     --features scene \
-    --profile "$LITO_PROFILE" \
+    --profile "$profile" \
     --prefix "$SCENE_DIR" \
     --config "tools.pkg-config.search-path=[\"$BRIDGE_INSTALL_DIR/lib/pkgconfig\",\"$CONDA_PREFIX/lib/pkgconfig\"]"
 
@@ -188,7 +191,7 @@ OWE_WAYWALLEN_VARIANT=web OWE_WAYWALLEN_PLUGIN_BUNDLE_LAYOUT=ON "$LITO_BIN" inst
     --no-config \
     --no-default-features \
     --features web \
-    --profile "$LITO_PROFILE" \
+    --profile "$profile" \
     --prefix "$WEB_DIR" \
     --config "tools.pkg-config.search-path=[\"$BRIDGE_INSTALL_DIR/lib/pkgconfig\",\"$CONDA_PREFIX/lib/pkgconfig\"]"
 

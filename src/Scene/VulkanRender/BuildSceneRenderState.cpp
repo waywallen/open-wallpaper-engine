@@ -278,6 +278,26 @@ static bool DrawsParticles(const SceneMaterial& material) {
     return name.starts_with("genericparticle"_str) || name.starts_with("genericropeparticle"_str);
 }
 
+static auto ClearDepth(ExtraInfo& extra, ContentRef version, float depth) -> ContentRef {
+    auto clear_pass = extra.graph.reserve_pass_id();
+    Remember(extra, extra.graph.add_pass(clear_pass, {}, "clear-depth"_Str));
+    version = Remember(extra, extra.textures.output(extra.graph, clear_pass, version));
+    vrento::vulkan::GraphicsClearDesc clear;
+    clear.resources.attachments.depth = Some(vrento::vulkan::GraphicsAttachment {
+        .target = version.clone(),
+        .load   = vrento::vulkan::AttachmentLoad::Clear,
+        .clear  = { depth, 0.0f, 0.0f, 0.0f },
+    });
+    auto declared = vrento::vulkan::declare_input(extra.graph, clear_pass, rstd::move(clear), 1);
+    if (declared.is_err()) {
+        extra.error = Some(declared.unwrap_err());
+        return version;
+    }
+    extra.descriptions.push(rstd::move(declared).unwrap());
+    PublishTexture(extra, version);
+    return version;
+}
+
 static void AddMaterialTextureReads(SceneMaterial& material, ref<str> pass_output, ExtraInfo& extra,
                                     fg::PassId pass, vulkan::SceneDraw::Desc& pdesc,
                                     bool reuses_previous_output) {
@@ -325,23 +345,8 @@ static void AddMaterialTextureReads(SceneMaterial& material, ref<str> pass_outpu
             auto        version = SelectTexture(
                 extra, { .key = request.name.clone(), .definition = resource->clone() });
             if (! extra.depth_initialized_outputs.contains(source.key.as_str())) {
-                auto clear_pass = extra.graph.reserve_pass_id();
-                Remember(extra, extra.graph.add_pass(clear_pass, {}, "clear-depth"_Str));
-                version = Remember(extra, extra.textures.output(extra.graph, clear_pass, version));
-                vrento::vulkan::GraphicsClearDesc clear;
-                clear.resources.attachments.depth = Some(vrento::vulkan::GraphicsAttachment {
-                    .target = version.clone(),
-                    .load   = vrento::vulkan::AttachmentLoad::Clear,
-                    .clear  = { (**target).depth_clear_value, 0.0f, 0.0f, 0.0f },
-                });
-                auto declared =
-                    vrento::vulkan::declare_input(extra.graph, clear_pass, rstd::move(clear), 1);
-                if (declared.is_err()) {
-                    extra.error = Some(declared.unwrap_err());
-                    return;
-                }
-                extra.descriptions.push(rstd::move(declared).unwrap());
-                PublishTexture(extra, version);
+                version = ClearDepth(extra, version, (**target).depth_clear_value);
+                if (extra.error) return;
                 (void)extra.depth_initialized_outputs.insert(source.key.clone());
             }
             pdesc.texture_bindings.push(vulkan::TextureBindingRequest {
@@ -510,11 +515,11 @@ static SceneNodeLayer* ToGraphPass(SceneNode* node, ref<str> output, ExtraInfo& 
         if (render_view == SceneRenderViewKind::Reflection &&
             SamplesRenderTarget(*material, view_output))
             continue;
-        Option<Arc<SceneMaterial>> material_override;
+        Option<owe::SceneRef<SceneMaterial>> material_override;
         if (imgeff != nullptr && submesh.output_override.is_empty() && ! submesh.preserve_output) {
             auto source_blend = imgeff->IntermediateSourceBlend();
             if (source_blend.is_some()) {
-                material_override = Some(Arc<SceneMaterial>::make(*material));
+                material_override = Some(owe::SceneRef<SceneMaterial>::make(*material));
                 (*material_override)->SetBlendMode(*source_blend);
             }
         }
@@ -995,42 +1000,32 @@ static void EmitPlanarReflectionNode(SceneNode* node, ExtraInfo& extra,
     }
 }
 
-static void EmitShadowPasses(ExtraInfo& extra) {
-    if (extra.render_scene == nullptr) return;
-    auto definitions = extra.render_scene->ShadowDefinitions();
-    if (definitions.is_empty()) return;
-    const auto& definition = definitions.first().unwrap().get();
-    const auto  target     = definition.target.as_str();
-    bool        first      = true;
+static void EmitShadowBatch(ExtraInfo& extra, const SceneShadowDefinition& definition,
+                            usize batch) {
+    if (definition.viewports.is_empty()) return;
+    const auto target = definition.target.as_str();
 
     for (const auto& caster : extra.render_scene->ShadowCasters()) {
         const auto* item = extra.render_scene->renderItem(caster.render_item);
         if (item == nullptr || ! caster.material) continue;
         auto draw = extra.scene->ResourceIndex().resolve(item->scene_draw_item);
         if (draw.is_none() || draw->node == nullptr || draw->mesh == nullptr) continue;
-        extra.scene->ResolveMaterialTextureSources(*caster.material);
-
         EmitDraw(
             extra,
             caster.material->name.is_empty() ? "shadow"_str : caster.material->name.as_str(),
-            [&,
-             item,
-             draw,
-             material       = caster.material.clone(),
-             instance_count = caster.instance_count,
-             clear_depth    = first,
-             target](fg::PassId pass, vulkan::SceneDraw::Input& input) {
+            [&](fg::PassId pass, vulkan::SceneDraw::Input& input) {
                 auto& pdesc            = input.description;
                 input.updates.node     = Some(mut_ref<SceneNode>::from_raw_parts(draw->node));
                 pdesc.draw_item        = item->scene_draw_item;
                 pdesc.render_item      = item->id;
                 pdesc.submesh_index    = item->submesh_index;
                 pdesc.graph_pass_index = usize(pass.value);
-                input.updates.material_override = Some(material.clone());
+                input.updates.material_override = Some(caster.material.clone());
                 pdesc.depth_only                = true;
-                pdesc.instance_count            = instance_count;
+                pdesc.instance_count            = rstd::as_cast<u32>(definition.viewports.len());
+                pdesc.shadow_batch              = batch;
+                pdesc.uniform_source            = definition.uniform_source;
                 pdesc.output                    = rstd::into(target);
-                pdesc.clear_depth               = clear_depth;
 
                 pdesc.viewports.reserve(definition.viewports.len());
                 pdesc.scissors.reserve(definition.viewports.len());
@@ -1051,20 +1046,22 @@ static void EmitShadowPasses(ExtraInfo& extra) {
                     });
                 }
 
-                AddMaterialTextureReads(*material, target, extra, pass, pdesc, true);
+                AddMaterialTextureReads(*caster.material, target, extra, pass, pdesc, true);
                 auto atlas = Remember(
                     extra,
                     extra.textures.output(
                         extra.graph, pass, SelectTexture(extra, MakeTextureDesc(extra, target))));
                 auto state = extra.textures.find(atlas);
                 if (state == nullptr) return;
+                pdesc.clear_depth = atlas.first_output();
+                if (! pdesc.clear_depth)
+                    Remember(extra, extra.textures.reuse_storage(extra.graph, atlas));
                 pdesc.depth_use     = Some(Use(extra, atlas));
                 pdesc.depth_request = state->spec.definition.valid()
                                           ? Some(state->spec.request().clone())
                                           : None<vulkan::TextureRequest>();
                 PublishTexture(extra, atlas);
             });
-        first = false;
     }
 }
 
@@ -1132,7 +1129,22 @@ auto owe::BuildSceneRenderState(Scene& scene, const RenderSceneSnapshot& render_
     HashSet<const SceneNode*> emit_skip_subtrees;
     CollectEmitSkipSubtrees(scene.RootMut().as_raw_ptr(), scene, linked_ids, emit_skip_subtrees);
 
-    EmitShadowPasses(extra);
+    for (const auto& caster : render_scene.ShadowCasters())
+        if (caster.material) scene.ResolveMaterialTextureSources(*caster.material);
+    const auto batches = render_scene.ShadowDefinitions();
+    for (usize batch {}; batch < batches.len(); ++batch) {
+        if (! render_scene.ShadowCasters().is_empty()) {
+            EmitShadowBatch(extra, batches[batch], batch);
+            continue;
+        }
+        const auto key = batches[batch].target.as_str();
+        if (extra.selected.contains_key(key)) continue;
+        auto target = scene.RenderTarget(key);
+        if (target)
+            ClearDepth(extra,
+                       SelectTexture(extra, MakeTextureDesc(extra, key)),
+                       (**target).depth_clear_value);
+    }
 
     if (scene.PlanarReflectionEnabled()) {
         auto reflection = SelectTexture(extra, MakeTextureDesc(extra, WE_REFLECTION_PREFIX));
@@ -1179,6 +1191,7 @@ auto owe::BuildSceneRenderState(Scene& scene, const RenderSceneSnapshot& render_
     auto post_processes = scene.PostProcesses();
     for (usize index {}; index < post_processes.len(); ++index) {
         const auto& pp = post_processes[index];
+        if (! pp->enabled) continue;
         if (pp->single_sample_depth_target) {
             auto target = scene.RenderTarget(pp->single_sample_depth_target->as_str());
             if (! target || (**target).sample_count != 1) {

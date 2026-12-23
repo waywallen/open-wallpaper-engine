@@ -253,7 +253,8 @@ auto SceneDraw::declareResources(ResourceDeclarationContext& context)
                         },
                         rstd::move(request));
                 } else {
-                    const bool stable = m_desc.draw_item.Valid() && ! updates_.material_override;
+                    const bool stable = m_desc.draw_item.Valid() && ! updates_.material_override &&
+                                        ! m_desc.uniform_source;
                     request.identity  = Some(resource::BufferIdentity {
                         .kind   = u32(unsigned(stable ? DrawBufferIdentityKind::Uniform
                                                       : DrawBufferIdentityKind::GraphUniform)),
@@ -641,7 +642,8 @@ auto SceneDraw::createUniformBufferUpdates(
                                             draw->node_id,
                                             (**prepared).shader,
                                             use.block_index,
-                                            material->customShader.owned_parameters.as_slice());
+                                            material->customShader.owned_parameters.as_slice(),
+                                            m_desc.uniform_source);
         if (plan.is_err()) return Err(plan.unwrap_err());
         if (block.scope == resource::ShaderArtifactUniformBlock::Scope::Shared) {
             updates.add(Box<dyn<UniformBufferUpdate>>::make(
@@ -1040,6 +1042,13 @@ auto SceneDraw::frameData(const DrawBindingContext&              context,
     input.bindings  = Some((*draw_bindings_).clone());
     input.instances = m_desc.instance_count.to_primitive();
     input.visible   = visible_;
+    if (m_desc.depth_only && updates_.node) {
+        const auto& counts = (*updates_.node)->shadow.instance_counts;
+        if (m_desc.shadow_batch < counts.len()) {
+            input.instances = counts[m_desc.shadow_batch].to_primitive();
+            input.visible &= input.instances != 0;
+        }
+    }
     if (context.global_descriptor) input.descriptors.push((**context.global_descriptor).clone());
     for (const auto& use : m_desc.descriptor_bindings) {
         auto prepared = context.resources->Resolve(use.binding);

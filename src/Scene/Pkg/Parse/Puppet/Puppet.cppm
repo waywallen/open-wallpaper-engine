@@ -15,6 +15,22 @@ export namespace owe
 
 class PuppetLayer;
 
+struct ModelBounds {
+    Eigen::Vector3f center;
+    Eigen::Vector3f half_extent;
+};
+
+class ModelBoundsBuilder {
+public:
+    bool Include(const Eigen::Vector3f& minimum, const Eigen::Vector3f& maximum);
+    auto Finish() const -> Option<ModelBounds>;
+
+private:
+    Eigen::Vector3f m_minimum;
+    Eigen::Vector3f m_maximum;
+    bool            m_initialized {};
+};
+
 class Puppet {
 public:
     enum class PlayMode
@@ -104,7 +120,7 @@ public:
     };
 
     // Per-bone, per-frame curve (anim.length + 1 samples). Reused by both the
-    // mdla>=3 blend_curves block and mdla==6 scalar_curves
+    // mdla>=3 blend_curves block and mdla>=6 scalar_curves
     // (draw order values).
     struct BoneFrameCurve {
         Vec<float> values;
@@ -157,7 +173,7 @@ public:
         array<float, 3> aabb_min {};
         array<float, 3> aabb_max {};
         bool            has_aabb { false };
-        // MDLA v6 per-bone draw order curves, sampled independently of TRS.
+        // MDLA v6+ per-bone draw order curves, sampled independently of TRS.
         Vec<BoneFrameCurve> scalar_curves;
         // Source animation and frame range for editor-created clips.
         Option<AnimSourceClip> source_clip;
@@ -246,6 +262,7 @@ public:
     };
 
     void prepared(slice<AnimationLayer>);
+    auto Bounds(const Option<ModelBounds>& mesh) const -> Option<ModelBounds>;
 
     // Borrowed until this instance is evaluated, prepared, or destroyed again.
     slice<Eigen::Affine3f>  genFrame(double time) noexcept;
@@ -259,10 +276,10 @@ public:
     void          ResetBonePhysics(Option<u32> index) noexcept;
     Option<usize> attachmentIndex(ref<str> name) const noexcept;
     Option<Eigen::Affine3f> attachmentTransform(usize index, double time) noexcept;
-    auto AnimationPlaybacks() const noexcept -> slice<Arc<SceneAnimationPlayback>>;
-    auto AnimationPlayback(i32 layer_id) const -> Option<Arc<SceneAnimationPlayback>>;
-    auto AnimationPlaybackAt(usize index) const -> Option<Arc<SceneAnimationPlayback>>;
-    void SetRuntimeAnimationLayer(usize index, Arc<SceneAnimationLayer> state);
+    auto AnimationPlaybacks() const noexcept -> slice<owe::SceneRef<SceneAnimationPlayback>>;
+    auto AnimationPlayback(i32 layer_id) const -> Option<owe::SceneRef<SceneAnimationPlayback>>;
+    auto AnimationPlaybackAt(usize index) const -> Option<owe::SceneRef<SceneAnimationPlayback>>;
+    void SetRuntimeAnimationLayer(usize index, owe::SceneRef<SceneAnimationLayer> state);
     void SetAnimationVisible(i32 layer_id, bool visible);
     auto TextureChannelBlendMap(double time) noexcept -> slice<float>;
 
@@ -277,12 +294,12 @@ public:
 
 private:
     struct Layer {
-        AnimationLayer                       anim_layer;
-        const Puppet::Animation*             anim { nullptr };
-        Option<Arc<SceneAnimationPlayback>>  playback;
-        Option<Arc<SceneAnimationLayer>>     state;
-        bool                                 legacy_absolute_base { false };
-        Puppet::Animation::InterpolationInfo interp_info {};
+        AnimationLayer                                anim_layer;
+        const Puppet::Animation*                      anim { nullptr };
+        Option<owe::SceneRef<SceneAnimationPlayback>> playback;
+        Option<owe::SceneRef<SceneAnimationLayer>>    state;
+        bool                                          legacy_absolute_base { false };
+        Puppet::Animation::InterpolationInfo          interp_info {};
 
         bool IsAdditiveTransform() const { return anim_layer.additive && ! legacy_absolute_base; }
         bool Visible() const { return state.is_some() ? (*state)->Visible() : anim_layer.visible; }
@@ -297,14 +314,14 @@ private:
         Eigen::Vector3f velocity { Eigen::Vector3f::Zero() };
     };
 
-    Vec<Layer>                       m_layers;
-    Vec<Arc<SceneAnimationPlayback>> m_playbacks;
-    Vec<float>                       m_texture_channel_blend_map;
-    Vec<Eigen::Affine3f>             m_final_affines;
-    Vec<Option<Eigen::Affine3f>>     m_script_bone_overrides;
-    Vec<Option<SpringState>>         m_springs;
-    u64                              m_physics_revision {};
-    Arc<Puppet>                      m_puppet;
+    Vec<Layer>                                 m_layers;
+    Vec<owe::SceneRef<SceneAnimationPlayback>> m_playbacks;
+    Vec<float>                                 m_texture_channel_blend_map;
+    Vec<Eigen::Affine3f>                       m_final_affines;
+    Vec<Option<Eigen::Affine3f>>               m_script_bone_overrides;
+    Vec<Option<SpringState>>                   m_springs;
+    u64                                        m_physics_revision {};
+    Arc<Puppet>                                m_puppet;
 };
 
 } // namespace owe

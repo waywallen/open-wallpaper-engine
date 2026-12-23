@@ -19,7 +19,6 @@ permissions:
   contents: read
 
 env:
-  BUILD_TYPE: RelWithDebInfo
   DIST_DIR: ${{ github.workspace }}/dist
   INSTALL_DIR: ${{ github.workspace }}/build/waywallen-plugin-install
   OWE_CONDA_ENV: owe-plugin

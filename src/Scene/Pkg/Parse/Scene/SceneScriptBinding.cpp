@@ -116,15 +116,17 @@ bool AppendLayerCompositePassthroughEffect(fs::VFS& vfs, wpscene::ImageObject& i
     return true;
 }
 
-Arc<PuppetLayer> MakePuppetLayer(Arc<Puppet> puppet, slice<wpscene::PuppetAnimationLayer> layers) {
-    auto                             out = Arc<PuppetLayer>::make(rstd::move(puppet));
+SceneRef<PuppetLayer> MakePuppetLayer(Arc<Puppet>                          puppet,
+                                      slice<wpscene::PuppetAnimationLayer> layers) {
+    auto                             out = SceneRef<PuppetLayer>::make(rstd::move(puppet));
     Vec<PuppetLayer::AnimationLayer> playback_layers;
     for (const auto& layer : layers) playback_layers.push(layer.playback.Clone());
     out->prepared(playback_layers.as_slice());
     return out;
 }
 
-void RegisterPuppetLayer(SceneLayerBuildContext& context, SceneNode* node, Arc<PuppetLayer> layer) {
+void RegisterPuppetLayer(SceneLayerBuildContext& context, SceneNode* node,
+                         SceneRef<PuppetLayer> layer) {
     if (! node) return;
     for (const auto& playback : layer->AnimationPlaybacks())
         node->RegisterAnimation(playback.clone());
@@ -133,8 +135,8 @@ void RegisterPuppetLayer(SceneLayerBuildContext& context, SceneNode* node, Arc<P
     (void)registry.by_node.insert(node, rstd::move(layer));
 }
 
-Option<Arc<PuppetLayer>> LookupPuppetLayer(const Arc<PuppetLayerRegistry>& layers,
-                                           SceneNode*                      node) {
+Option<SceneRef<PuppetLayer>> LookupPuppetLayer(const SceneRef<PuppetLayerRegistry>& layers,
+                                                SceneNode*                           node) {
     if (! node) return None();
     if (auto layer = layers->by_node.get(node); layer.is_some()) return Some((**layer).clone());
     if (auto fallback = layers->fallback_by_node.get(node); fallback.is_some()) {
@@ -184,9 +186,9 @@ void RegisterImageAlignmentBinding(SceneLayerBuildContext& context, SceneNode* n
     });
 }
 
-Option<Arc<PuppetLayer>> FindPuppetLayerWithBone(const Arc<PuppetLayerRegistry>& layers,
-                                                 SceneNode* node, ref<str> name,
-                                                 rstd::uint32_t& index) {
+Option<SceneRef<PuppetLayer>> FindPuppetLayerWithBone(const SceneRef<PuppetLayerRegistry>& layers,
+                                                      SceneNode* node, ref<str> name,
+                                                      rstd::uint32_t& index) {
     if (! node) return None();
     if (auto layer = layers->by_node.get(node); layer.is_some()) {
         index = (**layer)->boneIndex(name);
@@ -368,13 +370,13 @@ void ApplyPuppetAnimationValue(SceneAnimationLayer& state, ref<str> name, float 
 } // namespace
 
 void WirePuppetAnimationScripts(SceneLayerBuildContext& context, SceneNode* node,
-                                Arc<PuppetLayer>                     puppet,
+                                SceneRef<PuppetLayer>                puppet,
                                 slice<wpscene::PuppetAnimationLayer> layers) {
     if (! node) return;
-    Vec<Arc<SceneAnimationLayer>> states;
+    Vec<SceneRef<SceneAnimationLayer>> states;
     for (usize index {}; index < layers.len(); ++index) {
         const auto& layer = layers[index];
-        auto        state = Arc<SceneAnimationLayer>::make(layer.playback.name.clone());
+        auto        state = SceneRef<SceneAnimationLayer>::make(layer.playback.name.clone());
         state->SetPlayback(puppet->AnimationPlaybackAt(index));
         state->SetBlend(static_cast<float>(layer.playback.blend));
         if (layer.playback.rate > 0.0) state->SetRate(static_cast<float>(layer.playback.rate));
@@ -430,8 +432,8 @@ void WirePuppetAnimationScripts(SceneLayerBuildContext& context, SceneNode* node
                     context.scene->RegisterNode(*node));
             }
             if (spec.script.is_none()) continue;
-            auto                                track = state->FieldAnimation(spec.field.as_str());
-            Option<Arc<SceneAnimationPlayback>> playback;
+            auto track = state->FieldAnimation(spec.field.as_str());
+            Option<SceneRef<SceneAnimationPlayback>> playback;
             if (track.is_some())
                 playback = Some(track->playback.clone());
             else if (spec.field == "visible"_str)
@@ -526,10 +528,10 @@ Json ScriptInitialValueForField(ref<str> field, const Json& value) {
 namespace owe
 {
 
-void WireFieldScripts(SceneLayerBuildContext& context, const Arc<SceneNode>& node_sp,
-                      const wpscene::FieldBindings&                             fb,
-                      Option<Arc<dyn<FnMut<void(const script::ScriptValue&)>>>> origin_apply,
-                      Option<Arc<dyn<FnMut<void(const script::ScriptValue&)>>>> scale_apply) {
+void WireFieldScripts(SceneLayerBuildContext& context, const SceneRef<SceneNode>& node_sp,
+                      const wpscene::FieldBindings&                          fb,
+                      Option<Arc<dyn<Fn<void(const script::ScriptValue&)>>>> origin_apply,
+                      Option<Arc<dyn<Fn<void(const script::ScriptValue&)>>>> scale_apply) {
     SceneNode* node = node_sp.as_ptr();
 
     auto parallax_binding = fb.Get("parallaxDepth"_str);
@@ -589,7 +591,7 @@ void WireFieldScripts(SceneLayerBuildContext& context, const Arc<SceneNode>& nod
         }
         auto sha           = utils::genSha1(rstd::as_bytes(sb.source.as_str().as_bytes()));
         auto initial_value = ScriptInitialValueForField(field, sb.initial_value);
-        Option<Arc<SceneAnimationPlayback>> animation;
+        Option<SceneRef<SceneAnimationPlayback>> animation;
         if (binding.animation.is_some())
             animation = Some(ResolveAnimationTrack(context, binding).playback.clone());
         auto* fs = rt.MakeFieldScript(sb.source.as_str(),
@@ -639,7 +641,7 @@ void WireFieldScripts(SceneLayerBuildContext& context, const Arc<SceneNode>& nod
     }
 }
 
-void WireLightParameterBindings(SceneLayerBuildContext& context, const Arc<SceneNode>& node,
+void WireLightParameterBindings(SceneLayerBuildContext& context, const SceneRef<SceneNode>& node,
                                 SceneLight& light, const wpscene::FieldBindings& fields) {
     using Parameters = SceneLight::Parameters;
     struct ScalarField {
@@ -705,7 +707,7 @@ void WireImageEffectVisibilityScript(SceneLayerBuildContext& context, SceneNode*
     auto& ss  = EnsureScriptScene(context);
     auto& rt  = ss.runtime();
     auto  sha = utils::genSha1(rstd::as_bytes(sb.source.as_str().as_bytes()));
-    Option<Arc<SceneAnimationPlayback>> animation;
+    Option<SceneRef<SceneAnimationPlayback>> animation;
     if (binding->animation.is_some()) {
         auto track = ResolveAnimationTrack(context, *binding);
         node->RegisterAnimation(track.playback.clone());
@@ -774,7 +776,7 @@ void WireGeneralFieldScripts(SceneLayerBuildContext& context, const wpscene::Fie
         }
 
         auto sha = utils::genSha1(rstd::as_bytes(sb.source.as_str().as_bytes()));
-        Option<Arc<SceneAnimationPlayback>> animation;
+        Option<SceneRef<SceneAnimationPlayback>> animation;
         if (binding.animation.is_some()) {
             auto track = ResolveAnimationTrack(context, binding);
             if (context.global_camera_node.is_some())
@@ -834,9 +836,9 @@ void WireGeneralFieldScripts(SceneLayerBuildContext& context, const wpscene::Fie
     }
 }
 
-void WireCameraFieldScripts(SceneLayerBuildContext& context, const Arc<SceneNode>& node_sp,
-                            const Arc<SceneCameraPath>&   camera_path,
-                            const wpscene::FieldBindings& fb) {
+void WireCameraFieldScripts(SceneLayerBuildContext& context, const SceneRef<SceneNode>& node_sp,
+                            const SceneRef<SceneCameraPath>& camera_path,
+                            const wpscene::FieldBindings&    fb) {
     SceneNode* node                  = node_sp.as_ptr();
     auto&      ss                    = EnsureScriptScene(context);
     auto&      rt                    = ss.runtime();

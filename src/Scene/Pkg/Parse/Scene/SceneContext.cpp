@@ -1,5 +1,6 @@
 module wescene.pkg.parse;
 import :scene_context;
+import wescene.scene_ref;
 import rstd;
 
 using namespace rstd::prelude;
@@ -22,7 +23,7 @@ auto owe::ResolveTextureSize(Scene& scene, ref<str> texture) -> Option<array<flo
     return Some(array<float, 2> { width, height });
 }
 
-void owe::SetUniformConfig(SceneLayerBuildContext& context, const Arc<SceneNode>& node,
+void owe::SetUniformConfig(SceneLayerBuildContext& context, const owe::SceneRef<SceneNode>& node,
                            UniformNodeConfigDraft config) {
     config.configured = true;
     context.layer_resources->uniform_state->RegisterNodeParallaxContract(
@@ -38,7 +39,8 @@ void owe::SetUniformConfig(SceneLayerBuildContext& context, const Arc<SceneNode>
     });
 }
 
-void owe::ApplyParallaxUniformConfig(SceneLayerBuildContext& context, const Arc<SceneNode>& node,
+void owe::ApplyParallaxUniformConfig(SceneLayerBuildContext&              context,
+                                     const owe::SceneRef<SceneNode>&      node,
                                      const wpscene::ParallaxDepthBinding& parallax, i32 object_id,
                                      bool propagate_to_children) {
     if (! parallax.authored && wpscene::IsZeroParallaxDepth(parallax.depth)) return;

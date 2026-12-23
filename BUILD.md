@@ -60,6 +60,11 @@ plugin, and packages:
 ./scripts/build_waywallen_plugin.sh
 ```
 
+The script uses the `appimage` profile for OWE by default. It enables ThinLTO and
+keeps line tables for the separate debug symbols archive. Set `LITO_PROFILE` to
+override it. The bridge uses `release` when building with `appimage` so older
+Waywallen revisions can still build.
+
 The script writes two packages to `dist/`:
 
 ```text
@@ -69,7 +74,7 @@ open-wallpaper-engine-web-<version>-linux-<arch>.zip   web renderer (CEF)
 
 They are built from one tree: the scene and web CLIs are separate lito
 features, so each package only carries its own renderer and its own runtime
-libraries.
+libraries. The script also writes `debug-symbols-linux-<arch>.zip` to `dist/`.
 
 With the bridge already installed, build and install the local plugin with:
 

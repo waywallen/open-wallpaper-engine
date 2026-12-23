@@ -1221,14 +1221,14 @@ TEST(SceneSoundPlayback, PublishesParentAndCameraTransforms) {
     using namespace rstd::prelude;
     using rstd::sync::Arc;
     owe::Scene scene;
-    auto       camera =
-        Arc<owe::SceneCamera>::make(owe::SceneCamera::MakePerspective(1.0, 0.1, 100.0, 60.0));
+    auto       camera = owe::SceneRef<owe::SceneCamera>::make(
+        owe::SceneCamera::MakePerspective(1.0, 0.1, 100.0, 60.0));
     camera->SetLookAt({ 1.0, 0.0, 0.0 }, { 1.0, 0.0, -1.0 }, Eigen::Vector3d::UnitY());
     scene.RegisterCamera("camera"_Str, camera.clone());
     ASSERT_TRUE(scene.SetActiveCamera("camera"_str));
 
-    auto parent  = Arc<owe::SceneNode>::make();
-    auto emitter = Arc<owe::SceneNode>::make();
+    auto parent  = owe::SceneRef<owe::SceneNode>::make();
+    auto emitter = owe::SceneRef<owe::SceneNode>::make();
     parent->SetTranslate({ 5.0, 0.0, 0.0 });
     emitter->SetTranslate({ 2.0, 0.0, -4.0 });
     parent->AppendChild(emitter.clone());
@@ -3999,6 +3999,67 @@ TEST(ImageEffectCamera, PassthroughFollowsActiveProjectionAndTransforms) {
     }
 }
 
+TEST(SceneCameraParsing, WrapLoopClosesCameraCurvesAtTheAuthoredEnd) {
+    using namespace rstd::prelude;
+    auto document = owe::wpscene::ParseSceneDocumentJson(R"JSON({
+        "camera": {"eye":"0 0 5","center":"0 0 0","up":"0 1 0"},
+        "general": {"orthogonalprojection":null,"fov":50,"nearz":0.01,"farz":1000},
+        "objects": [{"id":1,"camera":"default","path":"orbit.json","queuemode":"sequential"}]
+    })JSON"_str,
+                                                         24);
+    ASSERT_TRUE(document);
+    auto temporary = rstd::fs::TempDir::make("owe-camera-path"_str).unwrap();
+    auto root      = rstd::path::PathBuf::from(temporary.path().as_os_str().to_os_string());
+    ASSERT_TRUE(rstd::fs::write(root.join("orbit.json"_str).as_path(), R"JSON({
+        "paths": [{
+            "options":{"fps":10,"length":20,"mode":"single","wraploop":false},
+            "eye":{"c0":[{"frame":2,"value":0},{"frame":10,"value":10}]}
+        },{
+            "options":{"fps":10,"length":20,"mode":"loop","wraploop":true},
+            "eye":{
+                "c0":[{"frame":2,"value":0,"front":{"x":0.5,"y":4}},
+                      {"frame":10,"value":10,"front":{"x":0.5,"y":0}},
+                      {"frame":30,"value":100}],
+                "c1":[{"frame":0,"value":1,"step":true},{"frame":10,"value":3}],
+                "c2":[{"frame":0,"value":5}]
+            },
+            "fov":[{"frame":0,"value":40},{"frame":10,"value":60},
+                   {"frame":20,"value":90,"back":{"x":-1,"y":12}}]
+        }]
+    })JSON"_bytes)
+                    .is_ok());
+    auto assets = owe::fs::make_physical_fs(
+        owe::fs::Path(rstd::cppstd::as_str(WAYWALLEN_ASSETS_DIR).unwrap()));
+    ASSERT_TRUE(assets);
+    owe::fs::VFS vfs;
+    ASSERT_TRUE(vfs.mount("/assets"_str, rstd::move(assets).unwrap()));
+    ASSERT_TRUE(vfs.mount("/assets"_str, owe::fs::make_physical_fs(temporary.path()).unwrap()));
+    wavsen::audio::SoundManager sound;
+    owe::SceneParser            parser;
+    auto parsed = parser.Parse("camera-loop"_str,
+                               ref<owe::wpscene::SceneDocument>::from_raw_parts(&*document),
+                               mut_ref<owe::fs::VFS>::from_raw_parts(&vfs),
+                               mut_ref<wavsen::audio::SoundManager>::from_raw_parts(&sound));
+    ASSERT_TRUE(parsed);
+    auto& scene  = *parsed->scene;
+    auto  camera = scene.CameraHandle("global_perspective"_str).unwrap();
+    scene.TickCameraPaths();
+    scene.PassFrameTime(1.5);
+    scene.TickCameraPaths();
+    EXPECT_DOUBLE_EQ(camera->Transforms().eye.x(), 10.0);
+    scene.PassFrameTime(2.0);
+    scene.TickCameraPaths();
+    EXPECT_NEAR(camera->Transforms().eye.x(), 3.5, 1e-5);
+    EXPECT_DOUBLE_EQ(camera->Transforms().eye.y(), 3.0);
+    EXPECT_DOUBLE_EQ(camera->Transforms().eye.z(), 5.0);
+    EXPECT_DOUBLE_EQ(camera->Fov(), 50.0);
+    scene.PassFrameTime(0.5);
+    scene.TickCameraPaths();
+    EXPECT_DOUBLE_EQ(camera->Transforms().eye.x(), 0.0);
+    EXPECT_DOUBLE_EQ(camera->Transforms().eye.y(), 1.0);
+    EXPECT_DOUBLE_EQ(camera->Fov(), 40.0);
+}
+
 TEST(SceneCameraParsing, OrthographicPathSharesViewPlaneMotionWithPerspectiveLayers) {
     using namespace rstd::prelude;
     auto document = owe::wpscene::ParseSceneDocumentJson(R"JSON({
@@ -4225,6 +4286,19 @@ TEST(SceneVolumetricParsing, BuildsDepthIntegrationBlurAndComposite) {
               Some(false));
 }
 
+TEST(SceneShadowParsing, MaterialPassKeepsShadowParticipationOnClone) {
+    owe::wpscene::Material material;
+    EXPECT_TRUE(material.castshadow);
+    EXPECT_FALSE(material.castshadowalphatocoverage);
+    auto json = owe::ParseJson(R"({"passes":[{"shader":"model","blending":"translucent",
+        "castshadow":false,"castshadowalphatocoverage":true}]})"_str);
+    ASSERT_TRUE(json);
+    ASSERT_TRUE(material.FromJson(*json));
+    auto copy = material.clone();
+    EXPECT_FALSE(copy.castshadow);
+    EXPECT_TRUE(copy.castshadowalphatocoverage);
+}
+
 TEST(SceneShadowParsing, RequiresRendererCapabilityBeforeRegisteringDerivedResources) {
     auto document = owe::wpscene::ParseSceneDocumentJson(
         R"JSON({
@@ -4237,6 +4311,7 @@ TEST(SceneShadowParsing, RequiresRendererCapabilityBeforeRegisteringDerivedResou
                 "id": 1,
                 "name": "Directional",
                 "light": "ldirectional",
+                "penumbra": 0.25,
                 "castshadow": true,
                 "origin": [0.0, 0.0, 0.0],
                 "angles": [0.0, 0.0, 0.0],
@@ -4279,12 +4354,20 @@ TEST(SceneShadowParsing, RequiresRendererCapabilityBeforeRegisteringDerivedResou
         rstd::mut_ref<wavsen::audio::SoundManager>::from_raw_parts(rstd::addressof(sound_manager)),
         owe::SceneParseOptions {
             .capabilities = { .directional_shadow = true },
+            .shadows      = { .quality = owe::SceneShadowQuality::Ultra, .pcss = true },
         });
     ASSERT_TRUE(supported.is_ok());
     auto supported_scene = rstd::move(supported).unwrap();
     ASSERT_EQ(supported_scene.scene->ShadowDefinitions().len(), rstd::usize(1));
+    ASSERT_EQ(supported_scene.scene->Lights().len(), rstd::usize(1));
+    EXPECT_FLOAT_EQ(supported_scene.scene->Lights()[rstd::usize()]->desc().penumbra, 0.25f);
+    const auto& viewports = supported_scene.scene->ShadowDefinitions()[rstd::usize()].viewports;
+    ASSERT_EQ(viewports.len(), rstd::usize(3));
+    EXPECT_EQ(viewports[rstd::usize(2)].scissor_x, rstd::i32(2048));
     auto atlas = supported_scene.scene->RenderTarget("_rt_shadowAtlas"_str);
     ASSERT_TRUE(atlas.is_some());
+    EXPECT_EQ((**atlas).width, rstd::i32(3072));
+    EXPECT_EQ((**atlas).height, rstd::i32(1024));
     EXPECT_EQ((**atlas).kind, owe::SceneRenderTargetKind::DepthSampled);
     EXPECT_FLOAT_EQ((**atlas).depth_clear_value, 0.0f);
     EXPECT_TRUE((**atlas).sample.compare_enable);
@@ -4340,6 +4423,61 @@ TEST(SceneShadowParsing, SharesSpotAtlasWithDirectionalCascadesAndVolumetrics) {
     EXPECT_EQ(*combos.get("REVERSEDEPTH"_str).unwrap(), "0"_str);
     EXPECT_FLOAT_EQ(scene.RenderTarget("_rt_volumetricsSingle"_str).unwrap()->depth_clear_value,
                     1.0f);
+}
+
+TEST(SceneShadowParsing, PointAndSpotShareAtlasWithVolumetrics) {
+    using namespace rstd::prelude;
+    auto document = owe::wpscene::ParseSceneDocumentJson(R"({
+        "camera": {"eye":[0,0,5],"center":[0,0,0],"up":[0,1,0]},
+        "general": {"orthogonalprojection":null,
+            "lightconfig":{"spot":1,"spotshadow":1,"point":2,"pointshadow":1}},
+        "objects": [
+            {"id":1,"light":"lspot","castshadow":true,"radius":30,"outercone":60},
+            {"id":2,"light":"lpoint","castshadow":true,"castvolumetrics":true,
+                "radius":30,"density":3.39},
+            {"id":3,"light":"point","castshadow":true,"radius":10},
+            {"id":4,"model":"models/editor/camera/camera.mdl","castshadow":true}
+        ]
+    })"_str,
+                                                         owe::wpscene::kSceneVersionUnknown);
+    ASSERT_TRUE(document);
+    owe::fs::VFS vfs;
+    auto         assets = owe::fs::make_physical_fs(
+        owe::fs::Path(rstd::cppstd::as_str(WAYWALLEN_ASSETS_DIR).unwrap()));
+    ASSERT_TRUE(assets);
+    ASSERT_TRUE(vfs.mount("/assets"_str, rstd::move(assets).unwrap()));
+    wavsen::audio::SoundManager sound;
+    owe::SceneParser            parser;
+    auto                        parsed =
+        parser.Parse("point-shadow"_str,
+                     ref<owe::wpscene::SceneDocument>::from_raw_parts(&*document),
+                     mut_ref<owe::fs::VFS>::from_raw_parts(&vfs),
+                     mut_ref<wavsen::audio::SoundManager>::from_raw_parts(&sound),
+                     owe::SceneParseOptions {
+                         .capabilities = { .directional_shadow = true },
+                         .shadows = { .quality = owe::SceneShadowQuality::Ultra, .pcss = true } });
+    ASSERT_TRUE(parsed);
+    auto& scene = *parsed->scene;
+    auto  atlas = scene.RenderTarget("_rt_shadowAtlas"_str);
+    ASSERT_TRUE(atlas);
+    EXPECT_EQ((**atlas).width, i32(2048));
+    const auto definitions = scene.ShadowDefinitions();
+    ASSERT_EQ(definitions.len(), usize(2));
+    EXPECT_EQ(definitions[usize()].viewports.len(), usize(6));
+    EXPECT_EQ(definitions[usize(1)].viewports.len(), usize(1));
+    EXPECT_EQ(definitions[usize(1)].viewports[usize()].scissor_x, i32(1024));
+    ASSERT_TRUE(definitions[usize()].uniform_source);
+    ASSERT_TRUE(definitions[usize(1)].uniform_source);
+    EXPECT_NE(definitions[usize()].uniform_source->source,
+              definitions[usize(1)].uniform_source->source);
+    ASSERT_EQ(scene.PostProcesses().len(), usize(1));
+    const auto& steps = scene.PostProcesses()[usize()]->steps;
+    ASSERT_EQ(steps.len(), usize(6));
+    const auto* volume = steps[usize(2)].as_Pass().value.node->Mesh()->Material();
+    EXPECT_EQ(volume->textures[usize()], "_rt_shadowAtlas"_str);
+    const auto& combos = volume->customShader.variant->Description().input_combos;
+    EXPECT_EQ(*combos.get("POINTLIGHT"_str).unwrap(), "1"_str);
+    EXPECT_EQ(*combos.get("SHADOW"_str).unwrap(), "1"_str);
 }
 
 TEST(ModelObjectJson, ReadsMaterialSkin) {
@@ -4484,6 +4622,64 @@ TEST(BloomParsing, PreservesPassBindingsAndAuthoredConstants) {
     ASSERT_TRUE(steps[rstd::usize(4)].is_Copy());
     EXPECT_EQ(steps[rstd::usize(4)].as_Copy().value.src, "_rt_bloom_combine"_str);
     EXPECT_EQ(steps[rstd::usize(4)].as_Copy().value.dst, "_rt_default"_str);
+}
+
+TEST(BloomParsing, AppliesInitialAndLiveUserBindings) {
+    using namespace rstd::prelude;
+    auto document = owe::wpscene::ParseSceneDocumentJson(R"({
+        "camera":{}, "general":{
+            "orthogonalprojection":{"width":128,"height":128},
+            "bloom":{"user":"glow","value":false},
+            "bloomstrength":{"user":"power","value":4.0},
+            "bloomthreshold":{"user":"cutoff","value":0.25},
+            "bloomtint":{"user":"tint","value":[1,1,1]}
+        }, "objects":[]
+    })"_str,
+                                                         owe::wpscene::kSceneVersionUnknown);
+    ASSERT_TRUE(document.is_some());
+    auto properties = rstd::json::Map::make();
+    properties.insert("glow"_Str, owe::ParseJson(R"({"value":true})"_str).unwrap());
+    properties.insert("power"_Str, owe::ParseJson(R"({"value":1.5})"_str).unwrap());
+    wavsen::audio::SoundManager sound;
+    auto                        loaded = owe::LoadScene(
+        { .assets_dir = rstd::path::PathBuf::from(WAYWALLEN_ASSETS_DIR ""_str),
+          .document =
+              Some(rstd::sync::Arc<owe::wpscene::SceneDocument>::make(rstd::move(*document))),
+          .user_properties = rstd::move(properties) },
+        mut_ref<wavsen::audio::SoundManager>::from_raw_parts(&sound));
+    ASSERT_TRUE(loaded.is_ok());
+    auto& scene  = *loaded->parsed.scene;
+    auto  chains = scene.PostProcesses();
+    ASSERT_EQ(chains.len(), usize(1));
+    const auto& bloom = *chains[usize()];
+    EXPECT_TRUE(bloom.enabled);
+    ASSERT_EQ(bloom.steps.len(), usize(5));
+    const auto* material = bloom.steps[usize()].as_Pass().value.node->Mesh()->Material();
+    ASSERT_NE(material, nullptr);
+    const auto& values = material->customShader.constValues;
+    EXPECT_FLOAT_EQ(values.get("g_BloomStrength"_str).unwrap()->data()[0], 1.5f);
+    auto apply = [&](ref<str> key, ref<str> json) {
+        return owe::SceneUserPropertyApplier::Apply(scene, key, owe::ParseJson(json).unwrap())
+            .graph_changed;
+    };
+    (void)scene.ConsumeRenderGraphDirty();
+    EXPECT_TRUE(apply("glow"_str, R"({"value":false})"_str));
+    EXPECT_FALSE(bloom.enabled);
+    EXPECT_TRUE(scene.ConsumeRenderGraphDirty());
+    EXPECT_FALSE(apply("glow"_str, R"({"value":false})"_str));
+    EXPECT_FALSE(apply("power"_str, R"({"value":2.5})"_str));
+    EXPECT_FALSE(scene.ConsumeRenderGraphDirty());
+    EXPECT_TRUE(apply("glow"_str, R"({"value":true})"_str));
+    EXPECT_TRUE(bloom.enabled);
+    EXPECT_FALSE(apply("cutoff"_str, R"({"value":0.75})"_str));
+    EXPECT_FALSE(apply("tint"_str, R"({"value":"0.1 0.2 0.3"})"_str));
+    EXPECT_FLOAT_EQ(values.get("g_BloomStrength"_str).unwrap()->data()[0], 2.5f);
+    EXPECT_FLOAT_EQ(values.get("g_BloomThreshold"_str).unwrap()->data()[0], 0.75f);
+    auto tint = values.get("g_BloomTint"_str).unwrap();
+    ASSERT_EQ(tint->size(), usize(3));
+    EXPECT_FLOAT_EQ(tint->data()[0], 0.1f);
+    EXPECT_FLOAT_EQ(tint->data()[1], 0.2f);
+    EXPECT_FLOAT_EQ(tint->data()[2], 0.3f);
 }
 
 TEST(ImageEffectJson, PreservesCopyPositionsAndComposeBindings) {
@@ -4786,12 +4982,12 @@ struct VolumeProbeState {
     float volume { 1.0f };
 };
 struct VolumeProbe {
-    rstd::sync::Arc<VolumeProbeState> state;
-    void                              Play() {}
-    void                              Stop() {}
-    void                              Pause() {}
-    bool                              IsPlaying() const { return true; }
-    void                              SetVolume(float v) { state->volume = v; }
+    owe::SceneRef<VolumeProbeState> state;
+    void                            Play() const {}
+    void                            Stop() const {}
+    void                            Pause() const {}
+    bool                            IsPlaying() const { return true; }
+    void                            SetVolume(float v) const { state->volume = v; }
 };
 } // namespace
 
@@ -4805,7 +5001,7 @@ TEST(EffectUserBinding, AuthoredEffectConstantIsNotOverriddenByEqualNamedPropert
 
 TEST(SceneNodeSound, NonFiniteVolumeIsIgnored) {
     using namespace rstd::prelude;
-    auto           state = rstd::sync::Arc<VolumeProbeState>::make();
+    auto           state = owe::SceneRef<VolumeProbeState>::make();
     owe::SceneNode node;
     node.SetSoundControl(
         rstd::sync::Arc<rstd::dyn<owe::SceneSoundControl>>::make(VolumeProbe { state.clone() }));

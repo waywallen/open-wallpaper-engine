@@ -77,7 +77,7 @@ struct Buffers {
 };
 
 struct Handle {
-    Option<Arc<SceneModelData>> model;
+    Option<owe::SceneRef<SceneModelData>> model;
 };
 
 JSClassID class_id {};
@@ -86,7 +86,7 @@ void Finalize(JSRuntime*, JSValue value) {
     delete static_cast<Handle*>(JS_GetOpaque(value, class_id));
 }
 
-auto Get(JSValueConst value) -> Option<Arc<SceneModelData>> {
+auto Get(JSValueConst value) -> Option<owe::SceneRef<SceneModelData>> {
     auto* handle = static_cast<Handle*>(JS_GetOpaque(value, class_id));
     return handle && handle->model ? Some((*handle->model).clone()) : None();
 }

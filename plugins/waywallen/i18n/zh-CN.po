@@ -456,3 +456,19 @@ msgstr "创意工坊"
 #: plugin-web.toml.in:24
 msgid "Chromium / owe-web"
 msgstr "Chromium / owe-web"
+
+#: wallpaper_engine/wallpaper.lua:260
+msgid "Unbound"
+msgstr "未绑定"
+
+#: wallpaper_engine/wallpaper.lua:261
+msgid "Play/Pause"
+msgstr "播放/暂停"
+
+#: wallpaper_engine/wallpaper.lua:262
+msgid "Previous track"
+msgstr "上一曲"
+
+#: wallpaper_engine/wallpaper.lua:263
+msgid "Next track"
+msgstr "下一曲"

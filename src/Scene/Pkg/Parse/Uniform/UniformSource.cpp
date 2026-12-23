@@ -23,16 +23,17 @@ namespace
 {
 
 template<typename T>
-struct ArcUniformBindingLease {
-    Arc<T> state;
+struct SceneUniformBindingLease {
+    SceneRef<T> state;
 
     void KeepAlive() const {}
 };
 
 template<typename T>
-auto MakeArcUniformBindingLease(const Arc<T>& state) -> Option<Box<dyn<UniformBindingLease>>> {
-    return Some(
-        Box<dyn<UniformBindingLease>>::make(ArcUniformBindingLease<T> { .state = state.clone() }));
+auto MakeSceneUniformBindingLease(const SceneRef<T>& state)
+    -> Option<Box<dyn<UniformBindingLease>>> {
+    return Some(Box<dyn<UniformBindingLease>>::make(
+        SceneUniformBindingLease<T> { .state = state.clone() }));
 }
 
 auto UserScalar(const Json& property) -> Option<float> {
@@ -147,7 +148,7 @@ void UniformNodeConfigDraft::SetParallaxContract(wpscene::ParallaxDepthBinding b
     propagate_parallax_to_children = propagate_to_children;
 }
 
-void UniformCameraResolver::Add(String name, Arc<SceneCamera> camera) {
+void UniformCameraResolver::Add(String name, SceneRef<SceneCamera> camera) {
     (void)m_local_cameras.insert(rstd::move(name), rstd::move(camera));
 }
 
@@ -173,7 +174,7 @@ auto UniformCameraResolver::Resolve(const SceneNode& node) const -> Option<mut_r
     return m_cameras.is_some() ? (*m_cameras)->CameraMut(name) : None();
 }
 
-void UniformSceneState::SetNodeState(SceneNodeId id, Arc<UniformNodeState> state) {
+void UniformSceneState::SetNodeState(SceneNodeId id, SceneRef<UniformNodeState> state) {
     RegisterNodeParallaxContract(*state->node, state->object_id, state->parallax);
     (void)m_nodes_by_address.insert(rstd::addressof(*state->node), state.clone());
     if (state->object_id != i32()) {
@@ -183,7 +184,8 @@ void UniformSceneState::SetNodeState(SceneNodeId id, Arc<UniformNodeState> state
         }
         auto owners = m_nodes_by_object.get_mut(state->object_id);
         if (owners.is_none()) {
-            (void)m_nodes_by_object.insert(state->object_id, Vec<Arc<UniformNodeState>>::make());
+            (void)m_nodes_by_object.insert(state->object_id,
+                                           Vec<SceneRef<UniformNodeState>>::make());
             owners = m_nodes_by_object.get_mut(state->object_id);
         }
         (*owners)->push(state.clone());
@@ -245,7 +247,7 @@ bool UniformSceneState::RemoveNodeState(SceneNodeId id) {
     if ((*state)->object_id != i32()) {
         auto states = m_nodes_by_object.get_mut((*state)->object_id);
         if (states.is_some()) {
-            (*states)->retain([&](const Arc<UniformNodeState>& item) {
+            (*states)->retain([&](const SceneRef<UniformNodeState>& item) {
                 return item.as_ptr() != (*state).as_ptr();
             });
             if ((*states)->is_empty()) (void)m_nodes_by_object.remove((*state)->object_id);
@@ -811,7 +813,7 @@ auto AudioUniformSource::AcquireBindingLease() const -> Option<Box<dyn<UniformBi
 
 auto ParticleTrailUniformSource::AcquireBindingLease() const
     -> Option<Box<dyn<UniformBindingLease>>> {
-    return MakeArcUniformBindingLease(m_state);
+    return MakeSceneUniformBindingLease(m_state);
 }
 
 auto AudioUniformSource::Evaluate(ref<dyn<UniformUpdateContext>>,
@@ -886,6 +888,100 @@ auto ColorUniformSource::Evaluate(ref<dyn<UniformUpdateContext>>,
     return writer.Finish();
 }
 
+auto ShadowAtlasLayout::Viewports(usize batch_index) const -> Vec<SceneShadowViewport> {
+    const auto& batch     = m_batches[batch_index];
+    const auto  extent    = TileExtent();
+    const auto  face      = PointFaceExtent();
+    const auto  width     = batch.point ? face[usize()] : extent;
+    const auto  height    = batch.point ? face[usize(1)] : extent;
+    const auto  count     = batch.point ? kMaxViewsPerBatch : batch.tile_count;
+    auto        viewports = Vec<SceneShadowViewport>::with_capacity(count);
+    for (usize view {}; view < count; ++view) {
+        const auto column = batch.point ? view % usize(2) : view;
+        const auto row    = batch.point ? view / usize(2) : usize();
+        const auto x =
+            rstd::as_cast<u32>(batch.first_tile) * extent + rstd::as_cast<u32>(column) * width;
+        const auto y = rstd::as_cast<u32>(row) * height;
+        viewports.push(SceneShadowViewport {
+            .x              = rstd::as_cast<f32>(x),
+            .y              = rstd::as_cast<f32>(y + height),
+            .width          = rstd::as_cast<f32>(width),
+            .height         = -rstd::as_cast<f32>(height),
+            .scissor_x      = rstd::as_cast<i32>(x),
+            .scissor_y      = rstd::as_cast<i32>(y),
+            .scissor_width  = width,
+            .scissor_height = height,
+        });
+    }
+    return viewports;
+}
+
+namespace
+{
+auto DirectionalShadowAxis(const Vector3d& axis) -> Vector3d {
+    // WE uses one inverse square root iteration for the view matrix, after snapping.
+    const auto squared = static_cast<float>(axis.squaredNorm());
+    if (! f32(squared).is_finite()) return axis.normalized();
+    const auto  bits     = f32(squared).to_bits().to_primitive();
+    const float estimate = f32::from_bits(u32(0x5f375a86u - (bits >> 1))).to_primitive();
+    return axis * (estimate * (1.5f - 0.5f * squared * estimate * estimate));
+}
+
+struct PointProjection {
+    Matrix4d matrix { Matrix4d::Zero() };
+    float    penumbra {};
+};
+
+auto BuildPointProjection(const SceneLight& light, const ShadowAtlasLayout& layout)
+    -> PointProjection {
+    constexpr double near_clip = 0.05;
+    const double     far_clip  = light.radius();
+    if (! f64(far_clip).is_finite() || far_clip <= near_clip) return {};
+    const auto settings = layout.Settings();
+    const auto penumbra = f32(light.desc().penumbra * 0.5f).clamp(f32(), f32(1.0f)).to_primitive();
+    Matrix4d   matrix   = Matrix4d::Zero();
+    matrix(2, 2)        = near_clip / (far_clip - near_clip);
+    matrix(2, 3)        = far_clip * matrix(2, 2);
+    matrix(3, 2)        = -1.0;
+    if (settings.pcss) {
+        const double radius = settings.quality == SceneShadowQuality::Ultra ? 24.0 : 12.0;
+        const double margin = 2.0 * (1.0 + radius * penumbra);
+        const auto   face   = layout.PointFaceExtent();
+        matrix(0, 0)        = 1.0 - margin / face[usize()].to_primitive();
+        matrix(1, 1)        = 1.0 - margin / face[usize(1)].to_primitive();
+    } else {
+        double fov = 94.0;
+        if (settings.quality == SceneShadowQuality::High) fov = 92.0;
+        if (settings.quality == SceneShadowQuality::Ultra) fov = 91.2;
+        matrix(0, 0) = matrix(1, 1) =
+            1.0 / (f64(fov / 360.0) * f64::consts::PI).tan().to_primitive();
+    }
+    return { matrix, penumbra };
+}
+
+void WritePointMatrices(Matrix4d projection, const Vector3d& origin, array<float, 96>& matrices) {
+    // Signed world axes for the +X, -X, +Y, -Y, +Z, -Z faces in CalculateProjectedCoordsPoint.
+    static constexpr int axes[6][3] = { { 3, 2, -1 }, { -3, 2, 1 },  { 1, 3, -2 },
+                                        { 1, -3, 2 }, { -1, 2, -3 }, { 1, 2, 3 } };
+    // Only the caster gets the light-space depth bias.
+    projection(2, 3) -= 0.001;
+    for (usize face {}; face < ShadowAtlasLayout::kMaxViewsPerBatch; ++face) {
+        Matrix4d view = Matrix4d::Zero();
+        view(3, 3)    = 1.0;
+        for (int row = 0; row < 3; ++row) {
+            const int    axis  = axes[face.to_primitive()][row];
+            const int    index = (axis < 0 ? -axis : axis) - 1;
+            const double sign  = axis < 0 ? -1.0 : 1.0;
+            view(row, index)   = sign;
+            view(row, 3)       = -origin[index] * sign;
+        }
+        const Matrix4f matrix = (projection * view).cast<float>();
+        for (usize i {}; i < usize(16); ++i)
+            matrices[face * usize(16) + i] = matrix.data()[i.to_primitive()];
+    }
+}
+} // namespace
+
 auto VolumetricUniformSource::Describe(mut_ref<dyn<UniformBindingSink>> sink) const
     -> Result<empty, UniformError> {
     using O = VolumetricUniformOutput;
@@ -917,7 +1013,7 @@ auto VolumetricUniformSource::Version(ref<dyn<UniformUpdateContext>> context) co
     return context->Frame()->revision;
 }
 
-auto VolumetricUniformSource::Evaluate(ref<dyn<UniformUpdateContext>>,
+auto VolumetricUniformSource::Evaluate(ref<dyn<UniformUpdateContext>> context,
                                        mut_ref<dyn<UniformValueSink>> sink) const
     -> Result<empty, UniformError> {
     using O = VolumetricUniformOutput;
@@ -946,8 +1042,11 @@ auto VolumetricUniformSource::Evaluate(ref<dyn<UniformUpdateContext>>,
     const Vector3d origin = m_light_node->ModelTrans().block<3, 1>(0, 3);
     Matrix4d       model  = Matrix4d::Identity();
     const double   radius = rstd::cmp::max(0.001, static_cast<double>(light->radius()));
-    if (light->type() == SceneLightType::Spot) {
-        model = SpotLightViewProjection(*light).inverse();
+    const bool     point  = light->type() == SceneLightType::Point;
+    const auto     projection =
+        point ? BuildPointProjection(*light, *m_shadows).matrix : SpotLightViewProjection(*light);
+    if (! point) {
+        model = projection.inverse();
     } else {
         model.block<3, 3>(0, 0) *= radius;
         model.block<3, 1>(0, 3) = origin;
@@ -961,22 +1060,30 @@ auto VolumetricUniformSource::Evaluate(ref<dyn<UniformUpdateContext>>,
     writer.Write(O::ViewProjection, ShaderValue::fromMatrix(vp));
     writer.Write(O::LightTransform, ShaderValue::fromMatrix(model));
     writer.Write(O::InverseViewProjection, ShaderValue::fromMatrix(Matrix4d(vp.inverse())));
-    writer.Write(O::ShadowProjection, ShaderValue::fromMatrix(SpotLightViewProjection(*light)));
-    const auto shadow = m_shadows->Find(m_light_node->ID());
+    writer.Write(O::ShadowProjection, ShaderValue::fromMatrix(projection));
+    m_shadows->PrepareLights(*m_scene, context->Frame()->revision);
+    const auto shadow = m_shadows->ActiveBinding(m_light_node->ID());
     writer.Write(O::ShadowTransform,
-                 shadow ? m_shadows->Transform((*shadow)->first_view) : array<float, 4> {});
+                 shadow ? m_shadows->Transform((*shadow)->first_tile) : array<float, 4> {});
     const Vector3d direction = m_light_node->ModelTrans().block<3, 1>(0, 0).normalized();
-    writer.Write(O::Direction,
-                 array<float, 4> { static_cast<float>(direction.x()),
-                                   static_cast<float>(direction.y()),
-                                   static_cast<float>(direction.z()),
-                                   0.0f });
+    if (point)
+        writer.Write(O::Direction,
+                     array<float, 4> { static_cast<float>(projection(2, 2)),
+                                       static_cast<float>(projection(2, 3)),
+                                       static_cast<float>(projection(3, 2)),
+                                       0.0f });
+    else
+        writer.Write(O::Direction,
+                     array<float, 4> { static_cast<float>(direction.x()),
+                                       static_cast<float>(direction.y()),
+                                       static_cast<float>(direction.z()),
+                                       0.0f });
     writer.Write(O::Parameters,
                  array<float, 4> { light->radius() * 0.99f,
                                    desc.inner_cone_cos,
                                    desc.outer_cone_cos,
                                    light->intensity() });
-    bool visible = light->runtimeVisible();
+    bool visible = light->runtimeVisible() && m_shadows->LightInView(*light);
     for (auto* node = light->node(); node; node = node->Parent()) visible &= node->Visible();
     const Vector3d delta  = (**camera).GetPosition() - origin;
     const double   margin = f64((**camera).NearClip()).abs().to_primitive() * 2.0;
@@ -1022,11 +1129,68 @@ bool LightVisible(const SceneLight& light) {
     }
     return true;
 }
+
+bool ProjectedSphereVisible(const Matrix4d& matrix, double near_clip, const Vector3d& center,
+                            double radius) {
+    const Vector4d clip  = matrix * center.homogeneous();
+    const double   max_w = clip.w() + radius * matrix.row(3).head<3>().norm();
+    if (max_w <= near_clip) return false;
+    // For positive w the widest clip interval is at the back of the sphere's box.
+    for (int axis = 0; axis < 2; ++axis) {
+        if (std::abs(clip[axis]) > max_w + radius * matrix.row(axis).head<3>().norm()) return false;
+    }
+    return true;
+}
 } // namespace
 
-auto LightUniformSource::Evaluate(ref<dyn<UniformUpdateContext>>,
+void ShadowAtlasLayout::PrepareLights(const Scene& scene, u64 revision) {
+    if (! m_has_point || (m_light_revision && *m_light_revision == revision)) return;
+    m_light_revision       = Some(revision);
+    m_point_count          = usize();
+    auto           camera  = scene.ActiveCameraHandle();
+    const bool     project = camera && (**camera).IsPerspective();
+    const Matrix4d vp      = project ? (**camera).GetViewProjectionMatrix() : Matrix4d::Identity();
+    usize          next_slot {};
+    for (const auto& owned : scene.Lights()) {
+        const auto& light = *owned;
+        if (light.type() != SceneLightType::Point || ! LightVisible(light)) continue;
+        auto&      node    = *light.node();
+        const auto binding = Find(node.ID());
+        if (! binding || m_point_count >= kMaxTiles) continue;
+        node.UpdateTrans();
+        const Vector3d origin = node.ModelTrans().block<3, 1>(0, 3);
+        if (! origin.allFinite() || ! f32(light.radius()).is_finite() || light.radius() <= 0.05f)
+            continue;
+        if (project && ! ProjectedSphereVisible(vp, (**camera).NearClip(), origin, light.radius()))
+            continue;
+        while (next_slot < m_batches.len() && ! m_batches[next_slot].point) ++next_slot;
+        if (next_slot == m_batches.len()) break;
+        m_active_points[m_point_count++] = { node.ID(),
+                                             m_batches[next_slot].first_tile,
+                                             next_slot };
+        ++next_slot;
+    }
+}
+
+auto ShadowAtlasLayout::ActiveBinding(i32 object_id) const -> Option<ref<ShadowLightBinding>> {
+    const auto fixed = Find(object_id);
+    if (! fixed || ! m_light_revision || ! m_batches[(*fixed)->batch].point) return fixed;
+    for (usize i {}; i < m_point_count; ++i)
+        if (m_active_points[i].object_id == object_id)
+            return Some(ref<ShadowLightBinding>::from_raw_parts(&m_active_points[i]));
+    return None();
+}
+
+bool ShadowAtlasLayout::LightInView(const SceneLight& light) const {
+    if (light.type() != SceneLightType::Point || ! light.node() || ! m_has_point) return true;
+    const auto id = light.node()->ID();
+    return ! Find(id) || ActiveBinding(id).is_some();
+}
+
+auto LightUniformSource::Evaluate(ref<dyn<UniformUpdateContext>> context,
                                   mut_ref<dyn<UniformValueSink>> sink) const
     -> Result<empty, UniformError> {
+    m_shadows->PrepareLights(*m_scene, context->Frame()->revision);
     using Output = LightUniformOutput;
     UniformWriter    writer(sink);
     constexpr usize  max_lights { 4 };
@@ -1041,7 +1205,9 @@ auto LightUniformSource::Evaluate(ref<dyn<UniformUpdateContext>>,
     usize index {};
     for (const auto& light_ref : m_scene->Lights()) {
         const auto& light = *light_ref;
-        if (! LightVisible(light) || light.type() == SceneLightType::Tube) continue;
+        if (! LightVisible(light) || ! m_shadows->LightInView(light) ||
+            light.type() == SceneLightType::Tube)
+            continue;
         if (index >= max_lights) break;
         auto& node = *light.node();
         node.UpdateTrans();
@@ -1068,6 +1234,9 @@ auto LightUniformSource::Evaluate(ref<dyn<UniformUpdateContext>>,
         cones_exponent[index * usize(4) + usize(1)]  = light.desc().outer_cone_cos;
         cones_exponent[index * usize(4) + usize(2)]  = light.exponent();
         cast_shadow[index]                           = light.desc().cast_shadow ? 1.0f : 0.0f;
+        if (auto binding = m_shadows->ActiveBinding(node.ID()))
+            cones_exponent[index * usize(4) + usize(3)] =
+                static_cast<float>((*binding)->first_tile.to_primitive() + 1);
         if (index < usize(3)) {
             const auto premultiplied = color * light.radius() * light.radius();
             for (usize component {}; component < usize(3); ++component) {
@@ -1106,9 +1275,10 @@ auto SceneLightUniformSource::Version(ref<dyn<UniformUpdateContext>> context) co
     return context->Frame()->revision;
 }
 
-auto SceneLightUniformSource::Evaluate(ref<dyn<UniformUpdateContext>>,
+auto SceneLightUniformSource::Evaluate(ref<dyn<UniformUpdateContext>> context,
                                        mut_ref<dyn<UniformValueSink>> sink) const
     -> Result<empty, UniformError> {
+    m_shadows->PrepareLights(*m_scene, context->Frame()->revision);
     using O = SceneLightUniformOutput;
     array<Vec<float>, 13> values;
     array<float, 12>      cookie_projection {};
@@ -1126,7 +1296,7 @@ auto SceneLightUniformSource::Evaluate(ref<dyn<UniformUpdateContext>>,
     };
     for (const auto& owned : m_scene->Lights()) {
         const auto& light = *owned;
-        if (! LightVisible(light)) continue;
+        if (! LightVisible(light) || ! m_shadows->LightInView(light)) continue;
         auto& index = counts[usize(static_cast<rstd::uint8_t>(light.type()))];
         if (index >= rstd::as_cast<usize>(m_config.Count(light.type()))) continue;
         auto& node = *light.node();
@@ -1134,16 +1304,26 @@ auto SceneLightUniformSource::Evaluate(ref<dyn<UniformUpdateContext>>,
         const auto     transform = node.ModelTrans().cast<float>().eval();
         const Vector3f origin    = transform.block<3, 1>(0, 3);
         const auto&    desc      = light.desc();
-        const auto     shadow    = m_shadows->Find(node.ID());
+        const auto     shadow    = m_shadows->ActiveBinding(node.ID());
         const Vector3f color =
             node.IsColorOverridden() ? Vector3f(node.Color() * light.intensity()) : light.color();
         switch (light.type()) {
-        case SceneLightType::Point:
+        case SceneLightType::Point: {
             write(O::PointColor, index, color, light.radius());
             write(O::PointOrigin, index, origin, light.exponent());
-            write(
-                O::PointShadow, index, Vector3f(desc.cast_shadow ? 1.0f : 0.0f, 0.0f, 0.0f), 0.0f);
+            const auto projection =
+                shadow ? BuildPointProjection(light, *m_shadows) : PointProjection {};
+            const auto slot = shadow && projection.matrix(3, 2) != 0.0
+                                  ? static_cast<float>((*shadow)->first_tile.to_primitive())
+                                  : -1.0f;
+            write(O::PointShadow,
+                  index,
+                  Vector3f(desc.cast_shadow ? 1.0f : 0.0f,
+                           slot,
+                           static_cast<float>(projection.matrix(0, 0))),
+                  static_cast<float>(projection.matrix(1, 1)));
             break;
+        }
         case SceneLightType::Spot: {
             const bool projected =
                 m_config.spot_cookie_light.is_some() && node.ID() == *m_config.spot_cookie_light;
@@ -1155,7 +1335,7 @@ auto SceneLightUniformSource::Evaluate(ref<dyn<UniformUpdateContext>>,
                 index,
                 Vector3f(light.exponent(),
                          desc.cast_shadow ? 1.0f : 0.0f,
-                         shadow ? static_cast<float>((*shadow)->first_view.to_primitive()) : -1.0f),
+                         shadow ? static_cast<float>((*shadow)->first_tile.to_primitive()) : -1.0f),
                 projected ? 1.0f : 0.0f);
             if (projected) {
                 const Matrix4f matrix = SpotLightViewProjection(light).cast<float>();
@@ -1183,7 +1363,7 @@ auto SceneLightUniformSource::Evaluate(ref<dyn<UniformUpdateContext>>,
                 O::DirectionalShadow,
                 index,
                 Vector3f(desc.cast_shadow ? 1.0f : 0.0f,
-                         shadow ? static_cast<float>((*shadow)->first_view.to_primitive()) : -1.0f,
+                         shadow ? static_cast<float>((*shadow)->first_tile.to_primitive()) : -1.0f,
                          0.0f),
                 0.0f);
             break;
@@ -1206,18 +1386,25 @@ auto SceneLightUniformSource::Evaluate(ref<dyn<UniformUpdateContext>>,
     return writer.Finish();
 }
 
-auto SpotLightViewProjection(const SceneLight& light) -> Matrix4d {
+namespace
+{
+struct SpotProjection {
+    Matrix4d view_projection { Matrix4d::Identity() };
+    Vector4f shadow_params { Vector4f::Zero() };
+};
+
+auto BuildSpotProjection(const SceneLight& light) -> SpotProjection {
     // Shadow depth is reverse-Z, independent of the scene camera's clip range.
     auto* node = light.node();
     if (! node || ! f32(light.radius()).is_finite() || light.radius() <= 0.05f ||
         ! f32(light.desc().outer_cone_cos).is_finite())
-        return Matrix4d::Identity();
+        return {};
     node->UpdateTrans();
     const auto& transform = node->ModelTrans();
     if (! transform.allFinite() || transform.block<3, 1>(0, 0).squaredNorm() <= 1e-12 ||
         transform.block<3, 1>(0, 1).squaredNorm() <= 1e-12 ||
         transform.block<3, 1>(0, 2).squaredNorm() <= 1e-12)
-        return Matrix4d::Identity();
+        return {};
     Matrix4d view          = Matrix4d::Identity();
     view.block<1, 3>(0, 0) = transform.block<3, 1>(0, 2).normalized().transpose();
     view.block<1, 3>(1, 0) = transform.block<3, 1>(0, 1).normalized().transpose();
@@ -1225,12 +1412,40 @@ auto SpotLightViewProjection(const SceneLight& light) -> Matrix4d {
     view.block<3, 1>(0, 3) = -view.block<3, 3>(0, 0) * transform.block<3, 1>(0, 3);
     const auto cosine =
         rstd::cmp::min(rstd::cmp::max(light.desc().outer_cone_cos, 0.001f), 0.999999f);
-    const double fov = f64(static_cast<double>(cosine)).acos().to_primitive() * 2.0;
-    return Perspective(fov, 1.0, light.radius(), 0.05) * view;
+    const double   fov        = f64(static_cast<double>(cosine)).acos().to_primitive() * 2.0;
+    const Matrix4d projection = Perspective(fov, 1.0, light.radius(), 0.05);
+    // Normalize spot penumbra to a 60-degree field of view.
+    const double penumbra =
+        light.desc().penumbra * projection(0, 0) / f64(3.0).sqrt().to_primitive();
+    return {
+        projection * view,
+        Vector4d(penumbra, projection(2, 2), projection(2, 3), projection(3, 2)).cast<float>()
+    };
+}
+} // namespace
+
+auto SpotLightViewProjection(const SceneLight& light) -> Matrix4d {
+    return BuildSpotProjection(light).view_projection;
 }
 
 auto ShadowUniformSource::Describe(mut_ref<dyn<UniformBindingSink>> sink) const
     -> Result<empty, UniformError> {
+    if (m_caster)
+        return Bind(sink,
+                    ShadowUniformOutput::ViewIndices,
+                    "g_ShadowViewIndices"_str,
+                    UniformValueShape::Float(u32(8)));
+    if (m_batch) {
+        auto bound = Bind(sink,
+                          ShadowUniformOutput::BatchIndex,
+                          "g_ShadowBatch"_str,
+                          UniformValueShape::Float(u32(1)));
+        if (bound.is_err()) return bound;
+        return Bind(sink,
+                    ShadowUniformOutput::ViewProjectionMatrices,
+                    "g_ShadowCasterMatrices"_str,
+                    UniformValueShape::MatrixArray(u32(4), u32(4), usize(6), usize(6)));
+    }
     return BindGlobalProducer(sink, GlobalUniformProducer::Shadow);
 }
 
@@ -1238,82 +1453,164 @@ auto ShadowUniformSource::Version(ref<dyn<UniformUpdateContext>> context) const 
     return context->Frame()->revision;
 }
 
-auto ShadowUniformSource::Evaluate(ref<dyn<UniformUpdateContext>>,
+auto ShadowUniformSource::Evaluate(ref<dyn<UniformUpdateContext>> context,
                                    mut_ref<dyn<UniformValueSink>> sink) const
     -> Result<empty, UniformError> {
     using Output = ShadowUniformOutput;
     UniformWriter writer(sink);
-
-    const auto      camera_transform = m_camera->RenderTransforms();
-    Eigen::Vector3d forward          = camera_transform.center - camera_transform.eye;
-    if (! forward.allFinite() || forward.squaredNorm() <= 1e-12) {
+    auto&         frame = *m_frame;
+    // Caster draws and receivers share the same light transforms for this frame.
+    if (! frame.revision || *frame.revision != context->Frame()->revision) {
+        frame = Frame {};
+        m_shadows->PrepareLights(*m_scene, context->Frame()->revision);
+        Update(frame);
+        frame.revision = Some(u64(context->Frame()->revision));
+    }
+    if (m_caster) {
+        if (m_caster->revision != frame.revision) {
+            SelectViews(frame, *m_caster);
+            m_caster->revision = frame.revision;
+        }
+        writer.Write(Output::ViewIndices, m_caster->indices);
         return writer.Finish();
     }
-    forward.normalize();
+    if (m_batch)
+        writer.Write(Output::BatchIndex,
+                     array<float, 1> { static_cast<float>(m_batch->to_primitive()) });
+    const auto& values   = m_batch ? frame.batches[*m_batch] : frame.matrices;
+    auto        matrices = UniformValue::fromMatrixArray(
+        values.data(), u32(4), u32(4), usize(6), UniformMatrixStorage::ColumnMajor);
+    writer.Write(ToUniformOutput(Output::ViewProjectionMatrices), matrices);
+    if (! m_batch) {
+        writer.Write(Output::AtlasTransforms, frame.transforms);
+        writer.Write(Output::ShadowParams, frame.params);
+    }
+    return writer.Finish();
+}
 
-    array<float, 96> matrix_values {};
-    array<float, 24> atlas_values {};
-    for (usize view {}; view < m_shadows->ViewCount(); ++view) {
-        const auto transform = m_shadows->Transform(view);
+void ShadowUniformSource::Frustum::Set(const float* matrix) {
+    const Matrix4f vp(matrix);
+    active = ! vp.isZero(0.0f);
+    if (! active) return;
+    for (usize i {}; i < usize(6); ++i) {
+        const float sign   = (i % usize(2)) == usize() ? 1.0f : -1.0f;
+        auto&       plane  = planes[i];
+        plane              = (vp.row(3) + sign * vp.row(i.to_primitive() / 2)).transpose();
+        const float length = plane.head<3>().norm();
+        if (length > 0.0f)
+            plane /= length;
+        else
+            plane.setZero();
+    }
+}
+
+bool ShadowUniformSource::Frustum::Intersects(const Vector3f& center, float radius) const {
+    for (const auto& plane : planes)
+        if (plane.head<3>().dot(center) + plane.w() < -radius) return false;
+    return true;
+}
+
+void ShadowUniformSource::SelectViews(const Frame& frame, const Caster& caster) const {
+    auto&       node = *caster.node;
+    const auto& bounds =
+        caster.puppet ? (*caster.puppet)->Bounds(caster.mesh_bounds) : caster.mesh_bounds;
+    auto&      counts  = node.shadow.instance_counts;
+    const auto batches = m_shadows->Batches();
+    counts.resize(batches.len(), u32());
+    Vector3f center = Vector3f::Zero();
+    float    radius = 0;
+    if (bounds) {
+        node.UpdateTrans();
+        const auto& model = node.ModelTrans();
+        center = (model * bounds->center.cast<double>().homogeneous()).head<3>().cast<float>();
+        radius = static_cast<float>(
+            (model.block<3, 3>(0, 0) * bounds->half_extent.cast<double>()).norm());
+    }
+    // Three bits per visible view keep all six indices exact in a float.
+    for (usize batch {}; batch < batches.len(); ++batch) {
+        rstd::uint32_t packed {}, count {};
+        const auto&    views = frame.frusta[batch];
+        for (usize view {}; view < ShadowAtlasLayout::kMaxViewsPerBatch; ++view) {
+            if (! views[view].active || (bounds && ! views[view].Intersects(center, radius)))
+                continue;
+            packed |= static_cast<rstd::uint32_t>(view.to_primitive()) << (count * 3);
+            ++count;
+        }
+        counts[batch]         = u32(count);
+        caster.indices[batch] = static_cast<float>(packed);
+    }
+}
+
+void ShadowUniformSource::Update(Frame& frame) const {
+    const auto      camera_transform = m_camera->RenderTransforms();
+    Eigen::Vector3d forward          = camera_transform.center - camera_transform.eye;
+    const bool      valid_camera     = forward.allFinite() && forward.squaredNorm() > 1e-12;
+    if (valid_camera) forward.normalize();
+
+    auto& matrix_values = frame.matrices;
+    auto& shadow_params = frame.params;
+    for (usize tile {}; tile < m_shadows->TileCount(); ++tile) {
+        const auto transform = m_shadows->Transform(tile);
         for (usize component {}; component < usize(4); ++component)
-            atlas_values[view * usize(4) + component] = transform[component];
+            frame.transforms[tile * usize(4) + component] = transform[component];
     }
     for (const auto& candidate : m_scene->Lights()) {
         const auto* light      = candidate.as_ptr().as_raw_ptr();
         auto*       light_node = light->node();
         if (! light_node) continue;
-        const auto binding = m_shadows->Find(light_node->ID());
-        if (! binding) continue;
+        const auto binding = m_shadows->ActiveBinding(light_node->ID());
+        if (! binding || ! LightVisible(*light)) continue;
+        if (light->type() == SceneLightType::Point) {
+            const auto projection = BuildPointProjection(*light, *m_shadows);
+            if (projection.matrix(3, 2) == 0.0) continue;
+            light_node->UpdateTrans();
+            const Vector3d origin = light_node->ModelTrans().block<3, 1>(0, 3);
+            if (! origin.allFinite()) continue;
+            WritePointMatrices(projection.matrix, origin, frame.batches[(*binding)->batch]);
+            const auto offset                = (*binding)->first_tile * usize(4);
+            shadow_params[offset]            = projection.penumbra;
+            shadow_params[offset + usize(1)] = static_cast<float>(projection.matrix(2, 2));
+            shadow_params[offset + usize(2)] = static_cast<float>(projection.matrix(2, 3));
+            shadow_params[offset + usize(3)] = static_cast<float>(projection.matrix(3, 2));
+            continue;
+        }
         if (light->type() == SceneLightType::Spot) {
-            const Matrix4f matrix = SpotLightViewProjection(*light).cast<float>();
+            const auto     projection = BuildSpotProjection(*light);
+            const Matrix4f matrix     = projection.view_projection.cast<float>();
+            const auto     offset     = (*binding)->first_tile * usize(4);
+            for (usize i {}; i < usize(4); ++i)
+                shadow_params[offset + i] = projection.shadow_params[i.to_primitive()];
             for (usize value {}; value < usize(16); ++value)
-                matrix_values[(*binding)->first_view * usize(16) + value] =
+                matrix_values[(*binding)->first_tile * usize(16) + value] =
                     matrix.data()[value.to_primitive()];
             continue;
         }
         light_node->UpdateTrans();
-        const Matrix3d  light_frame = light_node->ModelTrans().block<3, 3>(0, 0);
-        Eigen::Vector3d view_x      = light_frame.col(2);
-        Eigen::Vector3d view_y      = light_frame.col(1);
-        Eigen::Vector3d view_z      = light_frame.col(0);
-        if (! view_x.allFinite() || ! view_y.allFinite() || ! view_z.allFinite() ||
-            view_x.squaredNorm() <= 1e-12 || view_y.squaredNorm() <= 1e-12 ||
-            view_z.squaredNorm() <= 1e-12) {
+        if (! valid_camera) continue;
+        const Matrix3d light_frame = light_node->ModelTrans().block<3, 3>(0, 0);
+        if (! light_frame.allFinite() || light_frame.colwise().squaredNorm().minCoeff() <= 1e-12) {
             continue;
         }
-        view_x.normalize();
-        view_y.normalize();
-        view_z.normalize();
-
-        // Keep texel phase in the light rig's space, independent of the light's local position.
-        Vector3d grid_origin = Vector3d::Zero();
-        if (const auto* parent = light_node->Parent()) {
-            grid_origin = parent->ModelTrans().block<3, 1>(0, 3);
-        }
-        const auto snap_offset = [grid_origin](const Vector3d& axis,
-                                               const Vector3d& center,
-                                               double          texel_size) {
-            const auto texels = f64(axis.dot(grid_origin - center) / texel_size);
-            return texels.is_finite() ? (texels.round() - texels).to_primitive() * texel_size : 0.0;
-        };
+        const Vector3d axis_x  = light_frame.col(2).normalized();
+        const Vector3d axis_y  = light_frame.col(1).normalized();
+        const Vector3d axis_z  = light_frame.col(0).normalized();
+        const Vector3d lateral = forward - axis_z * axis_z.dot(forward);
+        Matrix4d       view    = Matrix4d::Identity();
+        view.block<1, 3>(0, 0) = DirectionalShadowAxis(light_frame.col(2)).transpose();
+        view.block<1, 3>(1, 0) = DirectionalShadowAxis(light_frame.col(1)).transpose();
+        view.block<1, 3>(2, 0) = DirectionalShadowAxis(light_frame.col(0)).transpose();
         const double camera_far =
             rstd::cmp::max(0.001, f64(m_camera->FarClip()).abs().to_primitive());
         const double shared_depth = static_cast<double>(light->desc().cascade_distances[1]) * 4.0;
         for (usize cascade {}; cascade < usize(3); ++cascade) {
-            const float     authored = light->desc().cascade_distances[cascade.to_primitive()];
-            const double    distance = authored > 0.0f ? static_cast<double>(authored) : camera_far;
-            const Vector3d  lateral_center = camera_transform.eye + forward * (distance * 0.5);
-            const Vector3d  depth_center   = camera_transform.eye + forward * (distance * 0.25);
-            const double    texel_size = distance / ShadowAtlasLayout::kTileExtent.to_primitive();
-            Eigen::Matrix4d view       = Eigen::Matrix4d::Identity();
-            view.block<1, 3>(0, 0)     = view_x.transpose();
-            view.block<1, 3>(1, 0)     = view_y.transpose();
-            view.block<1, 3>(2, 0)     = view_z.transpose();
-            view(0, 3) =
-                -view_x.dot(lateral_center) + snap_offset(view_x, lateral_center, texel_size);
-            view(1, 3) =
-                -view_y.dot(lateral_center) + snap_offset(view_y, lateral_center, texel_size);
-            view(2, 3) = -view_z.dot(depth_center);
+            const float    authored = light->desc().cascade_distances[cascade.to_primitive()];
+            const double   distance = authored > 0.0f ? static_cast<double>(authored) : camera_far;
+            const Vector3d center   = camera_transform.eye + lateral * (distance * 0.5);
+            const auto     texel    = f64(distance / m_shadows->TileExtent().to_primitive());
+            const Vector3d snapped  = center -
+                                      axis_x * (f64(axis_x.dot(center)) % texel).to_primitive() -
+                                      axis_y * (f64(axis_y.dot(center)) % texel).to_primitive();
+            view.block<3, 1>(0, 3)  = -view.block<3, 3>(0, 0) * snapped;
 
             const double half_extent = distance * 0.5;
             // WE shares the middle cascade's depth range with the near cascade.
@@ -1322,26 +1619,34 @@ auto ShadowUniformSource::Evaluate(ref<dyn<UniformUpdateContext>>,
                     ? (cascade < usize(2) ? shared_depth
                                           : rstd::cmp::max(shared_depth, distance * 1.5))
                     : rstd::cmp::max(80.0, distance * 1.5);
-            const Eigen::Matrix4f matrix = (Eigen::Ortho(-half_extent,
-                                                         half_extent,
-                                                         -half_extent,
-                                                         half_extent,
-                                                         -depth_span * 0.5,
-                                                         depth_span * 0.5) *
-                                            view)
-                                               .cast<float>();
+            const auto offset                = ((*binding)->first_tile + cascade) * usize(4);
+            shadow_params[offset]            = light->desc().penumbra;
+            shadow_params[offset + usize(1)] = static_cast<float>(depth_span / distance);
+            const Eigen::Matrix4f matrix     = (Eigen::Ortho(-half_extent,
+                                                             half_extent,
+                                                             -half_extent,
+                                                             half_extent,
+                                                             -depth_span * 0.5,
+                                                             depth_span * 0.5) *
+                                                view)
+                                                   .cast<float>();
             for (usize value {}; value < usize(16); ++value) {
-                matrix_values[((*binding)->first_view + cascade) * usize(16) + value] =
+                matrix_values[((*binding)->first_tile + cascade) * usize(16) + value] =
                     matrix.data()[value.to_primitive()];
             }
         }
     }
 
-    auto matrices = UniformValue::fromMatrixArray(
-        matrix_values.data(), u32(4), u32(4), usize(6), UniformMatrixStorage::ColumnMajor);
-    writer.Write(ToUniformOutput(Output::ViewProjectionMatrices), matrices);
-    writer.Write(Output::AtlasTransforms, atlas_values);
-    return writer.Finish();
+    const auto batches = m_shadows->Batches();
+    for (usize index {}; index < batches.len(); ++index) {
+        const auto& batch = batches[index];
+        if (! batch.point)
+            for (usize i {}; i < batch.tile_count * usize(16); ++i)
+                frame.batches[index][i] = matrix_values[batch.first_tile * usize(16) + i];
+        const auto count = batch.point ? ShadowAtlasLayout::kMaxViewsPerBatch : batch.tile_count;
+        for (usize view {}; view < count; ++view)
+            frame.frusta[index][view].Set(frame.batches[index].data() + view.to_primitive() * 16);
+    }
 }
 
 auto TextureUniformSource::Describe(mut_ref<dyn<UniformBindingSink>> sink) const

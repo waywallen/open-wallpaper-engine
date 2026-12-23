@@ -891,15 +891,43 @@ uniform sampler2D g_Texture3; // {"default":"util/second"}
 }
 
 TEST(ShaderParser, LightingRequirementInjectsSceneLightInterface) {
-    for (int variant : { 0, 1, 2 }) {
-        const bool                  scene_lighting = variant != 0;
-        const bool                  shadows        = variant == 2;
+    enum class ShadowApi
+    {
+        None,
+        Atlas,
+        Fixed,
+        Pcss,
+        Gradient
+    };
+    struct Variant {
+        bool      scene_lighting;
+        ShadowApi api;
+        bool      point_shadows { false };
+    };
+    for (const auto [scene_lighting, api, point_shadows] :
+         { Variant { false, ShadowApi::None },
+           Variant { true, ShadowApi::None },
+           Variant { true, ShadowApi::Atlas },
+           Variant { true, ShadowApi::Atlas, true },
+           Variant { true, ShadowApi::Fixed, true },
+           Variant { false, ShadowApi::Fixed },
+           Variant { true, ShadowApi::Pcss, true },
+           Variant { false, ShadowApi::Pcss },
+           Variant { true, ShadowApi::Gradient, true } }) {
+        const bool                  shadows = api != ShadowApi::None;
         owe::SceneShaderVariantDesc desc;
         desc.scene_id    = "lighting-v1-interface-test"_Str;
         desc.shader_name = "lighting-v1-interface-test"_Str;
         (void)desc.input_combos.insert("SCENE_ORTHO"_Str, "1"_Str);
         (void)desc.input_combos.insert("OWE_IMAGE_LAYER"_Str, "1"_Str);
         if (shadows) (void)desc.input_combos.insert("LIGHTS_SHADOW_MAPPING"_Str, "1"_Str);
+        if (point_shadows) (void)desc.input_combos.insert("OWE_POINT_SHADOWS"_Str, "1"_Str);
+        if (api == ShadowApi::Pcss || api == ShadowApi::Gradient || api == ShadowApi::Atlas)
+            (void)desc.input_combos.insert("SHADOW_PCSS_ENABLED"_Str, "1"_Str);
+        if (api == ShadowApi::Gradient)
+            (void)desc.input_combos.insert("GRADIENT_SAMPLER"_Str, "1"_Str);
+        if (api == ShadowApi::Fixed || api == ShadowApi::Pcss || api == ShadowApi::Gradient)
+            (void)desc.input_combos.insert("FIXED_SHADOW_API"_Str, "1"_Str);
         if (scene_lighting) {
             (void)desc.input_combos.insert("OWE_SCENE_LIGHTING"_Str, "1"_Str);
             (void)desc.input_combos.insert("LIGHTS_POINT"_Str, "1"_Str);
@@ -936,7 +964,44 @@ vec3 ComputePBRLightShadowInfinite(vec3 N, vec3 L, vec3 V, vec3 albedo,
 }
 vec3 CalculateProjectedCoords(vec3 pos, mat4 projection) { return mul(vec4(pos, 1.0), projection).xyz; }
 vec4 CalculateProjectedCoordsCascades(vec3 pos, mat4 projection) { return mul(vec4(pos, 1.0), projection); }
+#if FIXED_SHADOW_API
+#if SHADOW_PCSS_ENABLED && !defined(GRADIENT_SAMPLER)
+#define SHADOW_PCSS_ACTIVE 1
+#define g_TextureShadowAtlas g_Texture6
+#define g_TextureShadowAtlasTexel float4(0.0, 0.0, 512.0, 512.0)
+uniform sampler2DComparison g_Texture6;
+uniform sampler2D g_TextureShadowAtlasRaw;
+vec3 CalculateDirectionalShadowProjectedDelta(vec3 delta, mat4 proj) {
+    return mul(vec4(delta, 0.0), proj).xyz;
+}
+float CalculateLastShadowCascadeFade(vec2 pos) { return pos.x; }
+vec4 GetPointShadowAtlasBounds(vec2 pos, vec4 atlas) { return atlas; }
+float PerformDirectionalShadowMapping(vec3 pos, vec4 atlas, vec4 params, vec2 noise,
+                                      vec3 dx, vec3 dy) {
+    vec2 uv = pos.xy * atlas.zw + atlas.xy;
+    float depth = texSample2DLod(g_TextureShadowAtlasRaw, uv, 0.0).r;
+    return texSample2DCompare(g_Texture6, uv, depth + params.x * dx.y + dy.z);
+}
+#else
+#define SHADOW_PCSS_ACTIVE 0
+#endif
+float PerformFixedShadowMapping(vec3 pos) { return pos.x + pos.z; }
+float PerformShadowMapping(vec3 pos, vec4 atlas, vec4 projection, float penumbra,
+                           vec2 noise, vec3 dx, vec3 dy) { return pos.z; }
+vec4 CalculateProjectedCoordsPoint(vec3 pos, vec3 origin, vec2 scale, vec4 projection, vec4 atlas) {
+    return vec4((pos.xy - origin.xy) * scale + atlas.xy, projection.xy);
+}
+float PerformPointShadowMapping(vec4 pos, vec4 atlas, vec4 projection, float penumbra,
+                               vec2 noise, vec3 dx, vec3 dy) { return pos.x + dx.y + dy.z; }
+#else
 float PerformShadowMapping(vec3 pos, vec4 atlas) { return pos.z * atlas.z; }
+#if OWE_POINT_SHADOWS
+vec4 CalculateProjectedCoordsPoint(vec3 pos, vec3 origin, vec4 projection, vec4 atlas) {
+    return vec4(pos.xy - origin.xy + atlas.xy, projection.xy);
+}
+float PerformPointShadowMapping(vec4 pos) { return pos.x + pos.z; }
+#endif
+#endif
 #require LightingV1
 void main() {
     vec3 light = PerformLighting_V1(v_WorldPos, vec3(1.0), vec3(0.0, 1.0, 0.0),
@@ -954,7 +1019,14 @@ void main() {
         Vec<owe::vulkan::Uni_ShaderSpv> spvs;
         owe::vulkan::ShaderReflected    reflected;
         ASSERT_TRUE(owe::vulkan::GenReflect((*result.shader)->codes.as_slice(), spvs, reflected));
-        ASSERT_EQ(reflected.blocks.len(), rstd::usize(shadows ? 2 : 1));
+        ASSERT_EQ(reflected.blocks.len(), rstd::usize(scene_lighting && shadows ? 2 : 1));
+        if (api == ShadowApi::Pcss) {
+            EXPECT_EQ((*result.shader)->SamplerMember(6), "g_Texture6"_str);
+            EXPECT_FALSE(reflected.binding_map.contains_key("g_TextureShadowAtlasRaw"_str));
+            EXPECT_TRUE(reflected.blocks[usize()].member_map.contains_key("g_ShadowParams"_str));
+        } else {
+            EXPECT_TRUE((*result.shader)->SamplerMember(6).is_empty());
+        }
         if (scene_lighting) {
             const auto& block = reflected.blocks[rstd::usize(shadows ? 1 : 0)];
             EXPECT_EQ(block.name.as_str(), owe::kSceneLightingUniformBlockName);
@@ -985,6 +1057,37 @@ void main() {
         EXPECT_TRUE(members.contains_key("g_LightsConeExponent"_str));
         EXPECT_TRUE(members.contains_key("g_LightsCastShadow"_str));
     }
+}
+
+TEST(ShaderParser, LegacyPointVolumetricsUseCasterScale) {
+    owe::SceneShaderVariantDesc desc;
+    desc.shader_name = "volumetricsfront"_Str;
+    (void)desc.input_combos.insert("POINTLIGHT"_Str, "1"_Str);
+    (void)desc.input_combos.insert("SHADOW"_Str, "1"_Str);
+    desc.stages.push(
+        { .stage = owe::ShaderType::VERTEX,
+          .source =
+              "attribute vec3 a_Position;\nvoid main() { gl_Position = vec4(a_Position, 1.0); }"_Str });
+    desc.stages.push({ .stage = owe::ShaderType::FRAGMENT, .source = R"(
+vec4 CalculateProjectedCoordsPoint(vec3 pos, vec3 origin, vec4 info, vec4 atlas) {
+    return vec4(pos.xy - origin.xy + atlas.xy, info.xy);
+}
+uniform mat4 g_AltModelMatrix;
+uniform vec4 g_RenderVar3;
+#define VAR_POINT_PARAMS_PROJECTION_INFO (g_RenderVar3)
+void main() {
+    gl_FragColor = CalculateProjectedCoordsPoint(gl_FragCoord.xyz, vec3(0.0),
+        VAR_POINT_PARAMS_PROJECTION_INFO, vec4(0.0, 0.0, 0.5, 1.0));
+}
+)"_Str });
+    owe::fs::VFS vfs;
+    const auto   compiled = owe::ShaderParser::CompileSceneShaderVariant(desc, vfs);
+    ASSERT_TRUE(compiled.ok) << compiled.error;
+    Vec<owe::vulkan::Uni_ShaderSpv> spvs;
+    owe::vulkan::ShaderReflected    reflection;
+    ASSERT_TRUE(owe::vulkan::GenReflect((*compiled.shader)->codes.as_slice(), spvs, reflection));
+    ASSERT_EQ(reflection.blocks.len(), usize(1));
+    EXPECT_TRUE(reflection.blocks[usize()].member_map.contains_key("g_AltModelMatrix"_str));
 }
 
 TEST(ShaderParser, SharesCompleteConfiguredLightLayoutAcrossMaterials) {
@@ -1330,7 +1433,7 @@ void main() {
             return block.name.as_str() == "ww_DrawUniforms"_str;
         });
     ASSERT_NE(local, reflected.blocks.end());
-    const auto& members = local->member_map;
+    const auto& members = (*local).member_map;
     ASSERT_TRUE(members.contains_key("g_Mat2"_str));
     ASSERT_TRUE(members.contains_key("g_Mat3"_str));
     ASSERT_TRUE(members.contains_key("g_Mat4"_str));
@@ -1406,12 +1509,12 @@ TEST(ShaderParser, UsesOneCanonicalGlobalAbiForLegacyDaytimeAlias) {
                                          return block.name.as_str() == "ww_GlobalUniforms"_str;
                                      });
     ASSERT_NE(global, canonical_reflection.blocks.end());
-    EXPECT_EQ(global->size, 40u);
-    EXPECT_LE(global->size, owe::kFrameUniformBlockSize.to_primitive());
+    EXPECT_EQ((*global).size, 40u);
+    EXPECT_LE((*global).size, owe::kFrameUniformBlockSize.to_primitive());
     for (const auto& field : owe::GlobalUniformFields()) {
         if (owe::GlobalUniformBlockFor(field.producer) != owe::GlobalUniformBlockKind::Frame)
             continue;
-        auto member = global->member_map.get(field.name);
+        auto member = (*global).member_map.get(field.name);
         ASSERT_TRUE(member.is_some());
         EXPECT_EQ((**member).offset, field.offset.to_primitive());
     }
@@ -1457,11 +1560,38 @@ void main() {
             return block.name.as_str() == "ww_LightingUniforms"_str;
         });
     ASSERT_NE(global, reflection.blocks.end());
-    const auto matrices = global->member_map.get("g_ViewportViewProjectionMatrices"_str);
+    const auto matrices = (*global).member_map.get("g_ViewportViewProjectionMatrices"_str);
     ASSERT_TRUE(matrices.is_some());
     EXPECT_EQ((**matrices).num, rstd::usize(6));
     EXPECT_EQ(reflection.input_location_map.len(), rstd::usize(1));
     EXPECT_TRUE(reflection.input_location_map.contains_key("a_Position"_str));
+
+    (void)desc.input_combos.insert("OWE_SHADOW_CULL"_Str, "1"_Str);
+    auto culled = owe::ShaderParser::CompileSceneShaderVariant(desc, vfs);
+    ASSERT_TRUE(culled.ok) << culled.error;
+    Vec<owe::vulkan::Uni_ShaderSpv> culled_spvs;
+    owe::vulkan::ShaderReflected    culled_reflection;
+    ASSERT_TRUE(owe::vulkan::GenReflect(
+        (*culled.shader)->codes.as_slice(), culled_spvs, culled_reflection));
+    EXPECT_EQ(culled_reflection.blocks.len(), usize(2));
+
+    (void)desc.input_combos.insert("OWE_SHADOW_BATCH"_Str, "1"_Str);
+    auto batch = owe::ShaderParser::CompileSceneShaderVariant(desc, vfs);
+    ASSERT_TRUE(batch.ok) << batch.error;
+    Vec<owe::vulkan::Uni_ShaderSpv> batch_spvs;
+    owe::vulkan::ShaderReflected    batch_reflection;
+    ASSERT_TRUE(
+        owe::vulkan::GenReflect((*batch.shader)->codes.as_slice(), batch_spvs, batch_reflection));
+    ASSERT_EQ(batch_reflection.blocks.len(), usize(1));
+    const auto& local = batch_reflection.blocks[usize()];
+    EXPECT_EQ(local.set, owe::kDrawUniformSet.to_primitive());
+    EXPECT_EQ((*batch.shader)->uniform_blocks[usize()].scope,
+              owe::SceneShaderUniformBlockScope::Local);
+    const auto casters = local.member_map.get("g_ShadowCasterMatrices"_str);
+    ASSERT_TRUE(casters.is_some());
+    EXPECT_TRUE(local.member_map.contains_key("g_ShadowBatch"_str));
+    EXPECT_TRUE(local.member_map.contains_key("g_ShadowViewIndices"_str));
+    EXPECT_EQ((**casters).num, usize(6));
 }
 
 TEST(ShaderParser, FallsBackAsOneLegacyInterfaceOnGlobalTypeConflict) {
@@ -1530,8 +1660,8 @@ void main() { gl_Position = vec4(a_Position.x + g_Used, a_Position.yz, 1.0); }
             return block.name.as_str() == "ww_DrawUniforms"_str;
         });
     ASSERT_NE(local, reflected.blocks.end());
-    EXPECT_TRUE(local->member_map.contains_key("g_Used"_str));
-    EXPECT_FALSE(local->member_map.contains_key("g_Unused"_str));
+    EXPECT_TRUE((*local).member_map.contains_key("g_Used"_str));
+    EXPECT_FALSE((*local).member_map.contains_key("g_Unused"_str));
     const auto global =
         std::find_if(reflected.blocks.begin(), reflected.blocks.end(), [](const auto& block) {
             return block.name.as_str() == "ww_GlobalUniforms"_str ||
@@ -1576,10 +1706,10 @@ void main() {
                                                 return candidate.name.as_str() == block.name;
                                             });
         ASSERT_NE(reflected, (*result.shader)->uniform_blocks.end());
-        EXPECT_EQ(reflected->set, owe::kGlobalUniformSet);
-        EXPECT_EQ(reflected->binding, block.binding);
-        EXPECT_EQ(reflected->identity, block.identity);
-        EXPECT_EQ(reflected->scope, owe::SceneShaderUniformBlockScope::Shared);
+        EXPECT_EQ((*reflected).set, owe::kGlobalUniformSet);
+        EXPECT_EQ((*reflected).binding, block.binding);
+        EXPECT_EQ((*reflected).identity, block.identity);
+        EXPECT_EQ((*reflected).scope, owe::SceneShaderUniformBlockScope::Shared);
     }
 }
 

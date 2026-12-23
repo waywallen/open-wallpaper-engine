@@ -113,6 +113,36 @@ static BindLinear DecomposeBindLinear(const Matrix3f& linear) {
     return { q, scale };
 }
 
+bool ModelBoundsBuilder::Include(const Vector3f& minimum, const Vector3f& maximum) {
+    if (! minimum.allFinite() || ! maximum.allFinite() || (minimum.array() > maximum.array()).any())
+        return false;
+    m_minimum     = m_initialized ? m_minimum.cwiseMin(minimum).eval() : minimum;
+    m_maximum     = m_initialized ? m_maximum.cwiseMax(maximum).eval() : maximum;
+    m_initialized = true;
+    return true;
+}
+
+auto ModelBoundsBuilder::Finish() const -> Option<ModelBounds> {
+    if (! m_initialized || (m_maximum - m_minimum).isZero()) return None();
+    return Some(ModelBounds { (m_minimum + m_maximum) * 0.5f, (m_maximum - m_minimum) * 0.5f });
+}
+
+auto PuppetLayer::Bounds(const Option<ModelBounds>& mesh) const -> Option<ModelBounds> {
+    ModelBoundsBuilder result;
+    for (const auto& layer : m_layers) {
+        if (! layer.anim || ! layer.Visible()) continue;
+        const auto& animation = *layer.anim;
+        // Older clips have no bounds and may move outside the mesh.
+        if (! animation.has_aabb) return None();
+        const Vector3f minimum(animation.aabb_min.data()), maximum(animation.aabb_max.data());
+        if (minimum.x() >= maximum.x()) continue;
+        if (! result.Include(minimum, maximum)) return None();
+    }
+    auto bounds = result.Finish();
+    if (! bounds && mesh) return Some(ModelBounds(*mesh));
+    return bounds;
+}
+
 void Puppet::prepared() {
     for (usize i {}; i < bones.len(); ++i) {
         auto& b = bones[i];
@@ -431,7 +461,7 @@ void PuppetLayer::prepared(slice<AnimationLayer> alayers) {
         }
         const bool ok = matched != nullptr;
 
-        Option<Arc<SceneAnimationPlayback>> playback;
+        Option<owe::SceneRef<SceneAnimationPlayback>> playback;
         if (ok) {
             auto clip  = Arc<SceneAnimationClip>::make(SceneAnimationClipSpec {
                 .name =
@@ -440,7 +470,8 @@ void PuppetLayer::prepared(slice<AnimationLayer> alayers) {
                 .fps  = static_cast<float>(matched->fps),
                 .end  = i32(matched->length),
             });
-            auto value = Arc<SceneAnimationPlayback>::make(rstd::move(clip), out_layer.rate <= 0.0);
+            auto value = owe::SceneRef<SceneAnimationPlayback>::make(rstd::move(clip),
+                                                                     out_layer.rate <= 0.0);
             if (out_layer.rate > 0.0) value->SetRate(static_cast<float>(out_layer.rate));
             playback = Some(rstd::move(value));
         }
@@ -467,7 +498,8 @@ uint32_t PuppetLayer::boneIndex(ref<str> name) const noexcept {
     return 0;
 }
 
-auto PuppetLayer::AnimationPlayback(i32 layer_id) const -> Option<Arc<SceneAnimationPlayback>> {
+auto PuppetLayer::AnimationPlayback(i32 layer_id) const
+    -> Option<owe::SceneRef<SceneAnimationPlayback>> {
     for (const auto& layer : m_layers) {
         if (i32(layer.anim_layer.layer_id) == layer_id && layer.playback.is_some())
             return Some((*layer.playback).clone());
@@ -475,7 +507,8 @@ auto PuppetLayer::AnimationPlayback(i32 layer_id) const -> Option<Arc<SceneAnima
     return None();
 }
 
-auto PuppetLayer::AnimationPlaybackAt(usize index) const -> Option<Arc<SceneAnimationPlayback>> {
+auto PuppetLayer::AnimationPlaybackAt(usize index) const
+    -> Option<owe::SceneRef<SceneAnimationPlayback>> {
     if (index >= m_layers.len() || m_layers[index].playback.is_none()) return None();
     return Some((*m_layers[index].playback).clone());
 }
@@ -490,7 +523,7 @@ void PuppetLayer::SetAnimationVisible(i32 layer_id, bool visible) {
     }
 }
 
-void PuppetLayer::SetRuntimeAnimationLayer(usize index, Arc<SceneAnimationLayer> state) {
+void PuppetLayer::SetRuntimeAnimationLayer(usize index, owe::SceneRef<SceneAnimationLayer> state) {
     if (index < m_layers.len()) m_layers[index].state = Some(rstd::move(state));
 }
 
@@ -520,7 +553,8 @@ Option<Eigen::Affine3f> PuppetLayer::attachmentTransform(usize index, double tim
     return Some(rstd::move(transform));
 }
 
-auto PuppetLayer::AnimationPlaybacks() const noexcept -> slice<Arc<SceneAnimationPlayback>> {
+auto PuppetLayer::AnimationPlaybacks() const noexcept
+    -> slice<owe::SceneRef<SceneAnimationPlayback>> {
     return m_playbacks.as_slice();
 }
 

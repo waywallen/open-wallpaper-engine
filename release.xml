@@ -1,3 +1,43 @@
+<release version="0.4.3" date="2026-12-19">
+  <description>
+    <p>Added:</p>
+    <ul>
+      <li>Render shadows from point lights in 3D scenes.</li>
+      <li>Choose shadow quality and enable PCSS soft shadows at High or Ultra quality.</li>
+      <li>Play, pause or skip tracks from scene wallpapers that use engine.openUserShortcut with Waywallen media controls.</li>
+      <li>Use album art colors in SceneScript and preserve the colors of replacement cover images. #239 by @ZiadAbdelati</li>
+      <li>Play animated GIFs selected as external scene textures.</li>
+    </ul>
+    <p>Fixes:</p>
+    <ul>
+      <li>Restore missing model parts, attachments and animations in scenes using MDLV 26 and MDLA 7.</li>
+      <li>Restore puppet animations with IDs above 100000. #231 by @DeiTYmon</li>
+      <li>Fix looping camera paths, directional shadow placement and shadows on animated models.</li>
+      <li>Restore missing particles and their near-camera fade with newer Wallpaper Engine shaders. #230 by @DeiTYmon</li>
+      <li>Compile shaders that use preprocessor directives inside mix calls. #232 by @DeiTYmon</li>
+      <li>Keep effect constants when a wallpaper property has the same name. #224 by @DeiTYmon</li>
+      <li>Align text effect backgrounds with the text as the camera moves. #225 by @DeiTYmon</li>
+      <li>Apply visibility and text color settings correctly and keep setting captions out of scene text. #218 by @DeiTYmon</li>
+      <li>Apply wallpaper settings to bloom visibility, strength, threshold and tint.</li>
+      <li>Load preset images and videos and crop replacement images to fit the layer. #217 by @DeiTYmon</li>
+      <li>Ignore invalid layer volumes from scripts to prevent audio loss. #223 by @DeiTYmon</li>
+      <li>Report unavailable video decoders and stop retrying the same scene load.</li>
+      <li>Restore web wallpaper playback on X11 in Waywallen. #209 by @wehrwolfmann</li>
+      <li>Prevent WebGL color artifacts on GPUs with limited shader precision. #211 by @DeiTYmon</li>
+      <li>Apply initial settings when web wallpapers register their property listener late. #213 by @DeiTYmon</li>
+      <li>Skip unavailable items in Steam Workshop search results. #219 by @wehrwolfmann</li>
+      <li>Respect Steam rate limits when retrying Workshop subscription checks. #229 by @wehrwolfmann</li>
+      <li>Remove build machine library paths from release packages. #236 by @wehrwolfmann</li>
+    </ul>
+    <p>Improved:</p>
+    <ul>
+      <li>Skip offscreen point lights and limit shadow rendering to the faces each model can affect.</li>
+      <li>Reduce texture copies with the optional Fast particle refraction setting. #215 by @guilhermemcr1</li>
+      <li>Preserve all language variants and show project images in wallpaper properties.</li>
+    </ul>
+  </description>
+</release>
+
 <release version="0.4.2" date="2026-12-01">
   <description>
     <p>Added:</p>

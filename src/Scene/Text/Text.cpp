@@ -27,12 +27,12 @@ namespace owe::text
 {
 
 struct AtlasPage::Impl {
-    rstd::uint32_t          extent, x {}, y {}, row {};
-    String                  url;
-    Arc<Vec<rstd::uint8_t>> pixels { Arc<Vec<rstd::uint8_t>>::make() };
-    Vec<AtlasDirtyRect>     dirty;
-    rstd::uint64_t          serial {}, acknowledged {};
-    void                    MarkDirty(AtlasDirtyRect rect) {
+    rstd::uint32_t               extent, x {}, y {}, row {};
+    String                       url;
+    SceneRef<Vec<rstd::uint8_t>> pixels { SceneRef<Vec<rstd::uint8_t>>::make() };
+    Vec<AtlasDirtyRect>          dirty;
+    rstd::uint64_t               serial {}, acknowledged {};
+    void                         MarkDirty(AtlasDirtyRect rect) {
         dirty.push(rstd::move(rect));
         ++serial;
     }
@@ -95,23 +95,23 @@ void AtlasPage::AcknowledgeUpdates(rstd::uint64_t serial) {
 void AtlasPage::ClearDirtyRects() { AcknowledgeUpdates(m_impl->serial); }
 auto AtlasPage::RetainAtlasPixels() const -> owe::ImageDataPtr {
     struct Owner {
-        Arc<Vec<rstd::uint8_t>> pixels;
-        void                    operator()(rstd::uint8_t*) const noexcept {}
+        SceneRef<Vec<rstd::uint8_t>> pixels;
+        void                         operator()(rstd::uint8_t*) const noexcept {}
     };
     return ImageDataPtr(m_impl->pixels->data(), Owner { m_impl->pixels.clone() });
 }
 struct TextResources::Impl {
-    vectext::SystemTextService  service;
-    AtlasOptions                options;
-    Vec<Arc<AtlasPage>>         pages;
-    HashMap<String, AtlasGlyph> glyphs;
-    rstd::uint64_t              id { vectext::new_identity() }, rasters {}, layouts {};
-    void                        Initialize() {
+    vectext::SystemTextService    service;
+    AtlasOptions                  options;
+    Vec<owe::SceneRef<AtlasPage>> pages;
+    HashMap<String, AtlasGlyph>   glyphs;
+    rstd::uint64_t                id { vectext::new_identity() }, rasters {}, layouts {};
+    void                          Initialize() {
         if (options.extent >= 8 && options.extent <= 8192 && options.max_pages &&
             options.max_pages <= 64 &&
             rstd::uint64_t(options.extent) * options.extent * options.max_pages <= 268435456)
-            pages.push(
-                Arc<AtlasPage>::make(options.extent, rstd::format("text_atlas_{}_0", id), true));
+            pages.push(owe::SceneRef<AtlasPage>::make(
+                options.extent, rstd::format("text_atlas_{}_0", id), true));
     }
     explicit Impl(AtlasOptions options): options(options) { Initialize(); }
     Impl(vectext::FontCollection collection, AtlasOptions options)
@@ -136,7 +136,9 @@ auto TextResources::Layout(vectext::TextRequest request)
     if (result.is_ok()) ++m_impl->layouts;
     return result;
 }
-auto TextResources::Pages() const -> slice<Arc<AtlasPage>> { return m_impl->pages.as_slice(); }
+auto TextResources::Pages() const -> slice<owe::SceneRef<AtlasPage>> {
+    return m_impl->pages.as_slice();
+}
 auto TextResources::RasterCount() const -> rstd::uint64_t { return m_impl->rasters; }
 auto TextResources::LayoutCount() const -> rstd::uint64_t { return m_impl->layouts; }
 auto TextResources::Rasterize(const vectext::FontInstance& font, vectext::Index glyph, double scale)
@@ -164,8 +166,8 @@ auto TextResources::Rasterize(const vectext::FontInstance& font, vectext::Index 
         for (;;) {
             if (page == im.pages.len()) {
                 if (page == usize(im.options.max_pages)) return Err(vectext::TextError::Limit);
-                im.pages.push(
-                    Arc<AtlasPage>::make(extent, rstd::format("text_atlas_{}_{}", im.id, page)));
+                im.pages.push(owe::SceneRef<AtlasPage>::make(
+                    extent, rstd::format("text_atlas_{}_{}", im.id, page)));
             }
             auto& p = *im.pages[page]->m_impl;
             auto  x = p.x, y = p.y, row = p.row;
@@ -196,16 +198,17 @@ auto TextResources::Rasterize(const vectext::FontInstance& font, vectext::Index 
     (void)im.glyphs.insert(rstd::move(key), AtlasGlyph(entry));
     return Ok(entry);
 }
-auto EnsureSceneTextResources(Scene& scene) -> Arc<TextResources> {
-    auto existing = scene.ExtensionMut<Arc<TextResources>>();
+auto EnsureSceneTextResources(Scene& scene) -> owe::SceneRef<TextResources> {
+    auto existing = scene.ExtensionMut<owe::SceneRef<TextResources>>();
     if (existing.is_none()) {
-        scene.InstallExtension(Box<Arc<TextResources>>::make(Arc<TextResources>::make()));
-        existing = scene.ExtensionMut<Arc<TextResources>>();
+        scene.InstallExtension(
+            Box<owe::SceneRef<TextResources>>::make(owe::SceneRef<TextResources>::make()));
+        existing = scene.ExtensionMut<owe::SceneRef<TextResources>>();
     }
     return (**existing).clone();
 }
 auto SceneTextResources(Scene& scene) -> TextResources* {
-    auto existing = scene.ExtensionMut<Arc<TextResources>>();
+    auto existing = scene.ExtensionMut<owe::SceneRef<TextResources>>();
     return existing.is_some() ? (**existing).as_ptr().as_raw_ptr() : nullptr;
 }
 auto TextResources::RegisterPages(Scene& scene) -> bool {
@@ -228,8 +231,10 @@ auto BuildAtlasImage(const AtlasPage& face, ref<str> key) -> Option<Arc<owe::Ima
     auto pix = face.AtlasPixels();
     if (dim == 0 || dim == 0 || pix.is_empty()) return None();
 
-    auto img          = Arc<owe::Image>::make();
-    img->content->key = rstd::into(key);
+    auto owner   = Arc<owe::Image>::make();
+    auto img     = owner.get_mut().unwrap();
+    auto content = img->content.get_mut().unwrap();
+    content->key = rstd::into(key);
 
     img->header.width         = static_cast<rstd::int32_t>(dim);
     img->header.height        = static_cast<rstd::int32_t>(dim);
@@ -246,8 +251,8 @@ auto BuildAtlasImage(const AtlasPage& face, ref<str> key) -> Option<Arc<owe::Ima
                                   owe::TextureFilter::LINEAR,
                                   owe::TextureFilter::LINEAR };
 
-    img->content->slots.push(vrento::Image::Slot {});
-    auto& slot  = img->content->slots[usize(0)];
+    content->slots.push(vrento::Image::Slot {});
+    auto& slot  = content->slots[usize(0)];
     slot.width  = img->header.width;
     slot.height = img->header.height;
     slot.mipmaps.push(ImageData {});
@@ -260,7 +265,7 @@ auto BuildAtlasImage(const AtlasPage& face, ref<str> key) -> Option<Arc<owe::Ima
     mip.data = face.RetainAtlasPixels();
 
     img->FinalizeContent();
-    return Some(rstd::move(img));
+    return Some(rstd::move(owner));
 }
 
 // -- Text shader ----------------------------------------------------------
@@ -542,18 +547,18 @@ TextGeometry ResolveTextGeometry(const TextGeometryPolicy& policy,
 }
 
 struct TextLayouter::Impl {
-    Arc<TextResources>          resources;
-    TextFont                    font;
-    Arc<SceneMesh>              mesh;
-    TextLayoutStyle             style;
-    rstd::size_t                peak;
-    Scene*                      scene;
-    String                      text;
-    Option<vectext::TextLayout> layout;
-    TextLayoutMetrics           metrics;
-    Vec<rstd::size_t>           capacities;
-    Impl(Arc<TextResources> r, TextFont f, Arc<SceneMesh> m, TextLayoutStyle s, rstd::size_t p,
-         Scene* sc)
+    owe::SceneRef<TextResources> resources;
+    TextFont                     font;
+    owe::SceneRef<SceneMesh>     mesh;
+    TextLayoutStyle              style;
+    rstd::size_t                 peak;
+    Scene*                       scene;
+    String                       text;
+    Option<vectext::TextLayout>  layout;
+    TextLayoutMetrics            metrics;
+    Vec<rstd::size_t>            capacities;
+    Impl(owe::SceneRef<TextResources> r, TextFont f, owe::SceneRef<SceneMesh> m, TextLayoutStyle s,
+         rstd::size_t p, Scene* sc)
         : resources(rstd::move(r)),
           font(rstd::move(f)),
           mesh(rstd::move(m)),
@@ -726,9 +731,9 @@ struct TextLayouter::Impl {
         } while (begin < quads.len());
         if (scene && ! resources->RegisterPages(*scene)) return Err(vectext::TextError::Raster);
         auto& materials = mesh->MaterialSlots();
-        if (materials.is_empty()) materials.push(Arc<SceneMaterial>::make());
+        if (materials.is_empty()) materials.push(owe::SceneRef<SceneMaterial>::make());
         for (usize i = materials.len(); i < resources->Pages().len(); ++i) {
-            auto material = Arc<SceneMaterial>::make(*materials[usize()]);
+            auto material = owe::SceneRef<SceneMaterial>::make(*materials[usize()]);
             material->texture_sources.clear();
             material->textures.clear();
             material->textures.push(String::make(resources->Pages()[i]->AtlasUrl()));
@@ -767,8 +772,9 @@ struct TextLayouter::Impl {
         return Ok(empty {});
     }
 };
-TextLayouter::TextLayouter(Arc<TextResources> resources, TextFont font, Arc<SceneMesh> mesh,
-                           TextLayoutStyle style, rstd::size_t peak, Scene* scene)
+TextLayouter::TextLayouter(owe::SceneRef<TextResources> resources, TextFont font,
+                           owe::SceneRef<SceneMesh> mesh, TextLayoutStyle style, rstd::size_t peak,
+                           Scene* scene)
     : m_impl(Box<Impl>::make(rstd::move(resources), rstd::move(font), rstd::move(mesh),
                              rstd::move(style), peak, scene)) {}
 TextLayouter::~TextLayouter() = default;

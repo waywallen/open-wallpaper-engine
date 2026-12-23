@@ -58,6 +58,8 @@ public:
     String      alphawriting { "default"_Str };
     String      depthtest { "disabled"_Str };
     String      depthwrite { "disabled"_Str };
+    bool        castshadow { true };
+    bool        castshadowalphatocoverage { false };
     Vec<String> textures;
     rstd::json::Array           usertextures;
     HashMap<String, i32>        combos;

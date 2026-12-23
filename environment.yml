@@ -4,10 +4,12 @@ channels:
   - conda-forge
   - nodefaults
 dependencies:
-  # Toolchain for C++20 modules.
+  # Toolchain for C++20 modules and Clang plugins.
   - clang=22
   - clangxx=22
   - clang-tools=22
+  - clangdev=22
+  - llvmdev=22
   - lld=22
   - llvm-tools=22
 
@@ -19,10 +21,12 @@ dependencies:
   - git
   - make
   - nasm
+  - patchelf
   - libjxl
 
   # Renderer and bridge dependencies.
-  - libvulkan-headers
+  # FFmpeg 7.1 uses VK_KHR_portability_subset, removed in Vulkan SDK 1.4.370.
+  - libvulkan-headers<1.4.370
   - libvulkan-loader
   - libgl-devel
   - libegl-devel
@@ -31,6 +35,7 @@ dependencies:
   - libva-utils
   - dav1d-dev
   - freetype
+  - libharfbuzz-devel
   - expat
   - lz4-c
   - openal-soft

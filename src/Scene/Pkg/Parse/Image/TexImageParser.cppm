@@ -5,6 +5,7 @@ import wescene.types;
 import wescene.scene;
 import wescene.fs;
 import wescene.json;
+import wavsen.image;
 export import wescene.texture_memory;
 
 using rstd::collections::HashMap;
@@ -145,11 +146,12 @@ private:
     TextureMemoryOptions              m_memory;
     rstd::json::Map                   m_properties;
     struct PreparedMip {
-        rstd::int32_t       width {}, height {};
-        rstd::io::ReadRange source;
-        bool                compressed {};
-        rstd::int32_t       decoded_size {};
-        ImageType           type { ImageType::UNKNOWN };
+        rstd::int32_t                        width {}, height {};
+        rstd::io::ReadRange                  source;
+        bool                                 compressed {};
+        rstd::int32_t                        decoded_size {};
+        ImageType                            type { ImageType::UNKNOWN };
+        Option<wavsen::image::PreparedImage> image;
     };
     struct PreparedImage {
         ImageDescription      description;
@@ -157,9 +159,24 @@ private:
         bool                  unsupported_conditions {};
     };
     using HeaderCache = HashMap<String, Arc<PreparedImage>>;
-    auto Prepare(ref<str> name) const -> Result<Arc<PreparedImage>, ImageParseError>;
+    auto Prepare(ref<str> name, bool consume_external = false) const
+        -> Result<Arc<PreparedImage>, ImageParseError>;
 
-    Arc<fs::VFS>            m_vfs;
-    Arc<Mutex<HeaderCache>> m_headers { Arc<Mutex<HeaderCache>>::make(HeaderCache {}) };
+    struct ExternalRevision {
+        u64                    dev, ino, len;
+        rstd::time::SystemTime modified;
+        friend bool operator==(const ExternalRevision&, const ExternalRevision&) = default;
+    };
+    struct PreparedExternalImage {
+        ExternalRevision   revision;
+        Arc<PreparedImage> image;
+    };
+    using ExternalCache = HashMap<String, PreparedExternalImage>;
+    auto PrepareExternal(ref<str> name, const rstd::ffi::CString& path, bool consume) const
+        -> Result<Arc<PreparedImage>, ImageParseError>;
+
+    Arc<fs::VFS>              m_vfs;
+    Arc<Mutex<HeaderCache>>   m_headers { Arc<Mutex<HeaderCache>>::make(HeaderCache {}) };
+    Arc<Mutex<ExternalCache>> m_external { Arc<Mutex<ExternalCache>>::make(ExternalCache {}) };
 };
 } // namespace owe

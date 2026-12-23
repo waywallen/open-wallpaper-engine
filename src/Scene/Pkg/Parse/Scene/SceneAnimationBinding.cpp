@@ -4,6 +4,7 @@ module;
 
 module wescene.pkg.parse;
 import :scene_context;
+import wescene.scene_ref;
 import eigen;
 import rstd;
 import rstd.log;
@@ -62,6 +63,21 @@ Vec<SceneAnimationEvent> ToSceneAnimationEvents(slice<wpscene::AnimEvent> events
         return event.frame;
     });
     return result;
+}
+
+void CloseCameraAxis(Vec<SceneAnimationKey>& keys, i32 end) {
+    while (keys.len() > usize(1) && keys.last().unwrap()->frame > end) (void)keys.pop();
+    if (keys.len() < usize(2)) return;
+
+    // WE closes at the clip end even when the first key starts after frame zero.
+    if (keys.last().unwrap()->frame < end) keys.push(SceneAnimationKey { .frame = end });
+    const auto& first = keys[usize()];
+    auto&       last  = keys.last_mut().unwrap().get_mut();
+    last.value        = first.value;
+    last.step         = first.step;
+    last.back_enabled = first.front_enabled;
+    last.back_x       = -first.front_x;
+    last.back_y       = -first.front_y;
 }
 
 SceneAnimationCurve BuildSceneAnimationCurve(const owe::wpscene::AnimCurve& curve) {
@@ -352,8 +368,8 @@ void ResolveAnimationScope(SceneAnimationBindingScope&             scope,
         unite(index, *selected_parents[index]);
     }
 
-    HashMap<usize, Arc<SceneAnimationPlayback>> playbacks;
-    HashMap<String, usize>                      named_components;
+    HashMap<usize, owe::SceneRef<SceneAnimationPlayback>> playbacks;
+    HashMap<String, usize>                                named_components;
     for (usize index {}; index < authored.len(); ++index) {
         usize component = root(index);
         if (playbacks.contains_key(component)) continue;
@@ -389,7 +405,7 @@ void ResolveAnimationScope(SceneAnimationBindingScope&             scope,
             }
         }
         (void)playbacks.insert(component,
-                               Arc<SceneAnimationPlayback>::make(
+                               owe::SceneRef<SceneAnimationPlayback>::make(
                                    rstd::move(clip), authored_timeline.options.startpaused));
     }
 
@@ -585,9 +601,15 @@ void owe::LoadCameraObjectPath(SceneLayerBuildContext& context, const wpscene::C
         auto assign = [&](Option<Arc<SceneAnimationCurve>>& destination,
                           const Option<wpscene::AnimCurve>& source) {
             if (source.is_none()) return;
-            auto curve  = Arc<SceneAnimationCurve>::make(ToSceneAnimationCurve(*source));
-            clip.length = rstd::cmp::max(curve->EndFrame(), clip.length);
-            destination = Some(rstd::move(curve));
+            auto curve = ToSceneAnimationCurve(*source);
+            if (authored.options.wraploop && authored.options.length > i32()) {
+                CloseCameraAxis(curve.c0, clip.length);
+                CloseCameraAxis(curve.c1, clip.length);
+                CloseCameraAxis(curve.c2, clip.length);
+            } else {
+                clip.length = rstd::cmp::max(curve.EndFrame(), clip.length);
+            }
+            destination = Some(Arc<SceneAnimationCurve>::make(rstd::move(curve)));
         };
         assign(clip.eye, authored.eye);
         assign(clip.center, authored.center);
@@ -607,7 +629,7 @@ auto owe::ToSceneAnimationTrack(const wpscene::AnimCurve& authored) -> SceneAnim
     auto clip = BuildSceneAnimationClip(authored,
                                         rstd::cmp::max(curve->EndFrame(), authored.options.length));
     auto playback =
-        Arc<SceneAnimationPlayback>::make(rstd::move(clip), authored.options.startpaused);
+        owe::SceneRef<SceneAnimationPlayback>::make(rstd::move(clip), authored.options.startpaused);
     return SceneAnimationTrack { .curve = rstd::move(curve), .playback = rstd::move(playback) };
 }
 
@@ -618,7 +640,7 @@ void owe::LoadRootCameraPaths(SceneLayerBuildContext&       context,
 
     auto camera = context.scene->CameraHandle("global_perspective"_str);
     if (camera.is_none()) return;
-    auto path               = Arc<SceneCameraPath>::make();
+    auto path               = owe::SceneRef<SceneCameraPath>::make();
     path->camera_name       = "global_perspective"_Str;
     path->camera            = Some(rstd::move(*camera));
     path->node              = context.global_perspective_camera_node.is_some()

@@ -1,10 +1,15 @@
 export module wescene.media;
+export import owe.media_control;
 import rstd;
 
 using namespace rstd::prelude;
+using namespace rstd::literals;
 
 export namespace owe
 {
+
+inline constexpr auto MediaShortcutPrefix = "waywallen.media_shortcut."_str;
+using MediaControlCallback                = rstd::sync::Arc<dyn<Fn<bool(MediaControl)>>>;
 
 struct MediaTimeline {
     f64 position {};

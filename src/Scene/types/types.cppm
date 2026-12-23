@@ -115,35 +115,35 @@ public:
     auto operator=(const VideoPlaybackState&) -> VideoPlaybackState& = delete;
     auto operator=(VideoPlaybackState&&) -> VideoPlaybackState&      = delete;
 
-    void Play() {
+    void Play() const {
         auto state = m_state.lock().unwrap();
         if (state->ended) Seek(*state, f64());
         state->control.playing = true;
     }
-    void Pause() { m_state.lock().unwrap()->control.playing = false; }
-    void Stop() {
+    void Pause() const { m_state.lock().unwrap()->control.playing = false; }
+    void Stop() const {
         auto state             = m_state.lock().unwrap();
         state->control.playing = false;
         Seek(*state, f64());
     }
-    void Seek(f64 seconds) {
+    void Seek(f64 seconds) const {
         auto state = m_state.lock().unwrap();
         Seek(*state, seconds);
     }
-    void SetRate(f64 rate) {
+    void SetRate(f64 rate) const {
         if (! rate.is_finite() || rate <= f64()) return;
         m_state.lock().unwrap()->control.rate = rate;
     }
-    void SetLoop(bool loop) { m_state.lock().unwrap()->control.loop = loop; }
+    void SetLoop(bool loop) const { m_state.lock().unwrap()->control.loop = loop; }
 
     auto Snapshot() const -> VideoPlaybackSnapshot { return m_state.lock().unwrap()->control; }
 
-    void PublishTime(f64 current, Option<f64> duration) {
+    void PublishTime(f64 current, Option<f64> duration) const {
         auto state      = m_state.lock().unwrap();
         state->current  = current;
         state->duration = duration;
     }
-    void PublishEnded(u64 seek_sequence) {
+    void PublishEnded(u64 seek_sequence) const {
         auto state = m_state.lock().unwrap();
         if (state->control.seek_sequence != seek_sequence || state->ended) return;
         ++state->ended_count;
@@ -328,25 +328,38 @@ struct ImageHeader {
     rstd::int32_t count { 0 };
 
     bool          isSprite { false };
+    bool          isAnimatedImage { false };
     TextureSample sample;
 
     SpriteAnimation             spriteAnim;
     HashMap<String, ImageExtra> extraHeader;
 
+    bool HasPlayback() const { return isAnimatedImage || type == ImageType::VIDEO; }
+
+    auto ContentHeader() const -> vrento::ImageHeader {
+        auto kind = vrento::ImageKind::Pixels;
+        if (isAnimatedImage)
+            kind = vrento::ImageKind::Dynamic;
+        else if (type == ImageType::VIDEO)
+            kind = vrento::ImageKind::Video;
+        return { .kind = kind, .format = format, .sample = sample };
+    }
+
     auto clone() const -> ImageHeader {
-        return { .width         = width,
-                 .height        = height,
-                 .mapWidth      = mapWidth,
-                 .mapHeight     = mapHeight,
-                 .mipmap_larger = mipmap_larger,
-                 .mipmap_pow2   = mipmap_pow2,
-                 .type          = type,
-                 .format        = format,
-                 .count         = count,
-                 .isSprite      = isSprite,
-                 .sample        = sample,
-                 .spriteAnim    = spriteAnim.clone(),
-                 .extraHeader   = extraHeader.clone() };
+        return { .width           = width,
+                 .height          = height,
+                 .mapWidth        = mapWidth,
+                 .mapHeight       = mapHeight,
+                 .mipmap_larger   = mipmap_larger,
+                 .mipmap_pow2     = mipmap_pow2,
+                 .type            = type,
+                 .format          = format,
+                 .count           = count,
+                 .isSprite        = isSprite,
+                 .isAnimatedImage = isAnimatedImage,
+                 .sample          = sample,
+                 .spriteAnim      = spriteAnim.clone(),
+                 .extraHeader     = extraHeader.clone() };
     }
 };
 
@@ -372,14 +385,7 @@ struct Image : NoCopy, NoMove {
         return result;
     }
 
-    void FinalizeContent() {
-        content->header = vrento::ImageHeader {
-            .kind   = header.type == ImageType::VIDEO ? vrento::ImageKind::Video
-                                                      : vrento::ImageKind::Pixels,
-            .format = header.format,
-            .sample = header.sample,
-        };
-    }
+    void FinalizeContent() { content.get_mut().unwrap()->header = header.ContentHeader(); }
 };
 
 } // namespace owe

@@ -49,22 +49,24 @@ struct SceneAudioClientIdentity {
 };
 
 struct SceneWallpaperConfig {
-    PathBuf                             source_pkg_path;
-    PathBuf                             assets_dir;
-    PathBuf                             cache_dir;
-    Option<Arc<wpscene::SceneDocument>> scene_document;
-    Option<SceneLoadBenchHandle>        load_bench;
-    rstd::json::Map                     user_properties;
-    rstd::json::Map                     general_settings;
-    uint32_t                            fps { 30 };
-    float                               volume { 1.0f };
-    float                               volume_scale { 1.0f };
-    bool                                muted { false };
-    FillMode                            fill_mode { FillMode::ASPECTCROP };
-    float                               speed { 1.0f };
-    bool                                mouse_parallax { true };
-    bool                                graphviz { false };
-    Option<u64>                         random_seed;
+    PathBuf                               source_pkg_path;
+    PathBuf                               assets_dir;
+    PathBuf                               cache_dir;
+    Option<Arc<wpscene::SceneDocument>>   scene_document;
+    Option<SceneLoadBenchHandle>          load_bench;
+    rstd::json::Map                       user_properties;
+    rstd::json::Map                       general_settings;
+    uint32_t                              fps { 30 };
+    float                                 volume { 1.0f };
+    float                                 volume_scale { 1.0f };
+    bool                                  muted { false };
+    FillMode                              fill_mode { FillMode::ASPECTCROP };
+    float                                 speed { 1.0f };
+    bool                                  mouse_parallax { true };
+    SceneShadowSettings                   shadows;
+    bool                                  graphviz { false };
+    Option<u64>                           random_seed;
+    Option<Box<dyn<FnMut<void(String)>>>> on_preparation_failure;
 };
 
 class SceneRuntimeController;
@@ -101,6 +103,7 @@ public:
     void setFillMode(FillMode);
     void setSpeed(float);
     void setMouseParallax(bool);
+    void setMediaControlCallback(MediaControlCallback);
     void setMediaStatus(MediaStatus);
     void setAudioClientIdentity(SceneAudioClientIdentity);
     void setAudioResponseDemandCallback(AudioResponseDemandCallback);

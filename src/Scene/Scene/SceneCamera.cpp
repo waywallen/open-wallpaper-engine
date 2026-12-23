@@ -286,7 +286,48 @@ void SceneCamera::AttatchNode(SceneNode* node) {
     InvalidateAttachment();
 }
 
-void SceneCamera::AttachOwnedNode(Arc<SceneNode> node) {
+auto SceneCamera::AttachedNodeHandle() const -> Option<SceneRef<SceneNode>> {
+    return m_owned_node.clone();
+}
+
+void SceneCamera::Clone(const SceneCamera& cam) {
+    if (this == &cam) return;
+    const bool attachment_changed = m_node != cam.m_node;
+    const bool pose_changed =
+        m_lookat != cam.m_lookat || m_view_offset != cam.m_view_offset ||
+        m_view_delta != cam.m_view_delta ||
+        (cam.m_lookat && (m_eye != cam.m_eye || m_center != cam.m_center || m_up != cam.m_up));
+    const bool projection_changed = m_perspective != cam.m_perspective || m_width != cam.m_width ||
+                                    m_height != cam.m_height || m_aspect != cam.m_aspect ||
+                                    m_fov != cam.m_fov || m_nearClip != cam.m_nearClip ||
+                                    m_farClip != cam.m_farClip;
+    m_width                       = cam.m_width;
+    m_height                      = cam.m_height;
+    m_aspect                      = cam.m_aspect;
+    m_nearClip                    = cam.m_nearClip;
+    m_farClip                     = cam.m_farClip;
+    m_fov                         = cam.m_fov;
+    m_fov_policy                  = cam.m_fov_policy;
+    m_perspective                 = cam.m_perspective;
+    m_lookat                      = cam.m_lookat;
+    m_eye                         = cam.m_eye;
+    m_center                      = cam.m_center;
+    m_up                          = cam.m_up;
+    m_view_offset                 = cam.m_view_offset;
+    m_view_delta                  = cam.m_view_delta;
+    m_inverse_view_delta          = cam.m_inverse_view_delta;
+    m_has_view_delta              = cam.m_has_view_delta;
+    m_owned_node                  = cam.m_owned_node.clone();
+    m_node                        = cam.m_node;
+    if (attachment_changed)
+        InvalidateAttachment();
+    else if (pose_changed)
+        InvalidateRenderTransforms();
+    else if (projection_changed)
+        InvalidateMatrices();
+}
+
+void SceneCamera::AttachOwnedNode(owe::SceneRef<SceneNode> node) {
     m_node       = node.as_ptr().as_raw_ptr();
     m_owned_node = Some(rstd::move(node));
     m_lookat     = false;

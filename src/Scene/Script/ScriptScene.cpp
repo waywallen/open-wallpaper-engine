@@ -40,7 +40,7 @@ bool ScriptScene::empty() const noexcept {
     return m_impl->rt.Empty();
 }
 
-ScriptApply MakeNodeTransformApply(Arc<owe::SceneNode> node, NodeTransformTarget target) {
+ScriptApply MakeNodeTransformApply(owe::SceneRef<owe::SceneNode> node, NodeTransformTarget target) {
     return ScriptApply::make([node = rstd::move(node), target](const ScriptValue& v) {
         if (v.is_Empty()) return;
 
@@ -87,7 +87,7 @@ ScriptApply MakeNodeTransformApply(Arc<owe::SceneNode> node, NodeTransformTarget
     });
 }
 
-ScriptApply MakeNodeAlphaApply(Arc<owe::SceneNode> node) {
+ScriptApply MakeNodeAlphaApply(owe::SceneRef<owe::SceneNode> node) {
     return ScriptApply::make([node = rstd::move(node)](const ScriptValue& v) {
         if (v.is_Empty()) return;
 
@@ -103,7 +103,7 @@ ScriptApply MakeNodeAlphaApply(Arc<owe::SceneNode> node) {
     });
 }
 
-ScriptApply MakeNodeVolumeApply(Arc<owe::SceneNode> node) {
+ScriptApply MakeNodeVolumeApply(owe::SceneRef<owe::SceneNode> node) {
     return ScriptApply::make([node = rstd::move(node)](const ScriptValue& value) {
         if (auto* volume = (value.is_Scalar() ? &value.as_Scalar().value : nullptr)) {
             node->SetVolume(static_cast<float>(volume->v));
@@ -117,7 +117,7 @@ ScriptApply MakeNodeVolumeApply(Arc<owe::SceneNode> node) {
     });
 }
 
-ScriptApply MakeNodeColorApply(Arc<owe::SceneNode> node) {
+ScriptApply MakeNodeColorApply(owe::SceneRef<owe::SceneNode> node) {
     return ScriptApply::make([node = rstd::move(node)](const ScriptValue& value) {
         auto& current = node->Color();
         if (auto* color = (value.is_Vec3() ? &value.as_Vec3().value : nullptr)) {
@@ -166,6 +166,12 @@ void TickSceneScripts(owe::Scene& scene, const FrameInputs& fi) {
 void SetSceneUserProperty(owe::Scene& scene, ref<str> key, const Json& property) {
     auto script_scene = scene.ExtensionMut<ScriptScene>();
     if (script_scene.is_some()) (**script_scene).runtime().SetUserProperty(key, property);
+}
+
+void SetSceneMediaControlCallback(owe::Scene& scene, MediaControlCallback callback) {
+    auto script_scene = scene.ExtensionMut<ScriptScene>();
+    if (script_scene.is_some())
+        (**script_scene).runtime().SetMediaControlCallback(rstd::move(callback));
 }
 
 void SetSceneMediaStatus(owe::Scene& scene, const MediaStatus& status) {

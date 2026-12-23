@@ -19,8 +19,8 @@ using rstd::sync::Arc;
 
 namespace
 {
-auto TextResources() -> Arc<owe::text::TextResources> {
-    return Arc<owe::text::TextResources>::make();
+auto TextResources() -> owe::SceneRef<owe::text::TextResources> {
+    return owe::SceneRef<owe::text::TextResources>::make();
 }
 auto TextFont() -> owe::text::TextFont { return { .family = "monospace"_Str, .size = 64 }; }
 void Rasterize(owe::text::TextResources& resources, ref<str> text) {
@@ -33,7 +33,7 @@ auto AtlasFont() -> vectext::FontInstance {
     struct Raster final : vectext::FontRasterizer {
         auto rasterize(vectext::Index glyph, double scale) const
             -> Result<vectext::GlyphBitmap, vectext::TextError> override {
-            Vec<unsigned char> pixels;
+            vectext::TextBuffer<unsigned char> pixels;
             pixels.resize(usize(6), static_cast<unsigned char>(glyph));
             return Ok(vectext::GlyphBitmap { 3, 2, {}, scale, rstd::move(pixels) });
         }
@@ -198,7 +198,7 @@ TEST(VideoPlayback, AdapterSharesAndRetainsControlState) {
 TEST(TextLayouter, TabIsIgnoredWithoutAControlQuad) {
     auto                  resources  = TextResources();
     constexpr std::size_t peak_quads = 16;
-    auto                  mesh       = Arc<owe::SceneMesh>::make();
+    auto                  mesh       = owe::SceneRef<owe::SceneMesh>::make();
     rstd::initializer_list<owe::SceneVertexArray::SceneVertexAttribute> attributes {
         { .name = "a_Position"_Str, .type = owe::VertexType::FLOAT3 },
         { .name = "a_TexCoord"_Str, .type = owe::VertexType::FLOAT2 },
@@ -223,7 +223,7 @@ TEST(TextLayouter, SetColorRewritesGlyphVertices) {
         { .name = "a_TexCoord"_Str, .type = owe::VertexType::FLOAT2 },
         { .name = "a_Color"_Str, .type = owe::VertexType::FLOAT4 },
     };
-    auto mesh = Arc<owe::SceneMesh>::make();
+    auto mesh = owe::SceneRef<owe::SceneMesh>::make();
     mesh->AddVertexArray(owe::SceneVertexArray(attributes, rstd::usize(4)));
     mesh->AddIndexArray(owe::SceneIndexArray(rstd::usize(6)));
     owe::text::TextLayouter layouter(TextResources(), TextFont(), mesh.clone(), {}, 1);
@@ -250,7 +250,7 @@ TEST(TextLayouter, LayoutOriginPreservesFontBaselineAcrossTextChanges) {
     };
     for (auto origin :
          { owe::text::TextMeshOrigin::Layout, owe::text::TextMeshOrigin::InkBounds }) {
-        auto mesh = Arc<owe::SceneMesh>::make();
+        auto mesh = owe::SceneRef<owe::SceneMesh>::make();
         mesh->AddVertexArray(owe::SceneVertexArray(attributes, rstd::usize(4)));
         mesh->AddIndexArray(owe::SceneIndexArray(rstd::usize(6)));
         owe::text::TextLayoutStyle style;
@@ -285,7 +285,7 @@ TEST(TextLayouter, FontBoundsExcludeTrailingLeadingWithoutMovingBaselines) {
     auto bytes       = rstd::fs::read(path.as_path()).unwrap();
     auto resources   = TextResources();
     auto font_source = resources->RegisterFont(bytes.as_slice()).unwrap();
-    auto mesh        = Arc<owe::SceneMesh>::make();
+    auto mesh        = owe::SceneRef<owe::SceneMesh>::make();
     owe::text::TextLayoutStyle style;
     style.mesh_origin = owe::text::TextMeshOrigin::Layout;
     style.halign      = "left"_Str;
@@ -332,10 +332,10 @@ TEST(TextLayouter, FontHeightAdvanceRetainsFullBoundsAndPadding) {
                               0,
                               Some(vectext::FontMetrics { .8, .25, 1 }))
                           .unwrap();
-    auto resources  = Arc<owe::text::TextResources>::make(rstd::move(collection));
+    auto resources  = owe::SceneRef<owe::text::TextResources>::make(rstd::move(collection));
     for (auto origin :
          { owe::text::TextMeshOrigin::Layout, owe::text::TextMeshOrigin::InkBounds }) {
-        auto                       mesh = Arc<owe::SceneMesh>::make();
+        auto                       mesh = owe::SceneRef<owe::SceneMesh>::make();
         owe::text::TextLayoutStyle style;
         style.mesh_origin = origin;
         style.padding     = { 1.f, 1.f };
@@ -362,7 +362,7 @@ TEST(TextLayouter, FontHeightAdvanceRetainsFullBoundsAndPadding) {
 
 TEST(TextLayouter, AscentBoundsRetainFullMeasurementAndTrackTextChanges) {
     auto                       resources = TextResources();
-    auto                       mesh      = Arc<owe::SceneMesh>::make();
+    auto                       mesh      = owe::SceneRef<owe::SceneMesh>::make();
     owe::text::TextLayoutStyle style;
     style.mesh_origin = owe::text::TextMeshOrigin::Layout;
     owe::text::TextLayouter layouter(
@@ -457,7 +457,7 @@ TEST(TextGeometry, LinkedSurfaceContainsLayoutInkAndPadding) {
 
 TEST(TextLayouter, FailedUpdatesKeepAcceptedStateAndRetry) {
     auto                    resources = TextResources();
-    auto                    mesh      = Arc<owe::SceneMesh>::make();
+    auto                    mesh      = owe::SceneRef<owe::SceneMesh>::make();
     owe::text::TextLayouter layouter(resources.clone(), TextFont(), mesh.clone(), {}, 1);
     ASSERT_TRUE(layouter.SetText("A"_str).is_ok());
     auto id    = layouter.Layout()->id();
@@ -477,7 +477,7 @@ TEST(TextAtlas, InstanceScaleAndPageIdentity) {
     struct Raster final : vectext::FontRasterizer {
         auto rasterize(vectext::Index, double scale) const
             -> Result<vectext::GlyphBitmap, vectext::TextError> override {
-            Vec<unsigned char> pixels;
+            vectext::TextBuffer<unsigned char> pixels;
             pixels.resize(usize(36), 255);
             return Ok(vectext::GlyphBitmap { 6, 6, {}, scale, rstd::move(pixels) });
         }
@@ -504,9 +504,9 @@ TEST(TextAtlas, InstanceScaleAndPageIdentity) {
     EXPECT_FALSE(resources.Pages()[usize(first.page)]->DirtyRects().is_empty());
 }
 TEST(TextLayouter, ContinuousBatchesPreservePageOrder) {
-    auto resources = Arc<owe::text::TextResources>::make(
+    auto resources = owe::SceneRef<owe::text::TextResources>::make(
         owe::text::AtlasOptions { .extent = 64, .max_pages = 16 });
-    auto                    mesh = Arc<owe::SceneMesh>::make();
+    auto                    mesh = owe::SceneRef<owe::SceneMesh>::make();
     owe::text::TextLayouter layouter(resources.clone(), TextFont(), mesh.clone(), {}, 32);
     ASSERT_TRUE(layouter.SetText("WMW"_str).is_ok());
     ASSERT_EQ(mesh->Submeshes().len(), usize(3));
@@ -520,7 +520,7 @@ TEST(TextLayouter, ResourcesSurviveSceneExtensionDestruction) {
     {
         owe::Scene scene;
         auto       resources = owe::text::EnsureSceneTextResources(scene);
-        auto       mesh      = Arc<owe::SceneMesh>::make();
+        auto       mesh      = owe::SceneRef<owe::SceneMesh>::make();
         layouter             = Some(Box<owe::text::TextLayouter>::make(
             resources.clone(), TextFont(), mesh.clone(), owe::text::TextLayoutStyle {}, 16));
         ASSERT_TRUE((*layouter)->SetText("A"_str).is_ok());
@@ -529,7 +529,7 @@ TEST(TextLayouter, ResourcesSurviveSceneExtensionDestruction) {
 }
 TEST(TextLayouter, WarmUpdatesKeepBufferStorageAndRasterCache) {
     auto                    resources = TextResources();
-    auto                    mesh      = Arc<owe::SceneMesh>::make(true);
+    auto                    mesh      = owe::SceneRef<owe::SceneMesh>::make(true);
     owe::text::TextLayouter layouter(resources.clone(), TextFont(), mesh.clone(), {}, 8);
     ASSERT_TRUE(layouter.SetText("AB"_str).is_ok());
     auto generation = mesh->BufferView(u32())->vertices[usize()].storage_generation;

@@ -463,7 +463,7 @@ auto BuildMaterial(fs::VFS& vfs, ShaderCache& shader_cache,
                 SceneTexture stex;
                 stex.sample  = texh.sample;
                 stex.url     = rstd::into(name.as_str());
-                stex.isVideo = texh.type == ImageType::VIDEO;
+                stex.isVideo = texh.HasPlayback();
                 if (texh.isSprite) {
                     stex.isSprite   = texh.isSprite;
                     stex.spriteAnim = texh.spriteAnim.clone();
@@ -523,7 +523,16 @@ auto BuildMaterial(fs::VFS& vfs, ShaderCache& shader_cache,
         if (environment.shadow_mapping &&
             (**shader_info_ref.combos.get(WE_CB_LIGHTING)).as_str() != "0"_str) {
             (void)shader_info_ref.combos.insert("LIGHTS_SHADOW_MAPPING"_Str, "1"_Str);
-            (void)shader_info_ref.combos.insert("LIGHTS_SHADOW_MAPPING_QUALITY"_Str, "2"_Str);
+            if (environment.point_shadows && environment.lighting.point > u32())
+                (void)shader_info_ref.combos.insert("OWE_POINT_SHADOWS"_Str, "1"_Str);
+            const auto& shadows = *environment.shadow_mapping;
+            (void)shader_info_ref.combos.insert(
+                "LIGHTS_SHADOW_MAPPING_QUALITY"_Str,
+                rstd::format("{}", static_cast<unsigned>(shadows.quality)));
+            if (shadows.pcss) {
+                (void)shader_info_ref.combos.insert("SHADOW_PCSS_ENABLED"_Str, "1"_Str);
+                (void)shader_info_ref.combos.insert("REVERSEDEPTH"_Str, "1"_Str);
+            }
         }
     }
 
@@ -743,7 +752,7 @@ void NormalizeEffectPositionCurve(SceneAnimationCurve& curve) {
 //       the GLSL uniform name.
 //   (3) Legacy material `usershadervalues` bindings: project key to shader
 //       material key.
-void RegisterShaderUserVarIndexImpl(Scene* pScene, const Arc<SceneMaterial>& stable_mat,
+void RegisterShaderUserVarIndexImpl(Scene* pScene, const SceneRef<SceneMaterial>& stable_mat,
                                     const wpscene::Material& wpmat, const ShaderInfo& info,
                                     SceneNodeId owner) {
     if (! pScene || ! stable_mat) return;
@@ -835,9 +844,10 @@ String ResolveMaterialTextureFallback(Scene& scene, const wpscene::Material& fal
     return fallback;
 }
 
-void RegisterMaterialUserTextureIndex(Scene* pScene, const Arc<SceneMaterial>& stable_mat,
+void RegisterMaterialUserTextureIndex(Scene* pScene, const SceneRef<SceneMaterial>& stable_mat,
                                       const wpscene::Material& fallback_material,
-                                      const ShaderInfo& shader_info, SceneNodeId owner) {
+                                      const ShaderInfo& shader_info, SceneNodeId owner,
+                                      Option<SceneRef<SceneNode>> solid_color_node) {
     if (! pScene || ! stable_mat) return;
     for (usize i {}; i < fallback_material.usertextures.len(); ++i) {
         auto key = UserTexturePropertyKey(fallback_material.usertextures[i]);
@@ -848,13 +858,17 @@ void RegisterMaterialUserTextureIndex(Scene* pScene, const Arc<SceneMaterial>& s
             i < stable_mat->textures.len()) {
             fallback = stable_mat->textures[i].clone();
         }
-        pScene->RegisterMaterialTextureUserBinding(rstd::move(*key),
-                                                   Scene::MaterialTextureUserBinding {
-                                                       .material = stable_mat.clone(),
-                                                       .slot     = rstd::as_cast<u32>(i),
-                                                       .fallback = String::make(fallback.as_str()),
-                                                   },
-                                                   owner);
+        Scene::MaterialTextureUserBinding binding {
+            .material = stable_mat.clone(),
+            .slot     = rstd::as_cast<u32>(i),
+            .fallback = String::make(fallback.as_str()),
+        };
+        if (solid_color_node.is_some() && i == usize(0) && fallback.as_str() == "util/white"_str) {
+            const auto& base         = (*solid_color_node)->BaseColor();
+            binding.solid_color_node = Some((*solid_color_node).clone());
+            binding.solid_base_color = { base.x(), base.y(), base.z() };
+        }
+        pScene->RegisterMaterialTextureUserBinding(rstd::move(*key), rstd::move(binding), owner);
     }
 }
 
@@ -1052,9 +1066,9 @@ void LoadConstvalueImpl(SceneLayerBuildContext& context, SceneMaterial& material
                 if (final_quad_value)
                     final_quad_value->track = Some(Arc<SceneAnimationTrack>::make(track.Share()));
                 if (normalize_position) {
-                    auto curve = Arc<SceneAnimationCurve>::make(ToSceneAnimationCurve(authored));
-                    NormalizeEffectPositionCurve(*curve);
-                    track.curve = rstd::move(curve);
+                    auto curve = ToSceneAnimationCurve(authored);
+                    NormalizeEffectPositionCurve(curve);
+                    track.curve = Arc<SceneAnimationCurve>::make(rstd::move(curve));
                 }
                 material.SetShaderValueAnimation(String::make(glname.as_str()),
                                                  Arc<SceneAnimationTrack>::make(rstd::move(track)));
@@ -1101,8 +1115,9 @@ auto ScriptValueAsShaderValue(const script::ScriptValue& value) -> Option<Shader
     return None();
 }
 
-void WireMaterialShaderValueScripts(SceneLayerBuildContext& context, const Arc<SceneNode>& owner,
-                                    const Arc<SceneMaterial>& material,
+void WireMaterialShaderValueScripts(SceneLayerBuildContext&        context,
+                                    const SceneRef<SceneNode>&     owner,
+                                    const SceneRef<SceneMaterial>& material,
                                     const wpscene::Material& wpmat, const ShaderInfo& info) {
     if (! material) return;
     material->RegisterAnimations(*owner);
@@ -1148,14 +1163,18 @@ void WireMaterialShaderValueScripts(SceneLayerBuildContext& context, const Arc<S
     }
 }
 
-void RegisterMaterialBindings(Scene& scene, const Arc<SceneMaterial>& material,
+void RegisterMaterialBindings(Scene& scene, const SceneRef<SceneMaterial>& material,
                               const wpscene::Material& authored, const ShaderInfo& shader_info,
                               Option<ref<wpscene::Material>> user_texture_fallback,
-                              SceneNodeId                    owner) {
+                              SceneNodeId owner, Option<SceneRef<SceneNode>> solid_color_node) {
     RegisterShaderUserVarIndexImpl(&scene, material, authored, shader_info, owner);
     if (user_texture_fallback.is_some()) {
-        RegisterMaterialUserTextureIndex(
-            &scene, material, **user_texture_fallback, shader_info, owner);
+        RegisterMaterialUserTextureIndex(&scene,
+                                         material,
+                                         **user_texture_fallback,
+                                         shader_info,
+                                         owner,
+                                         rstd::move(solid_color_node));
     }
 }
 

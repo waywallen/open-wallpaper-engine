@@ -44,6 +44,7 @@ name = "core-tests"
 sources = [
   "tests/main.cpp",
   "tests/core/json_adapter_tests.cpp",
+  "tests/core/random_tests.cpp",
   "tests/core/sha_tests.cpp",
   "tests/core/load_bench_tests.cpp",
   "tests/core/vfs_tests.cpp",

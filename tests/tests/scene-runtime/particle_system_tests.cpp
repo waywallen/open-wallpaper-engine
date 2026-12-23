@@ -184,7 +184,7 @@ struct EmptyFrame {};
 auto MakeTimedParticleSubsystem(owe::Scene& scene, ref<str> emitter_name, i32 controlpoint = i32(),
                                 float duration = 0.0f) -> Box<owe::ParticleSubSystem> {
     auto subsystem = Box<owe::ParticleSubSystem>::make(scene,
-                                                       Arc<owe::SceneMesh>::make(),
+                                                       owe::SceneRef<owe::SceneMesh>::make(),
                                                        u32(64),
                                                        f64(1.0),
                                                        u32(1),
@@ -461,12 +461,13 @@ TEST(ParticleSubSystem, DerivesMeshCapacityFromItsOwnInstancePool) {
 TEST(ParticleRuntime, RemovesOnlyTheRequestedOwner) {
     owe::Scene           scene;
     owe::ParticleRuntime runtime;
-    auto                 first       = Arc<owe::SceneNode>::make();
-    auto                 second      = Arc<owe::SceneNode>::make();
-    auto                 first_mesh  = rstd::sync::Weak<owe::SceneMesh>::make();
-    auto                 second_mesh = rstd::sync::Weak<owe::SceneMesh>::make();
-    auto add = [&](const Arc<owe::SceneNode>& owner, rstd::sync::Weak<owe::SceneMesh>& weak) {
-        auto mesh = Arc<owe::SceneMesh>::make();
+    auto                 first       = owe::SceneRef<owe::SceneNode>::make();
+    auto                 second      = owe::SceneRef<owe::SceneNode>::make();
+    auto                 first_mesh  = owe::SceneRef<owe::SceneMesh>::Weak {};
+    auto                 second_mesh = owe::SceneRef<owe::SceneMesh>::Weak {};
+    auto                 add         = [&](const owe::SceneRef<owe::SceneNode>& owner,
+                                           owe::SceneRef<owe::SceneMesh>::Weak& weak) {
+        auto mesh = owe::SceneRef<owe::SceneMesh>::make();
         weak      = mesh.downgrade();
         auto subsystem =
             Box<owe::ParticleSubSystem>::make(scene,
@@ -508,7 +509,7 @@ TEST(ParticleSubSystem, SizeRandomDefaultsFollowSceneUnits) {
     for (const auto& value : cases) {
         owe::Scene             scene;
         owe::ParticleSubSystem subsystem(scene,
-                                         Arc<owe::SceneMesh>::make(),
+                                         owe::SceneRef<owe::SceneMesh>::make(),
                                          u32(32),
                                          f64(),
                                          u32(1),
@@ -593,7 +594,7 @@ TEST(ParticleSubSystem, SphereEmittersPreserveSignedDistanceRanges) {
         emitter.speedmin = emitter.speedmax = 0.5f;
         owe::Scene             scene;
         owe::ParticleSubSystem subsystem(scene,
-                                         Arc<owe::SceneMesh>::make(),
+                                         owe::SceneRef<owe::SceneMesh>::make(),
                                          u32(128),
                                          f64(1.0),
                                          u32(1),
@@ -642,7 +643,7 @@ TEST(ParticleSubSystem, SphereEmittersPreserveSignedDistanceRanges) {
 
 TEST(ParticleSubSystem, PlaybackResetClearsAndRestartsIndependentStorage) {
     owe::Scene             scene;
-    auto                   mesh = Arc<owe::SceneMesh>::make();
+    auto                   mesh = owe::SceneRef<owe::SceneMesh>::make();
     owe::ParticleSubSystem subsystem(scene,
                                      mesh.clone(),
                                      u32(4),
@@ -684,7 +685,7 @@ TEST(ParticleSubSystem, CursorEmittersRunWhileStationaryAndStopOutsideTheOutput)
         scene.SetPointerPosition({ 0.25f, 0.5f });
         auto subsystem                                    = MakeTimedParticleSubsystem(scene, name);
         subsystem->ControlpointsMut()[usize()].link_mouse = true;
-        auto owner                                        = rstd::sync::Arc<owe::SceneNode>::make();
+        auto owner                                        = owe::SceneRef<owe::SceneNode>::make();
         subsystem->SetOwnerNode(owner.as_ptr());
 
         // No pointer has entered this output yet.
@@ -764,7 +765,7 @@ TEST(ParticleSubSystem, WorldSpaceEmitterOriginDoesNotInheritOwnerBasis) {
         for (bool world_space : { false, true }) {
             owe::Scene             scene;
             owe::ParticleSubSystem subsystem(scene,
-                                             Arc<owe::SceneMesh>::make(),
+                                             owe::SceneRef<owe::SceneMesh>::make(),
                                              u32(1),
                                              f64(1.0),
                                              u32(1),
@@ -776,9 +777,10 @@ TEST(ParticleSubSystem, WorldSpaceEmitterOriginDoesNotInheritOwnerBasis) {
                                              f64(),
                                              f64(),
                                              world_space);
-            auto owner = Arc<owe::SceneNode>::make(Eigen::Vector3f { 1000.0f, 1000.0f, 0.0f },
-                                                   Eigen::Vector3f { 2.0f, 3.0f, 1.0f },
-                                                   Eigen::Vector3f { 0.0f, 0.0f, 1.5707963f });
+            auto                   owner =
+                owe::SceneRef<owe::SceneNode>::make(Eigen::Vector3f { 1000.0f, 1000.0f, 0.0f },
+                                                    Eigen::Vector3f { 2.0f, 3.0f, 1.0f },
+                                                    Eigen::Vector3f { 0.0f, 0.0f, 1.5707963f });
             subsystem.SetOwnerNode(owner.as_ptr());
             subsystem.ControlpointsMut()[usize(1)].base_offset = { 4.0, -7.0, 0.0 };
 
@@ -808,17 +810,16 @@ TEST(ParticleSubSystem, WorldSpaceEmitterOriginDoesNotInheritOwnerBasis) {
 
 TEST(ParticleSubSystem, ConvertsWorldSpaceFollowAnchorsIntoChildLocalSpace) {
     owe::Scene scene;
-    auto       parent_node =
-        rstd::sync::Arc<owe::SceneNode>::make(Eigen::Vector3f { 100.0f, 200.0f, 0.0f },
-                                              Eigen::Vector3f { 2.0f, 3.0f, 1.0f },
-                                              Eigen::Vector3f::Zero());
-    auto child_node = rstd::sync::Arc<owe::SceneNode>::make(Eigen::Vector3f { 10.0f, -20.0f, 0.0f },
-                                                            Eigen::Vector3f { 0.5f, 2.0f, 1.0f },
-                                                            Eigen::Vector3f::Zero());
+    auto parent_node = owe::SceneRef<owe::SceneNode>::make(Eigen::Vector3f { 100.0f, 200.0f, 0.0f },
+                                                           Eigen::Vector3f { 2.0f, 3.0f, 1.0f },
+                                                           Eigen::Vector3f::Zero());
+    auto child_node  = owe::SceneRef<owe::SceneNode>::make(Eigen::Vector3f { 10.0f, -20.0f, 0.0f },
+                                                           Eigen::Vector3f { 0.5f, 2.0f, 1.0f },
+                                                           Eigen::Vector3f::Zero());
     parent_node->AppendChild(child_node.clone());
 
     owe::ParticleSubSystem parent(scene,
-                                  Arc<owe::SceneMesh>::make(),
+                                  owe::SceneRef<owe::SceneMesh>::make(),
                                   u32(1),
                                   f64(),
                                   u32(1),
@@ -842,7 +843,7 @@ TEST(ParticleSubSystem, ConvertsWorldSpaceFollowAnchorsIntoChildLocalSpace) {
                                   usize())));
 
     auto child = Box<owe::ParticleSubSystem>::make(scene,
-                                                   Arc<owe::SceneMesh>::make(),
+                                                   owe::SceneRef<owe::SceneMesh>::make(),
                                                    u32(1),
                                                    f64(),
                                                    u32(1),
@@ -873,7 +874,7 @@ TEST(ParticleSubSystem, FollowDetachesBeforeAnExpiredSlotIsReused) {
     using SpawnType = owe::ParticleSubSystem::SpawnType;
     owe::Scene             scene;
     owe::ParticleSubSystem parent(scene,
-                                  Arc<owe::SceneMesh>::make(),
+                                  owe::SceneRef<owe::SceneMesh>::make(),
                                   u32(1),
                                   f64(1.0),
                                   u32(1),
@@ -886,7 +887,7 @@ TEST(ParticleSubSystem, FollowDetachesBeforeAnExpiredSlotIsReused) {
         parent.SpawnPipeline(), { .emit_speed = 8.0f, .instantaneous = u32(1) }, usize())));
 
     auto child = Box<owe::ParticleSubSystem>::make(scene,
-                                                   Arc<owe::SceneMesh>::make(),
+                                                   owe::SceneRef<owe::SceneMesh>::make(),
                                                    u32(1),
                                                    f64(1.0),
                                                    u32(2),
@@ -939,7 +940,7 @@ TEST(ParticleInstanceOverride, TracksProvidedControlpoints) {
 }
 
 TEST(ParticleInstanceModifiers, SharesStateAndFiltersDisabledOverrides) {
-    auto state        = rstd::sync::Arc<owe::wpscene::ParticleInstanceoverride>::make();
+    auto state        = owe::SceneRef<owe::wpscene::ParticleInstanceoverride>::make();
     state->enabled    = true;
     state->overColorn = true;
     state->colorn     = { 0.25f, 0.5f, 0.75f };
@@ -971,14 +972,14 @@ TEST(ParticleInstanceModifiers, SharesStateAndFiltersDisabledOverrides) {
 TEST(ParticleInstanceModifiers, PreservesNormalizedSpawnColors) {
     for (bool legacy : { false, true }) {
         owe::Scene scene;
-        auto       state  = Arc<owe::wpscene::ParticleInstanceoverride>::make();
+        auto       state  = owe::SceneRef<owe::wpscene::ParticleInstanceoverride>::make();
         state->enabled    = true;
         state->overColor  = legacy;
         state->overColorn = ! legacy;
         state->color      = { 127.5f, 63.75f, 31.875f };
         state->colorn     = { 0.5f, 0.25f, 0.125f };
         owe::ParticleSubSystem subsystem(scene,
-                                         Arc<owe::SceneMesh>::make(),
+                                         owe::SceneRef<owe::SceneMesh>::make(),
                                          u32(2),
                                          f64(1.0),
                                          u32(1),
@@ -1016,7 +1017,7 @@ TEST(ParticleInstanceModifiers, PreservesNormalizedSpawnColors) {
 
 TEST(ParticleSubSystem, ResolvesControlpointOverridesInTheirAuthoredSpace) {
     owe::Scene             scene;
-    auto                   mesh = Arc<owe::SceneMesh>::make();
+    auto                   mesh = owe::SceneRef<owe::SceneMesh>::make();
     owe::ParticleSubSystem subsystem(scene,
                                      mesh.clone(),
                                      u32(1),
@@ -1033,10 +1034,10 @@ TEST(ParticleSubSystem, ResolvesControlpointOverridesInTheirAuthoredSpace) {
     points[usize(2)].worldspace  = true;
     points[usize(3)].base_offset = Eigen::Vector3d { 1.0, 2.0, 0.0 };
 
-    auto owner    = rstd::sync::Arc<owe::SceneNode>::make(Eigen::Vector3f { 100.0f, 200.0f, 0.0f },
-                                                          Eigen::Vector3f { 2.0f, 4.0f, 1.0f },
-                                                          Eigen::Vector3f::Zero());
-    auto override = rstd::sync::Arc<owe::wpscene::ParticleInstanceoverride>::make();
+    auto owner    = owe::SceneRef<owe::SceneNode>::make(Eigen::Vector3f { 100.0f, 200.0f, 0.0f },
+                                                        Eigen::Vector3f { 2.0f, 4.0f, 1.0f },
+                                                        Eigen::Vector3f::Zero());
+    auto override = owe::SceneRef<owe::wpscene::ParticleInstanceoverride>::make();
     override->enabled                = true;
     override->controlpoint[usize(1)] = Some(rstd::array<float, 3> { 120.0f, 240.0f, 0.0f });
     override->controlpoint[usize(3)] = Some(rstd::array<float, 3> { 3.0f, 4.0f, 0.0f });
@@ -1063,7 +1064,7 @@ TEST(ParticleSubSystem, ResolvesControlpointOverridesInTheirAuthoredSpace) {
 
 TEST(ParticleSubSystem, ResolvesWorldSpaceControlpointsForSimulation) {
     owe::Scene             scene;
-    auto                   mesh = Arc<owe::SceneMesh>::make();
+    auto                   mesh = owe::SceneRef<owe::SceneMesh>::make();
     owe::ParticleSubSystem subsystem(scene,
                                      mesh.clone(),
                                      u32(1),
@@ -1077,9 +1078,9 @@ TEST(ParticleSubSystem, ResolvesWorldSpaceControlpointsForSimulation) {
                                      f64(),
                                      f64(),
                                      true);
-    auto owner = rstd::sync::Arc<owe::SceneNode>::make(Eigen::Vector3f { 100.0f, 200.0f, 0.0f },
-                                                       Eigen::Vector3f { 2.0f, 4.0f, 1.0f },
-                                                       Eigen::Vector3f::Zero());
+    auto owner = owe::SceneRef<owe::SceneNode>::make(Eigen::Vector3f { 100.0f, 200.0f, 0.0f },
+                                                     Eigen::Vector3f { 2.0f, 4.0f, 1.0f },
+                                                     Eigen::Vector3f::Zero());
     subsystem.SetOwnerNode(owner.as_ptr());
     subsystem.ControlpointsMut()[usize(1)].base_offset = Eigen::Vector3d { 3.0, 4.0, 0.0 };
     subsystem.Finalize();
@@ -1093,7 +1094,7 @@ TEST(ParticleSubSystem, ResolvesWorldSpaceControlpointsForSimulation) {
 
 TEST(ParticleSubSystem, AppliesVortexAroundWorldSpaceOwner) {
     owe::Scene             scene;
-    auto                   mesh = Arc<owe::SceneMesh>::make();
+    auto                   mesh = owe::SceneRef<owe::SceneMesh>::make();
     owe::ParticleSubSystem subsystem(scene,
                                      mesh.clone(),
                                      u32(1),
@@ -1107,10 +1108,10 @@ TEST(ParticleSubSystem, AppliesVortexAroundWorldSpaceOwner) {
                                      f64(),
                                      f64(),
                                      true);
-    auto owner    = rstd::sync::Arc<owe::SceneNode>::make(Eigen::Vector3f { 1000.0f, 800.0f, 0.0f },
-                                                          Eigen::Vector3f::Ones(),
-                                                          Eigen::Vector3f::Zero());
-    auto override = rstd::sync::Arc<owe::wpscene::ParticleInstanceoverride>::make();
+    auto owner    = owe::SceneRef<owe::SceneNode>::make(Eigen::Vector3f { 1000.0f, 800.0f, 0.0f },
+                                                        Eigen::Vector3f::Ones(),
+                                                        Eigen::Vector3f::Zero());
+    auto override = owe::SceneRef<owe::wpscene::ParticleInstanceoverride>::make();
     override->enabled                     = true;
     override->controlpointangle[usize(1)] = rstd::array<float, 3> { 1.57079632679f, 0.0f, 0.0f };
     subsystem.SetOwnerNode(owner.as_ptr());
@@ -1150,7 +1151,7 @@ TEST(ParticleSubSystem, AppliesVortexAroundWorldSpaceOwner) {
 TEST(ParticleSubSystem, MovementDragDoesNotReverseVelocityAtHighRate) {
     owe::Scene             scene;
     owe::ParticleSubSystem subsystem(scene,
-                                     Arc<owe::SceneMesh>::make(),
+                                     owe::SceneRef<owe::SceneMesh>::make(),
                                      u32(1),
                                      f64(30.0),
                                      u32(1),
@@ -1168,9 +1169,10 @@ TEST(ParticleSubSystem, MovementDragDoesNotReverseVelocityAtHighRate) {
                                usize())));
     subsystem.AddOperator(owe::ParticleParser::GenOperator(
         owe::ParseJson(R"({"name":"movement","drag":5,"gravity":"0 2 0"})"_str).unwrap(),
-        owe::ParticleInstanceModifiers(Arc<owe::wpscene::ParticleInstanceoverride>::make(),
-                                       owe::wpscene::Particle::EFlags { 0 },
-                                       false),
+        owe::ParticleInstanceModifiers(
+            owe::SceneRef<owe::wpscene::ParticleInstanceoverride>::make(),
+            owe::wpscene::Particle::EFlags { 0 },
+            false),
         subsystem,
         usize()));
     subsystem.Finalize();
@@ -1193,7 +1195,7 @@ TEST(ParticleSubSystem, MovementDragDoesNotReverseVelocityAtHighRate) {
 TEST(ParticleSubSystem, ContinuousKernelsHandleHolesAndScalarTail) {
     owe::Scene             scene;
     owe::ParticleSubSystem subsystem(scene,
-                                     Arc<owe::SceneMesh>::make(),
+                                     owe::SceneRef<owe::SceneMesh>::make(),
                                      u32(9),
                                      f64(1.0),
                                      u32(1),
@@ -1202,9 +1204,10 @@ TEST(ParticleSubSystem, ContinuousKernelsHandleHolesAndScalarTail) {
                                      owe::ParticleAnimationSpec {});
     subsystem.AddEmitter(Box<dyn<particle::ParticleEmitterProgram>>::make(owe::SphereEmitterProgram(
         subsystem.SpawnPipeline(), { .instantaneous = u32(9) }, usize())));
-    owe::ParticleInstanceModifiers modifiers(Arc<owe::wpscene::ParticleInstanceoverride>::make(),
-                                             owe::wpscene::Particle::EFlags { 0 },
-                                             false);
+    owe::ParticleInstanceModifiers modifiers(
+        owe::SceneRef<owe::wpscene::ParticleInstanceoverride>::make(),
+        owe::wpscene::Particle::EFlags { 0 },
+        false);
     subsystem.AddOperator(owe::ParticleParser::GenOperator(
         owe::ParseJson(R"({"name":"movement","drag":0.5,"gravity":"2 4 6"})"_str).unwrap(),
         modifiers.Clone(),
@@ -1250,7 +1253,7 @@ TEST(ParticleSubSystem, SelectsFixedWarmupStepsByCapacity) {
         owe::Scene             scene;
         Vec<f64>               steps;
         owe::ParticleSubSystem subsystem(scene,
-                                         Arc<owe::SceneMesh>::make(),
+                                         owe::SceneRef<owe::SceneMesh>::make(),
                                          max_count,
                                          f64(1.0),
                                          u32(1),
@@ -1282,7 +1285,7 @@ TEST(ParticleSubSystem, SelectsFixedWarmupStepsByCapacity) {
 TEST(ParticleSubSystem, StartsRopeHistoryAtWarmedPosition) {
     owe::Scene             scene;
     owe::ParticleSubSystem subsystem(scene,
-                                     Arc<owe::SceneMesh>::make(),
+                                     owe::SceneRef<owe::SceneMesh>::make(),
                                      u32(1),
                                      f64(1.0),
                                      u32(1),
@@ -1304,9 +1307,10 @@ TEST(ParticleSubSystem, StartsRopeHistoryAtWarmedPosition) {
                                usize())));
     subsystem.AddOperator(owe::ParticleParser::GenOperator(
         owe::ParseJson(R"({"name":"movement"})"_str).unwrap(),
-        owe::ParticleInstanceModifiers(Arc<owe::wpscene::ParticleInstanceoverride>::make(),
-                                       owe::wpscene::Particle::EFlags { 0 },
-                                       false),
+        owe::ParticleInstanceModifiers(
+            owe::SceneRef<owe::wpscene::ParticleInstanceoverride>::make(),
+            owe::wpscene::Particle::EFlags { 0 },
+            false),
         subsystem,
         usize()));
     subsystem.Finalize();
@@ -1323,9 +1327,9 @@ TEST(ParticleSubSystem, StartsRopeHistoryAtWarmedPosition) {
 
 TEST(ParticleSubSystem, SamplesRopeHistoryOnceWhenAnUpdateSpansMultipleIntervals) {
     owe::Scene             scene;
-    auto                   uniforms = Arc<owe::ParticleTrailUniformState>::make();
+    auto                   uniforms = owe::SceneRef<owe::ParticleTrailUniformState>::make();
     owe::ParticleSubSystem subsystem(scene,
-                                     Arc<owe::SceneMesh>::make(),
+                                     owe::SceneRef<owe::SceneMesh>::make(),
                                      u32(1),
                                      f64(4.0),
                                      u32(1),
@@ -1349,9 +1353,10 @@ TEST(ParticleSubSystem, SamplesRopeHistoryOnceWhenAnUpdateSpansMultipleIntervals
                                usize())));
     subsystem.AddOperator(owe::ParticleParser::GenOperator(
         owe::ParseJson(R"({"name":"movement"})"_str).unwrap(),
-        owe::ParticleInstanceModifiers(Arc<owe::wpscene::ParticleInstanceoverride>::make(),
-                                       owe::wpscene::Particle::EFlags { 0 },
-                                       false),
+        owe::ParticleInstanceModifiers(
+            owe::SceneRef<owe::wpscene::ParticleInstanceoverride>::make(),
+            owe::wpscene::Particle::EFlags { 0 },
+            false),
         subsystem,
         usize()));
     subsystem.Finalize();
@@ -1382,7 +1387,7 @@ TEST(ParticleSubSystem, SamplesRopeHistoryOnceWhenAnUpdateSpansMultipleIntervals
 TEST(ParticleSubSystem, AppliesTurbulenceMaskAsAxisWeights) {
     auto simulate = [](ref<str> config, bool orthographic_scene = true) -> Eigen::Vector3f {
         owe::Scene             scene;
-        auto                   mesh = Arc<owe::SceneMesh>::make();
+        auto                   mesh = owe::SceneRef<owe::SceneMesh>::make();
         owe::ParticleSubSystem subsystem(scene,
                                          mesh.clone(),
                                          u32(1),
@@ -1402,9 +1407,10 @@ TEST(ParticleSubSystem, AppliesTurbulenceMaskAsAxisWeights) {
                                    usize())));
         subsystem.AddOperator(owe::ParticleParser::GenOperator(
             owe::ParseJson(config).unwrap(),
-            owe::ParticleInstanceModifiers(Arc<owe::wpscene::ParticleInstanceoverride>::make(),
-                                           owe::wpscene::Particle::EFlags { 0 },
-                                           false),
+            owe::ParticleInstanceModifiers(
+                owe::SceneRef<owe::wpscene::ParticleInstanceoverride>::make(),
+                owe::wpscene::Particle::EFlags { 0 },
+                false),
             subsystem,
             usize(),
             orthographic_scene));
@@ -1446,7 +1452,7 @@ TEST(ParticleSubSystem, AppliesTurbulenceMaskAsAxisWeights) {
 
 TEST(ParticleSubSystem, UsesEmitterPeriodLimitForImplicitControlpointSequenceCount) {
     owe::Scene             scene;
-    auto                   mesh = Arc<owe::SceneMesh>::make();
+    auto                   mesh = owe::SceneRef<owe::SceneMesh>::make();
     owe::ParticleSubSystem subsystem(scene,
                                      mesh.clone(),
                                      u32(4),
@@ -1489,7 +1495,7 @@ TEST(ParticleSubSystem, UsesEmitterPeriodLimitForImplicitControlpointSequenceCou
 
 TEST(ParticleSubSystem, MapsParentParticlesIntoStaticChildControlpoints) {
     owe::Scene             scene;
-    auto                   parent_mesh = Arc<owe::SceneMesh>::make();
+    auto                   parent_mesh = owe::SceneRef<owe::SceneMesh>::make();
     owe::ParticleSubSystem parent(scene,
                                   parent_mesh.clone(),
                                   u32(1),
@@ -1510,7 +1516,7 @@ TEST(ParticleSubSystem, MapsParentParticlesIntoStaticChildControlpoints) {
 
     auto child =
         Box<owe::ParticleSubSystem>::make(scene,
-                                          Arc<owe::SceneMesh>::make(),
+                                          owe::SceneRef<owe::SceneMesh>::make(),
                                           u32(1),
                                           f64(),
                                           u32(1),
@@ -1537,7 +1543,7 @@ TEST(ParticleSubSystem, ParentOverriddenMouseControlpointKeepsEmittingOutside) {
         scene.SetPointerPosition({ 0.25f, 0.5f });
         ASSERT_FALSE(scene.PointerInWindow());
         owe::ParticleSubSystem parent(scene,
-                                      Arc<owe::SceneMesh>::make(),
+                                      owe::SceneRef<owe::SceneMesh>::make(),
                                       u32(1),
                                       f64(),
                                       u32(1),
@@ -1555,7 +1561,7 @@ TEST(ParticleSubSystem, ParentOverriddenMouseControlpointKeepsEmittingOutside) {
                                       usize())));
         auto child = Box<owe::ParticleSubSystem>::make(
             scene,
-            Arc<owe::SceneMesh>::make(),
+            owe::SceneRef<owe::SceneMesh>::make(),
             u32(64),
             f64(1.0),
             u32(1),

@@ -15,17 +15,17 @@ auto SceneRenderState::captureFrame(
         return Err(vk::GraphExecutionError { vk::GraphExecutionStage::Prepare });
     };
     if (! input_ || compiled.description().scope() != input_->graph().scope()) return failure();
-    auto& resources = rr.resources;
-    auto& prepared  = resources.Prepared();
-    auto  captured  = output.capture(compiled,
-                                     surface.resource,
-                                     output_pass,
-                                     release_pass,
-                                     rstd::move(target),
-                                     rr.scopes.clone());
+    auto captured = output.capture(compiled,
+                                   surface.resource,
+                                   output_pass,
+                                   release_pass,
+                                   rstd::move(target),
+                                   rr.scopes.clone());
     if (captured.is_err()) return Err(captured.unwrap_err());
-    auto               request = captured.unwrap();
-    auto&              frames  = request.parameters;
+    auto               resources = rr.Resources();
+    auto&              prepared  = resources->Prepared();
+    auto               request   = captured.unwrap();
+    auto&              frames    = request.parameters;
     DrawBindingContext context {
         .resources = ref<resource_registry::PreparedResourceTable>::from_raw_parts(&prepared),
         .global_descriptor =
