@@ -547,6 +547,22 @@ void WireFieldScripts(SceneLayerBuildContext& context, const SceneRef<SceneNode>
                 }),
             context.scene->RegisterNode(*node));
     }
+    auto scale_binding = fb.Get("scale"_str);
+    if (scale_binding.is_some() && (**scale_binding).user.is_some() &&
+        (**scale_binding).script.is_none()) {
+        context.scene->RegisterUserPropertyBinding(
+            (**scale_binding).user->clone(),
+            Box<dyn<FnMut<void(ref<Json>)>>>::make(
+                [node = node_sp.clone()](ref<Json> property) mutable {
+                    const auto current = node->Scale();
+                    auto       next    = ResolveSceneUserPropertyScale(
+                        *property, { current.x(), current.y(), current.z() });
+                    if (next.is_none()) return;
+                    node->SetScale(
+                        Eigen::Vector3f((*next)[usize()], (*next)[usize(1)], (*next)[usize(2)]));
+                }),
+            context.scene->RegisterNode(*node));
+    }
     auto& ss = EnsureScriptScene(context);
     auto& rt = ss.runtime();
 
