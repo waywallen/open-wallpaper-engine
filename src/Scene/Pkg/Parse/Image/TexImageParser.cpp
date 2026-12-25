@@ -104,6 +104,7 @@ auto ImageTypeForFormat(wavsen::image::ImageFormat format) -> Option<ImageType> 
     switch (format) {
     case Format::Jpeg: return Some(ImageType::JPEG);
     case Format::Png: return Some(ImageType::PNG);
+    case Format::Webp: return Some(ImageType::WEBP);
     case Format::Bmp: return Some(ImageType::BMP);
     case Format::Gif: return Some(ImageType::GIF);
     case Format::Targa: return Some(ImageType::TARGA);
@@ -589,9 +590,8 @@ auto TexImageParser::PrepareExternal(ref<str> name, const CString& path, bool co
         const auto info = image->info();
         mip.width       = info.width.to_primitive();
         mip.height      = info.height.to_primitive();
-        mip.type =
-            image->format() == wavsen::image::ImageFormat::Gif ? ImageType::GIF : ImageType::PNG;
-        mip.image = Some(rstd::move(image).unwrap());
+        mip.type        = ImageTypeForFormat(image->format()).unwrap_or(ImageType::PNG);
+        mip.image       = Some(rstd::move(image).unwrap());
     }
     if ((mip.type == ImageType::VIDEO || mip.type == ImageType::GIF) &&
         (mip.width <= 0 || mip.height <= 0 || mip.width > 16384 || mip.height > 16384))

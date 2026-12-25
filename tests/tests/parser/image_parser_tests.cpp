@@ -1501,6 +1501,41 @@ TEST_F(ConditionalTextureTest, ExternalVideoDescribesItsExtentAndKeepsTheFileAsS
     EXPECT_EQ(mip.video_source->len(), u64(sizeof(clip)));
 }
 
+TEST_F(ConditionalTextureTest, StillWebpDecodesFromExternalPathsAndEmbeddedPayloads) {
+    constexpr unsigned char webp[] { 0x52, 0x49, 0x46, 0x46, 0x1e, 0x00, 0x00, 0x00, 0x57, 0x45,
+                                     0x42, 0x50, 0x56, 0x50, 0x38, 0x4c, 0x11, 0x00, 0x00, 0x00,
+                                     0x2f, 0x01, 0x00, 0x00, 0x00, 0x0f, 0xb0, 0xff, 0xf3, 0x1f,
+                                     0xf3, 0x1f, 0x15, 0x32, 0xa2, 0xff, 0x01, 0x00 };
+    const auto              path = root / "cover.webp";
+    {
+        std::ofstream output(path, std::ios::binary);
+        output.write(reinterpret_cast<const char*>(webp), sizeof(webp));
+    }
+    WritePayload(
+        owe::ImageType::UNKNOWN,
+        false,
+        slice<u8>::from_raw_parts(reinterpret_cast<const byte*>(webp), usize(sizeof(webp))),
+        2,
+        1);
+    owe::TexImageParser parser(&vfs);
+    for (const auto& key : { path.string(), "file://" + path.string(), std::string("payload") }) {
+        auto name   = rstd::cppstd::as_str(key).unwrap();
+        auto header = parser.ParseHeader(name);
+        ASSERT_TRUE(header.is_ok()) << key;
+        EXPECT_EQ(header->type, owe::ImageType::WEBP);
+        EXPECT_FALSE(header->HasPlayback());
+        EXPECT_EQ(header->width, 2);
+        EXPECT_EQ(header->height, 1);
+        auto image = parser.Parse(name);
+        ASSERT_TRUE(image.is_ok()) << key;
+        EXPECT_EQ((*image)->header.type, owe::ImageType::WEBP);
+        const auto& mip = (*image)->content->slots[usize()].mipmaps[usize()];
+        ASSERT_TRUE(bool(mip.data));
+        EXPECT_EQ(mip.data.get()[0], 255);
+        EXPECT_EQ(mip.data.get()[5], 255);
+    }
+}
+
 TEST_F(ConditionalTextureTest, ExternalGifRetainsAnimationSourceWhenReplacedByStillImage) {
     const auto path = root / "picture";
     std::filesystem::copy_file(WAYWALLEN_FIXTURE_DIR "/image-memory/red.gif", path);
