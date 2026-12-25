@@ -2,10 +2,20 @@
 name = "owe-waywallen-plugin"
 version.workspace = true
 
+# One source tree, two packages. A renderer package must not pull the other
+# renderer in: CEF alone is 372 MB extracted, and a scene-only install should
+# not pay for it. `scene` is the default so a plain install still produces a
+# usable package.
+[features]
+scene = { default = true }
+web = {}
+
 [runtime-dependencies.owe-cli-scene]
 workspace = true
 features = ["waywallen"]
+condition = "feature.scene"
 
 [runtime-dependencies.owe-cli-web]
 workspace = true
 features = ["waywallen"]
+condition = "feature.web"
