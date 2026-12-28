@@ -248,7 +248,7 @@ protected:
     }
 
     void WritePayload(owe::ImageType type, bool compressed, slice<u8> payload, int width = 1,
-                      int height = 1, unsigned format = 4) {
+                      int height = 1, unsigned format = 4, bool rotated_sprite = false) {
         Vec<u8> stored;
         if (compressed) {
             stored.resize(usize(LZ4_compressBound(int(payload.len().to_primitive()))), u8());
@@ -265,7 +265,7 @@ protected:
         output.write("TEXV0005", 9);
         output.write("TEXI0001", 9);
         for (auto value : array<unsigned, 7> { format,
-                                               0u,
+                                               rotated_sprite ? 4u : 0u,
                                                unsigned(width),
                                                unsigned(height),
                                                unsigned(width),
@@ -282,6 +282,12 @@ protected:
         WriteU32(output, payload.len().to_primitive());
         WriteU32(output, stored.len().to_primitive());
         output.write(reinterpret_cast<const char*>(stored.data()), stored.len().to_primitive());
+        if (! rotated_sprite) return;
+        output.write("TEXS0003", 9);
+        for (auto value : { 1u, 2u, 4u, 0u }) WriteU32(output, value);
+        // frametime, x, y, then the two axes of a frame stored rotated by 90 degrees
+        const float frame[] { 0.1f, 4.0f, 2.0f, 0.0f, -2.0f, 4.0f, 0.0f };
+        output.write(reinterpret_cast<const char*>(frame), sizeof(frame));
     }
 };
 
@@ -1778,4 +1784,24 @@ TEST(ImageParser, AssetVersionPreservesPrefixNumericAndCursorRules) {
         EXPECT_EQ(owe::ReadTexVersion(reader), item.expected);
         EXPECT_EQ(reader.Tell(), 9);
     }
+}
+
+TEST_F(ConditionalTextureTest, RotatedSpriteFrameAxesAreNormalizedPerAxis) {
+    // 8x2 atlas: x components divide by the width, y components by the height.
+    WritePayload(owe::ImageType::UNKNOWN,
+                 false,
+                 "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"_str.as_bytes(),
+                 8,
+                 2,
+                 4,
+                 true);
+    owe::TexImageParser parser(&vfs);
+    auto                header = parser.ParseHeader("payload"_str);
+    ASSERT_TRUE(header.is_ok());
+    auto        anim  = rstd::move(header).unwrap().spriteAnim.clone();
+    const auto& frame = anim.GetCurFrame();
+    EXPECT_FLOAT_EQ(frame.xAxis[usize()], 0.0f);
+    EXPECT_FLOAT_EQ(frame.xAxis[usize(1)], -1.0f);
+    EXPECT_FLOAT_EQ(frame.yAxis[usize()], 0.5f);
+    EXPECT_FLOAT_EQ(frame.yAxis[usize(1)], 0.0f);
 }
