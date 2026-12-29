@@ -262,6 +262,7 @@ int RunPreview(int argc, char** argv) {
     }
     psw->configure(rstd::move(config));
     psw->initVulkan(rstd::move(info));
+    if (! screenshot && ! viewer::EnvEnabled("OWE_MUTE"_str)) psw->play();
 
     viewer::StdinJsonControl stdin_control(args.stdin_json);
 #if __is_target_os(macos)
