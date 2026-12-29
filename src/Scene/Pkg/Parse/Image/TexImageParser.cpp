@@ -990,8 +990,8 @@ auto TexImageParser::Prepare(ref<str> name, bool consume_external) const
                             .sqrt()
                             .to_primitive();
             sf.xAxis[usize()] /= spriteWidth;
-            sf.xAxis[usize(1)] /= spriteWidth;
-            sf.yAxis[usize()] /= spriteHeight;
+            sf.xAxis[usize(1)] /= spriteHeight;
+            sf.yAxis[usize()] /= spriteWidth;
             sf.yAxis[usize(1)] /= spriteHeight;
             sf.rate = sf.height / sf.width;
             header.spriteAnim.AppendFrame(sf);
