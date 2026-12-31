@@ -578,9 +578,9 @@ int run(int argc, char** argv) {
 
     ww_renderer_log_init();
 
-    Options    opts                 = parse_args(argc, argv);
-    bool       automatic_resolution = false;
-    const auto render_resolution    = ww_wescene::RenderResolution::describe(1920, 1080, false);
+    Options                      opts                 = parse_args(argc, argv);
+    bool                         automatic_resolution = false;
+    ww_wescene::RenderResolution render_resolution {};
 
     ::prctl(PR_SET_PDEATHSIG, SIGTERM);
 
@@ -615,8 +615,12 @@ int run(int argc, char** argv) {
             die(rstd::format("{} rc={}", as_str(reason).unwrap(), rc).as_str());
         }
 
-        // Web has no native extent; preserve the existing 16:9 viewport aspect.
+        // Web has no native extent, and the daemon only scales the one we advertise.
         {
+            const auto aspect =
+                waywallen::web_settings::ParseAspectRatio(kv_get(init.settings, "aspect_ratio"));
+            render_resolution = ww_wescene::RenderResolution::describeAspect(
+                aspect.width.to_primitive(), aspect.height.to_primitive());
             auto resolution = i32(ww_resolution_sanitize(
                 parse_i32(kv_get(init.settings, "resolution"), i32(WW_RESOLUTION_AUTO))
                     .to_primitive()));
