@@ -36,6 +36,14 @@ struct RenderResolution {
                  has_origin };
     }
 
+    // For content without a native extent. The reference is a whole multiple of the ratio, so a
+    // ratio given as a surface size reaches exactly that size.
+    static RenderResolution describeAspect(rstd::uint32_t width, rstd::uint32_t height) {
+        const auto short_edge = width < height ? width : height;
+        const auto scale      = (1080u + short_edge - 1u) / short_edge;
+        return describe(width * scale, height * scale, false);
+    }
+
     RenderExtent resolve(rstd::int32_t resolution, rstd::uint32_t custom_extent) const {
         RenderExtent extent { capabilities.reference_width, capabilities.reference_height };
         const auto cap = resolution == WW_RESOLUTION_CUSTOM ? custom_extent

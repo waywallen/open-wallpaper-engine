@@ -42,6 +42,10 @@ msgid "Approved"
 msgstr "已批准"
 
 #: plugin.toml
+msgid "Aspect ratio"
+msgstr "宽高比"
+
+#: plugin.toml
 msgid "Audio"
 msgstr "音频"
 

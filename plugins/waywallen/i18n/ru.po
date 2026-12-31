@@ -42,6 +42,10 @@ msgid "Approved"
 msgstr "Одобрено"
 
 #: plugin.toml
+msgid "Aspect ratio"
+msgstr "Соотношение сторон"
+
+#: plugin.toml
 msgid "Audio"
 msgstr "Звук"
 

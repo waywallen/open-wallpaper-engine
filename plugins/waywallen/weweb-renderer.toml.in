@@ -24,6 +24,8 @@ fps = { type = "u32", default = 30, min = 1, max = 240, step = 1, identity = fal
 # Web has no native extent. All output sizes fit within orientation-independent 8K.
 resolution = { type = "i32", default = -2, choices = ["-2", "-1", "1", "2", "3", "4"], identity = true, label = { msgid = "Resolution" }, group = "render", group_label = { msgid = "Rendering" }, order = 25 }
 custom_extent = { type = "u32", default = 1080, min = 1, max = 8192, step = 1, identity = true, label = { msgid = "Custom resolution" }, group = "render", group_label = { msgid = "Rendering" }, order = 26 }
+# "W:H", as a ratio (21:9) or as the size of the area to fill (1900:1010).
+aspect_ratio = { type = "string", default = "16:9", identity = true, label = { msgid = "Aspect ratio" }, group = "render", group_label = { msgid = "Rendering" }, order = 27 }
 shared_texture_enabled = { type = "bool", default = true, identity = true, label = { msgid = "Shared texture" }, group = "render", group_label = { msgid = "Rendering" }, order = 30 }
 render_node = { type = "string", default = "", identity = true, label = { msgid = "Render node" }, group = "render", group_label = { msgid = "Rendering" }, order = 35 }
 # CEF can only honour --remote-debugging-port at CefInitialize time;
